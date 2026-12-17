@@ -77,6 +77,24 @@ const TILE: u64 = D3D12_TILED_RESOURCE_TILE_SIZE_IN_BYTES as u64;
 
 /// How long a mapped chunk stands with no user before it is unmapped, in microseconds.
 const IDLE_US: u64 = 2_000_000;
+/// With `LARP_VRAM_PACK` (VODKA 0.7.7 #3521): the idle time while the card is over its budget or
+/// streaming is under high pressure, so unused chunks give their memory back sooner.
+const PRESSURE_IDLE_US: u64 = 500_000;
+
+fn idle_timeout_for(pack: bool, level: u32, over_budget: impl FnOnce() -> bool) -> u64 {
+    if pack && (level >= 3 || over_budget()) { PRESSURE_IDLE_US } else { IDLE_US }
+}
+
+/// This submission's idle time (asked only when a chunk may be due).
+fn idle_timeout_us() -> u64 {
+    let t = idle_timeout_for(crate::cardmem::vram_pack(), crate::cardmem::pressure_level(), || {
+        crate::cardmem::figures().is_some_and(|f| f.used > f.budget)
+    });
+    if t == PRESSURE_IDLE_US {
+        crate::featlog::SPARSE_PRESSURE_LOOKS.fetch_add(1, Ordering::Relaxed);
+    }
+    t
+}
 
 /// What a buffer is for, for the counts.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -426,7 +444,9 @@ fn release(r: &mut Registry, id: u64, first: u32, last: u32) {
             k.idle_at = Some(now);
             idle.push_back((now, id, c));
             if let Some(&(front_at, _, _)) = idle.front() {
-                NEXT_IDLE_US.store(front_at.saturating_add(IDLE_US), Ordering::Release);
+                // With LARP_VRAM_PACK the first look comes after the short (pressure) idle time.
+                let wake = if crate::cardmem::vram_pack() { PRESSURE_IDLE_US } else { IDLE_US };
+                NEXT_IDLE_US.store(front_at.saturating_add(wake), Ordering::Release);
             }
         } else {
             entry.chunks.remove(&c);
@@ -464,6 +484,8 @@ pub(crate) fn send(host: &crate::host::Host) {
         }
         now
     };
+    // The pressure is asked only when the oldest idle chunk may be due.
+    let idle_us = if NEXT_IDLE_US.load(Ordering::Acquire) <= now { idle_timeout_us() } else { IDLE_US };
     let (mut maps, mut unmaps) = (Vec::new(), Vec::new());
     // Whether a chunk of the pieces' buffers is among those mapped (module comment).
     let mut geometry = false;
@@ -492,7 +514,7 @@ pub(crate) fn send(host: &crate::host::Host) {
             MAPS[e.class as usize].fetch_add(1, Ordering::Relaxed);
         }
         while let Some(&(at, id, c)) = idle.front() {
-            if at + IDLE_US > now {
+            if at + idle_us > now {
                 break;
             }
             idle.pop_front();
@@ -501,6 +523,10 @@ pub(crate) fn send(host: &crate::host::Host) {
                 continue;
             }
             let Some(k) = e.chunks.remove(&c) else { continue };
+            if at + IDLE_US > now {
+                // Unmapped on the pack's short timer, sooner than before.
+                crate::featlog::SPARSE_FAST_UNMAPS.fetch_add(1, Ordering::Relaxed);
+            }
             idle_geometry |= e.class == Class::Geometry;
             let tiles = (e.chunk / TILE) as u32;
             unmaps.push(Op { resource: e.resource.clone(), tile: c * tiles, tiles, heap: None });
@@ -526,7 +552,7 @@ pub(crate) fn send(host: &crate::host::Host) {
         }
         URGENT.store(!to_map.is_empty() || !dead.is_empty(), Ordering::Release);
         NEXT_IDLE_US.store(
-            idle.front().map_or(u64::MAX, |&(at, _, _)| at.saturating_add(IDLE_US)),
+            idle.front().map_or(u64::MAX, |&(at, _, _)| at.saturating_add(idle_us)),
             Ordering::Release,
         );
     }
@@ -650,6 +676,19 @@ pub(crate) fn counts(class: Class) -> Counts {
         refused: get(&REFUSED),
         maps: MAPS[i].swap(0, Ordering::Relaxed),
         unmaps: UNMAPS[i].swap(0, Ordering::Relaxed),
+    }
+}
+
+#[cfg(test)]
+mod vram_pack_tests {
+    use super::*;
+
+    #[test]
+    fn the_short_idle_time_needs_the_pack_and_pressure() {
+        assert_eq!(idle_timeout_for(false, 3, || true), IDLE_US);
+        assert_eq!(idle_timeout_for(true, 0, || false), IDLE_US);
+        assert_eq!(idle_timeout_for(true, 3, || false), PRESSURE_IDLE_US);
+        assert_eq!(idle_timeout_for(true, 0, || true), PRESSURE_IDLE_US);
     }
 }
 

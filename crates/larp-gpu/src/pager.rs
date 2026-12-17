@@ -1557,10 +1557,22 @@ fn elastic_next(
     room: u64,
     target: u64,
 ) -> u64 {
-    if refused > 0 && card.saturating_sub(room) + ELASTIC_STEP <= target && budget < most {
-        return (budget + ELASTIC_STEP).min(most);
+    // WERFESR, `LARP_VRAM_PACK` (VODKA 0.7.7 #3521): past the target, shrinking wins over refusals
+    // when growth cannot use the heaps' room, and a budget at the ceiling holds there instead of
+    // shrinking and regrowing on identical samples.
+    let pack = crate::cardmem::vram_pack();
+    if refused > 0 && card.saturating_sub(room) + ELASTIC_STEP <= target && (budget < most || (pack && budget == most)) {
+        return budget.saturating_add(ELASTIC_STEP).min(most);
     }
-    if budget > base && refused == 0 && (calm >= ELASTIC_CALM || card > target) {
+    let old_rule = refused == 0 && (calm >= ELASTIC_CALM || card > target);
+    let shrink = if pack { (refused == 0 && calm >= ELASTIC_CALM) || card > target } else { old_rule };
+    if pack && shrink && !old_rule && budget > base {
+        let n = crate::featlog::ELASTIC_PACK_SHRINKS.fetch_add(1, Ordering::Relaxed) + 1;
+        if n.is_power_of_two() {
+            crate::featlog!("vram_pack", "texture budget shrinks past the target while streaming is refused (#{n}): budget {} MB, card {} MB, target {} MB", budget >> 20, card >> 20, target >> 20);
+        }
+    }
+    if budget > base && shrink {
         // Never under the pool's use, rounded up to a step.
         let floor = base.max(used.div_ceil(ELASTIC_STEP) * ELASTIC_STEP);
         return budget.saturating_sub(ELASTIC_STEP).max(floor).min(budget);

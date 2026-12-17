@@ -2534,6 +2534,9 @@ pub(crate) fn rehydrated(list: usize, count: u32, descs: *const u8, cpu: *const 
         let _ = i;
         if let Some(mut job) = job(dest, d + 8) {
             job.flags &= !0x20;
+            // WERFESR (LARP_RT_COMPACT): an immutable prebuilt bottom level gets ALLOW_COMPACTION
+            // before it is sized, so the card writes its compacted size and the layer can compact it.
+            force_compaction(&mut job, dest);
             size_job(ready, &mut job);
             #[cfg(feature = "diagnostics")]
             leaf_flags(&job, d, cpu as u64, i);
@@ -2578,7 +2581,7 @@ pub(crate) fn copied(list: usize, dest: u64, source: u64, mode: u32) {
     let sized = map_read().as_ref().and_then(|m| m.get(&source)).map(|from| {
         let compact = (mode == COMPACT)
             .then(|| {
-                if !from.compactable {
+                if !from.compactable || forced(source) {
                     C[C_COMPACT_UNFLAGGED].fetch_add(1, Ordering::Relaxed);
                     return None;
                 }
@@ -2644,7 +2647,7 @@ pub(crate) fn copied(list: usize, dest: u64, source: u64, mode: u32) {
         if from.gpu != source_gpu
             || from.top != source_top
             || compact.unwrap_or(from.size) != size
-            || (compact.is_some() && (!from.compactable || from.compacted_size() != compact))
+            || (compact.is_some() && (!from.compactable || forced(source) || from.compacted_size() != compact))
         {
             gone(m, dest);
             return;
@@ -6461,5 +6464,314 @@ mod triangles_shader_tests {
         let tlas_sig_11 = geom_signature(true, 11, &[]);
         assert!(update_compatible((true, true, 0x01, tlas_sig_10), true, 0x21, tlas_sig_10));
         assert!(!update_compatible((true, true, 0x01, tlas_sig_10), true, 0x21, tlas_sig_11));
+    }
+}
+
+
+// ---- WERFESR: prebuilt bottom-level compaction (opt-in `LARP_RT_COMPACT=1`) ----------------------
+// After VODKA 0.7.7's "wait-free prebuilt RT BLAS compaction" (a88725f, 41441a0; GPL-3.0-or-later),
+// rebuilt for this layer's map. Immutable prebuilt bottom levels (a rehydrate's, in a [`Slab`]'s
+// [`Lease`]) are built with ALLOW_COMPACTION; once the card has written a compacted size under 90% of
+// the structure, the host's submission preparation records a compaction copy into a new, smaller lease
+// on a list of its own ahead of the title's lists ([`take_compactions`], [`Compactions::record`]).
+// Nothing names the new range until that submission has finished: then ([`Landing`]'s drop, through
+// `crate::host::retire`) the structure is moved to it in the map, if it is still the same build in the
+// same lease. Top levels built before keep the old lease ([`Holds`]) until they go; later ones name
+// the compacted copy. A structure rebuilt, updated or taken back meanwhile keeps its own bytes and the
+// copy is dropped.
+
+/// Compactions recorded per submission at most.
+const COMPACT_MOST: usize = 32;
+
+/// Whether prebuilt bottom levels are compacted (`LARP_RT_COMPACT=1`).
+pub(crate) fn compact_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = std::env::var("LARP_RT_COMPACT").is_ok_and(|v| matches!(v.trim(), "1" | "on" | "true"));
+        if on {
+            tracing::info!("host ray tracing: prebuilt bottom levels are compacted (LARP_RT_COMPACT)");
+            crate::featlog!("rt_compact", "on: immutable prebuilt bottom levels are built with ALLOW_COMPACTION and compacted when that saves 10% or more");
+        }
+        on
+    })
+}
+
+/// Names whose ALLOW_COMPACTION the layer added (the title's own compaction copies of them stay clones).
+static FORCED: Mutex<BTreeSet<u64>> = Mutex::new(BTreeSet::new());
+/// Names with a compaction in flight.
+static PENDING: Mutex<BTreeSet<u64>> = Mutex::new(BTreeSet::new());
+/// Compactions recorded, landed, dropped (rebuilt or gone meanwhile), refused (no lease), and the
+/// bytes before and after of those landed.
+static COMPACT_COUNTS: [AtomicU64; 6] = [const { AtomicU64::new(0) }; 6];
+
+fn forced(name: u64) -> bool {
+    compact_on() && FORCED.lock().unwrap_or_else(|e| e.into_inner()).contains(&name)
+}
+
+fn force_compaction(job: &mut Job, name: u64) {
+    let allow_update = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_ALLOW_UPDATE.0 as u32;
+    if !compact_on() || job.top || job.flags & allow_update != 0 {
+        return;
+    }
+    let mut forced = FORCED.lock().unwrap_or_else(|e| e.into_inner());
+    if job.flags & ALLOW_COMPACTION == 0 {
+        job.flags |= ALLOW_COMPACTION;
+        forced.insert(name);
+    } else {
+        forced.remove(&name);
+    }
+}
+
+/// Whether a compaction to `to` bytes of a structure of `from` bytes is worth a copy.
+fn worthwhile(from: u64, to: u64) -> bool {
+    to != 0 && to.saturating_mul(10) <= from.saturating_mul(9)
+}
+
+/// What a prebuilt structure must be to be compacted, and its compacted size.
+fn compaction_candidate(s: &Structure) -> Option<u64> {
+    if s.top || s.updatable || !s.compactable || s.lease.is_none() || s.span.is_some() || s.compacted.is_none() {
+        return None;
+    }
+    s.compacted_size().filter(|&n| worthwhile(s.size, n))
+}
+
+struct Planned {
+    name: u64,
+    from_gpu: u64,
+    from: Arc<Lease>,
+    post: Arc<PostBuild>,
+    slot: u32,
+    to: Arc<Lease>,
+    size: u64,
+}
+
+// SAFETY: D3D12 objects are free-threaded; the leases and post-build buffers are only read.
+unsafe impl Send for Planned {}
+
+/// The compactions of one submission, their leases taken.
+pub(crate) struct Compactions(Vec<Planned>);
+
+/// At most [`COMPACT_MOST`] compactions due now; `None` when off or none.
+///
+/// Called under the host's submission lock: it must neither make [`Ready`] (that runs a list of
+/// ours and waits for it: [`made`] only) nor wait for the map's lock (only `try_`).
+pub(crate) fn take_compactions() -> Option<Compactions> {
+    if !compact_on() || made().is_none() {
+        return None;
+    }
+    // The map is walked at most every 100 ms, not at every submission.
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    let now = crate::host::now_ms();
+    let last = LAST.load(Ordering::Relaxed);
+    if now < last + 100 || LAST.compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed).is_err() {
+        return None;
+    }
+    land_finished();
+    let mut found = Vec::new();
+    {
+        let Ok(m) = MAP.try_read() else { return None };
+        let m = m.as_ref()?;
+        let pending = PENDING.lock().unwrap_or_else(|e| e.into_inner());
+        for (&name, s) in m.iter() {
+            if pending.contains(&name) {
+                continue;
+            }
+            let Some(n) = compaction_candidate(s) else { continue };
+            let (Some(from), Some((post, slot))) = (s.lease.clone(), s.compacted.clone()) else { continue };
+            found.push((name, s.gpu, from, post, slot, n));
+            if found.len() == COMPACT_MOST {
+                break;
+            }
+        }
+    }
+    let mut planned = Vec::new();
+    for (name, from_gpu, from, post, slot, size) in found {
+        let Some(to) = Lease::take(size).map(Arc::new) else {
+            COMPACT_COUNTS[3].fetch_add(1, Ordering::Relaxed);
+            break;
+        };
+        planned.push(Planned { name, from_gpu, from, post, slot, to, size });
+    }
+    if planned.is_empty() {
+        return None;
+    }
+    let mut pending = PENDING.lock().unwrap_or_else(|e| e.into_inner());
+    for p in &planned {
+        pending.insert(p.name);
+    }
+    Some(Compactions(planned))
+}
+
+impl Compactions {
+    /// Records the copies on `list` (the host's own, ahead of the title's lists) and gives back what
+    /// lands them once the submission has finished.
+    pub(crate) fn record(self, list: &ID3D12GraphicsCommandList4) -> Landing {
+        // SAFETY: an open list; both leases' buffers are held by the landing until it has run.
+        unsafe {
+            list.ResourceBarrier(&[uav_barrier()]);
+            for p in &self.0 {
+                list.CopyRaytracingAccelerationStructure(
+                    p.to.gpu,
+                    p.from_gpu,
+                    D3D12_RAYTRACING_ACCELERATION_STRUCTURE_COPY_MODE_COMPACT,
+                );
+            }
+            list.ResourceBarrier(&[uav_barrier()]);
+        }
+        COMPACT_COUNTS[0].fetch_add(self.0.len() as u64, Ordering::Relaxed);
+        let (from, to): (u64, u64) = self.0.iter().fold((0, 0), |(a, b), p| (a + p.from.len, b + p.size));
+        crate::featlog!("rt_compact", "recorded {} compaction copies: {} KB -> {} KB", self.0.len(), from >> 10, to >> 10);
+        Landing(self.0)
+    }
+}
+
+/// Dropped once the submission whose list copied them has finished: each copy takes its structure's
+/// place where that is still the build it was copied from.
+pub(crate) struct Landing(Vec<Planned>);
+
+// SAFETY: D3D12 objects are free-threaded; the leases and post-build buffers are only read.
+unsafe impl Send for Landing {}
+
+/// Copies whose submission has finished, waiting to take their structures' places.
+static LANDED: Mutex<Vec<Planned>> = Mutex::new(Vec::new());
+
+impl Drop for Landing {
+    // Runs where `crate::host::retire` buries it: no map lock is taken here.
+    fn drop(&mut self) {
+        let items = std::mem::take(&mut self.0);
+        LANDED.lock().unwrap_or_else(|e| e.into_inner()).extend(items);
+    }
+}
+
+/// Moves each finished copy's structure to it, if the map's lock is free now (else next time):
+/// only where the very build it copied still stands ([`lands`]); otherwise the copy is dropped.
+fn land_finished() {
+    let items = std::mem::take(&mut *LANDED.lock().unwrap_or_else(|e| e.into_inner()));
+    if items.is_empty() {
+        return;
+    }
+    let Ok(mut guard) = MAP.try_write() else {
+        LANDED.lock().unwrap_or_else(|e| e.into_inner()).extend(items);
+        return;
+    };
+    let batch = items.len();
+    let mut dropped = Vec::new();
+    {
+        let m = guard.get_or_insert_with(BTreeMap::new);
+        let mut pending = PENDING.lock().unwrap_or_else(|e| e.into_inner());
+        for p in items {
+            pending.remove(&p.name);
+            let same = lands(m.get(&p.name).map(|s| Standing {
+                gpu: s.gpu,
+                same_lease: s.lease.as_ref().is_some_and(|l| Arc::ptr_eq(l, &p.from)),
+                same_build: s.compacted.as_ref().is_some_and(|(post, slot)| Arc::ptr_eq(post, &p.post) && *slot == p.slot),
+                updatable: s.updatable,
+                top: s.top,
+            }), p.from_gpu);
+            if !same {
+                COMPACT_COUNTS[2].fetch_add(1, Ordering::Relaxed);
+                dropped.push(p);
+                continue;
+            }
+            let Some(mut s) = m.remove(&p.name) else { continue };
+            COMPACT_COUNTS[1].fetch_add(1, Ordering::Relaxed);
+            COMPACT_COUNTS[4].fetch_add(s.size, Ordering::Relaxed);
+            COMPACT_COUNTS[5].fetch_add(p.size, Ordering::Relaxed);
+            s.resource = p.to.resource.clone();
+            s.gpu = p.to.gpu;
+            s.size = p.size;
+            s.lease = Some(p.to.clone());
+            s.compactable = false;
+            s.compacted = None;
+            s.updated = None;
+            // Counts the bottom levels changed: the next top level reads the new address.
+            put(m, p.name, s);
+            dropped.push(p);
+        }
+    }
+    drop(guard);
+    // The old leases (and refused new ones) go outside the map's lock.
+    drop(dropped);
+    crate::featlog!("rt_compact", "a batch of {batch} finished on the card; {}", compaction_summary());
+    let landed = COMPACT_COUNTS[1].load(Ordering::Relaxed);
+    if landed > 0 && landed.is_power_of_two() {
+        tracing::info!(summary = %compaction_summary(), "host ray tracing: prebuilt bottom levels compacted (LARP_RT_COMPACT)");
+    }
+}
+
+/// What stands at a compacted structure's name when its copy has run.
+#[derive(Clone, Copy)]
+struct Standing {
+    gpu: u64,
+    /// In the lease the copy read.
+    same_lease: bool,
+    /// The build the copy read (its post-build buffer and slot: a rebuild writes another).
+    same_build: bool,
+    updatable: bool,
+    top: bool,
+}
+
+/// Whether a finished compaction copy takes the structure's place: only where the very build it
+/// copied still stands there, in the same range, unchanged in kind.
+fn lands(standing: Option<Standing>, from_gpu: u64) -> bool {
+    standing.is_some_and(|s| s.gpu == from_gpu && s.same_lease && s.same_build && !s.updatable && !s.top)
+}
+
+/// The compactions so far, for the feature log.
+pub(crate) fn compaction_summary() -> String {
+    let c = |i: usize| COMPACT_COUNTS[i].load(Ordering::Relaxed);
+    let (from, to) = (c(4), c(5));
+    format!(
+        "recorded {}, landed {}, dropped (rebuilt or gone meanwhile) {}, refused (no memory) {}; landed {} MB -> {} MB (saved {} MB); in flight {}; forced ALLOW_COMPACTION on {} structures",
+        c(0), c(1), c(2), c(3), from >> 20, to >> 20, from.saturating_sub(to) >> 20,
+        PENDING.lock().unwrap_or_else(|e| e.into_inner()).len(),
+        FORCED.lock().unwrap_or_else(|e| e.into_inner()).len()
+    )
+}
+
+#[cfg(test)]
+mod prebuilt_compaction_tests {
+    use super::{Standing, lands, worthwhile};
+
+    const AT: u64 = 0x1000;
+
+    fn standing() -> Standing {
+        Standing { gpu: AT, same_lease: true, same_build: true, updatable: false, top: false }
+    }
+
+    #[test]
+    fn the_copy_lands_where_the_same_build_still_stands() {
+        assert!(lands(Some(standing()), AT));
+    }
+
+    #[test]
+    fn a_structure_taken_back_before_landing_is_not_resurrected() {
+        assert!(!lands(None, AT));
+    }
+
+    #[test]
+    fn a_rebuild_in_the_same_range_before_landing_wins() {
+        // The title rehydrated again into the same lease: a new post-build buffer.
+        assert!(!lands(Some(Standing { same_build: false, ..standing() }), AT));
+    }
+
+    #[test]
+    fn a_rebuild_into_another_range_before_landing_wins() {
+        assert!(!lands(Some(Standing { same_lease: false, ..standing() }), AT));
+        assert!(!lands(Some(Standing { gpu: AT + 256, ..standing() }), AT));
+    }
+
+    #[test]
+    fn a_structure_that_became_updatable_or_top_is_left_alone() {
+        assert!(!lands(Some(Standing { updatable: true, ..standing() }), AT));
+        assert!(!lands(Some(Standing { top: true, ..standing() }), AT));
+    }
+
+    #[test]
+    fn a_size_above_ninety_percent_is_not_worth_a_copy() {
+        assert!(worthwhile(1000, 900));
+        assert!(!worthwhile(1000, 901));
+        assert!(!worthwhile(1000, 0));
+        assert!(worthwhile(1 << 20, 400 << 10));
     }
 }

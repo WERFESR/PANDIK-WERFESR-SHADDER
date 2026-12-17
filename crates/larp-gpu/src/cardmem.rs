@@ -163,10 +163,22 @@ static LOOK: Mutex<Look> = Mutex::new(Look { frame: 0, at: None, figures: None, 
 /// The figures of this frame and the streamed textures' heaps' bytes at the
 /// look that gave them; the system is asked at the first call of a frame
 /// (and after [`HELD`] where none begins). `None`: the system reports none.
-fn look() -> (Option<Figures>, u64) {
+fn look() -> (Option<Figures>, u64, u64) {
     let mut l = LOOK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     refresh_look(&mut l);
-    (l.figures, l.heaps)
+    (l.figures, l.heaps, l.placed)
+}
+
+/// WERFESR, from vodka-rdna #249 (VODKA v0.7.6 0f331e08), opt-in `LARP_GROW_COUNTS_COPIES=1`: the
+/// texture heaps' growth check also counts the copies admitted since the frame's look, so the
+/// heaps and the copies cannot both take the same room and push the card past its target.
+fn grow_counts_copies() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("LARP_GROW_COUNTS_COPIES").is_ok_and(|v| matches!(v.trim(), "1" | "on" | "true")))
+}
+
+fn growth_fits(f: Figures, placed: u64, grown: u64, bytes: u64) -> bool {
+    u128::from(f.used) + u128::from(placed) + u128::from(grown) + u128::from(bytes) <= u128::from(f.target())
 }
 
 fn refresh_look(l: &mut Look) {
@@ -476,6 +488,22 @@ fn summary(level: u32, pool: u64, pool_budget: u64, refused: u64) {
     );
 }
 
+/// WERFESR, opt-in `LARP_VRAM_PACK=1`: VODKA 0.7.7's 8 GB VRAM changes that fit this engine (#3521):
+/// streamed geometry's 4 MiB chunks in heaps of their own (`crate::heaps`), 32 MiB card buffer
+/// heaps on cards under 10 GiB, idle sparse chunks unmapped after 0.5 s instead of 2 s while the
+/// card is over its budget (`crate::sparse`), and the elastic texture budget shrinking past the
+/// target even while streaming is refused (`crate::pager`).
+pub(crate) fn vram_pack() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = std::env::var("LARP_VRAM_PACK").is_ok_and(|v| matches!(v.trim(), "1" | "on" | "true"));
+        if on {
+            tracing::info!("VRAM pack (LARP_VRAM_PACK): geometry tile heaps, 32 MiB small-card heaps, 0.5 s sparse unmap over budget, elastic shrink over target");
+        }
+        on
+    })
+}
+
 /// The streaming pressure's level now, for the menu and the panel.
 /// (LarpCity PR #5691.)
 pub fn pressure_level() -> u32 {
@@ -500,9 +528,20 @@ pub fn texture_drop_status() -> String {
 /// what those heaps grew by since the frame's look, stays at or under the
 /// target. With no figures, they may.
 pub(crate) fn may_grow(bytes: u64) -> bool {
-    let (Some(f), at_look) = look() else { return true };
+    let (Some(f), at_look, placed) = look() else { return true };
     let grown = crate::texheap::bytes().map_or(0, |[heaps, _]| heaps.saturating_sub(at_look));
-    f.used + grown + bytes <= f.target()
+    if !grow_counts_copies() {
+        return growth_fits(f, 0, grown, bytes);
+    }
+    crate::featlog::GROW_CHECKS.fetch_add(1, Relaxed);
+    let fits = growth_fits(f, placed, grown, bytes);
+    if !fits && growth_fits(f, 0, grown, bytes) {
+        let n = crate::featlog::GROW_REFUSED_BY_COPIES.fetch_add(1, Relaxed) + 1;
+        if n.is_power_of_two() {
+            crate::featlog!("grow_counts_copies", "texture heap growth of {} MB refused because of {} MB of this frame's copies (#{n}); card {} MB, target {} MB", bytes >> 20, placed >> 20, f.used >> 20, f.target() >> 20);
+        }
+    }
+    fits
 }
 
 /// Whether a copy of title memory of `bytes` may be made in the card's

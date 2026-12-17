@@ -11,7 +11,7 @@ param(
     [string]$PackageRoot
 )
 $ErrorActionPreference = 'Stop'
-$script:LauncherVersion = '2.1'
+$script:LauncherVersion = '2.2'
 
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Xaml
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
@@ -548,7 +548,7 @@ function Join-Keys($arr) { return (@($arr) -join ', ') }
 $script:OptDefaults = [ordered]@{
     frame_rate = '30'; stream_budget = 'tier'; mouse_keyboard = '1'; mouse_sensitivity = 'default'
     mouse_invert_y = '0'; tr_patch_update = '1'; werfesr_menu = '1'; cache_dir = 'default'; fullscreen = '1'
-    button_prompts = 'auto'; rt_sun_shadow_floor = '1'; range_allocator_fix = '1'; title_watchdog = '1'; mip_bias = 'off'; coop = 'off'; mfg_unlocker = '0'; console = 's'; anisotropy16 = '0'; ray_reconstruction = '0'; fg_low_latency = '0'; fast_inflate = '0'; cold_skip = '0'; short_pipeline_wait = '0'; dlss_preset = 'default'; recording_threads = 'default'; skip_intro = '0'; keep_world_load = '0'; quad_prewarm = '0'; pipeline_frame_wait = '0'; audio_lock = '0'; fast_first_compile = '0'; cvv = '0'; no_tearing = '0'; dxcache_warm = '0'; inflate_cache = '0'; dstorage_staging = 'default'
+    button_prompts = 'auto'; rt_sun_shadow_floor = '1'; range_allocator_fix = '1'; title_watchdog = '1'; mip_bias = 'off'; coop = 'off'; mfg_unlocker = '0'; console = 's'; anisotropy16 = '0'; ray_reconstruction = '0'; fg_low_latency = '0'; fast_inflate = '0'; cold_skip = '0'; short_pipeline_wait = '0'; dlss_preset = 'default'; recording_threads = 'default'; skip_intro = '0'; keep_world_load = '0'; quad_prewarm = '0'; pipeline_frame_wait = '0'; audio_lock = '0'; fast_first_compile = '0'; cvv = '0'; no_tearing = '0'; dxcache_warm = '0'; vram_pack = '0'; copy_slab_reuse = '0'; rt_compact = '0'; memory_saver = '0'; grow_counts_copies = '0'; trim_list_buffers = '0'; fps_cap_keep = '0'; inflate_cache = '0'; dstorage_staging = 'default'
     shadder_tier = 'auto'; card_budget = 'tier'; kept_mips_mb = 'tier'; arena_keep_mb = 'tier'; anisotropy = 'tier'; rt_minimize_memory = 'tier'; rt_positions_mb = 'tier'; rt_fast_trace = 'tier'; dstorage_cache_gb = 'default'; fma_split = '1'; hair_tile_shadows = '1'; weather_fix = '1'; lazy_pipelines = '0'; parachute_guard = '1'; async_compute = '1'; perf_overlay_start = '0'; hide_pipeline_banner = '0'; gpu_crash_diag = '0'; above_normal_priority = '1'; vsync = '0'; fg_fps_cap = 'off'; ultrawide = 'auto'
 }
 
@@ -796,6 +796,13 @@ $script:PerfOptDefs = @(
     @{ Key = 'fast_first_compile'; Title = 'İlk açılışta shader derlemesi tam hızda'; Text = 'İlk açılıştaki uzun shader derlemesi düşük öncelik yerine normal öncelikte çalışır: daha çabuk biter, ama o sırada bilgisayar daha yavaş tepki verir (LARP_PIPELINE_HOLD_PRIORITY=normal).' }
     @{ Key = 'cvv'; Title = 'RTX 20 / Windows 10: CPU''dan erişilen VRAM'; Text = 'Windows''un GPU yükleme belleği olmayan sistemlerde (RTX 20 serisi, Windows 10) NVIDIA''nın CPU''dan görünen video belleği kullanılır. Resizable BAR açık olmalı (LARP_CVV). RTX 30/40/50 + Windows 11''de gerek yok.' }
     @{ Key = 'dxcache_warm'; Title = 'Oyun içi uzun shader donmasını önle (NVIDIA)'; Text = 'NVIDIA sürücüsü kendi shader önbelleğini ilk yeni shader derlenirken yüklüyor; VODKA''nın ölçümünde bu oyunun ortasında 4-12 saniyelik donmaya yol açıyordu. Açılınca bu yükleme oyun başlarken arka planda yapılır (LARP_DXCACHE_WARM, VODKA 0.7.6).' }
+    @{ Key = 'vram_pack'; Title = '8 GB VRAM paketi (VODKA 0.7.7)'; Text = 'Akan geometri kendi bellek yığınlarında tutulur; 10 GB altı kartlarda bellek yığınları 64 yerine 32 MB olur ve daha çabuk boşalır; ekran kartı belleği dolunca kullanılmayan parçalar 2 sn yerine 0,5 sn''de geri verilir; doku bütçesi sınırı aşınca küçülür (LARP_VRAM_PACK). 8-10 GB kartlar için.' }
+    @{ Key = 'copy_slab_reuse'; Title = 'Kopya belleğini yeniden kullan (VODKA 0.7.7)'; Text = 'Oyunun küçük GPU kopyaları için ayrılan bellek parçaları, kopya bitince ekran kartında sıfırlanıp yeniden kullanılır; birkaç uzun ömürlü kopya artık koca bir yığını tutmaz. VODKA''nın 8 GB kartta ölçümünde kopyaların tepe belleği 1.194 MB''tan 746 MB''a indi (LARP_COPY_SLAB_REUSE). Deneysel.' }
+    @{ Key = 'rt_compact'; Title = 'Ray tracing yapılarını sıkıştır (VODKA 0.7.7)'; Text = 'Oyunun hazır gelen ray tracing yapıları kurulduktan sonra ekran kartında sıkıştırılmış bir kopyaya taşınır; aynı görüntü daha az bellek. VODKA''nın 8 GB kartta ölçümünde ray tracing belleğinin tepesi 729 MB''tan 391 MB''a indi (LARP_RT_COMPACT). Deneysel; ray tracing kapalıyken etkisi yok.' }
+    @{ Key = 'memory_saver'; Title = 'Hafıza tasarrufu (16-24 GB RAM)'; Text = 'Ekran kartının sistem RAM''inde tuttuğu boştaki kopyalar 10 sn yerine 5 sn sonra (RAM azken 5 yerine 3 sn) bırakılır; 16 GB RAM''de bilgisayar daha az sıkışır. 32 GB ve üstünde gerek yok (vodka-rdna #233, LARP_MEMORY_SAVER).' }
+    @{ Key = 'grow_counts_copies'; Title = 'Doku belleği taşmasını önle'; Text = 'Doku belleği büyürken o karede yapılan kopyalar da hesaba katılır; ikisi aynı boş yeri alıp ekran kartı belleğini sınırın üstüne çıkarmaz (vodka-rdna #249, LARP_GROW_COUNTS_COPIES).' }
+    @{ Key = 'trim_list_buffers'; Title = 'Boştaki çizim tamponlarını bırak'; Text = 'Ekran kartı belleği dolduğunda 5 sn''dir kullanılmayan çizim tamponları serbest bırakılır, 16''şar 16''şar (vodka-rdna #260, LARP_TRIM_LIST_BUFFERS). 8 GB ve altı kartlarda işe yarar.' }
+    @{ Key = 'fps_cap_keep'; Title = 'FPS sınırını koru'; Text = 'F10''da seçtiğin kare hızı sınırı (30, 40, 45...) oyun sonradan 60 istese de korunur; ara sahnedeki 30 FPS yine çalışır (vodka-rdna #251, LARP_FPS_CAP_KEEP).' }
     @{ Key = 'inflate_cache'; Title = 'Yakınlaştırma ve nişan takılmasını azalt'; Text = 'Açılmış oyun verisi RAM''de tutulur; kamera yakınlaşıp uzaklaşırken aynı veri yeniden açılmaz (VODKA 0.6.2: en yavaş yakınlaştırma karesi 62.8 ms''den 45.1 ms''ye). 16 GB RAM''de 192 MB kullanır, 15 GB altında çalışmaz. Program 14 Aralık ve sonrası.' }
     @{ Key = 'no_tearing'; Title = 'Yırtılmayı engelle'; Text = 'Ekranda yatay yırtılma çizgisi görürsen aç (LARP_NO_TEARING).' }
 )
@@ -833,6 +840,13 @@ function Test-OptValue([string]$Key, [string]$Value) {
         'fast_first_compile' { return $Value -in '0', '1' }
         'cvv' { return $Value -in '0', '1' }
         'dxcache_warm' { return $Value -in '0', '1' }
+        'memory_saver' { return $Value -in '0', '1' }
+        'vram_pack' { return $Value -in '0', '1' }
+        'copy_slab_reuse' { return $Value -in '0', '1' }
+        'rt_compact' { return $Value -in '0', '1' }
+        'grow_counts_copies' { return $Value -in '0', '1' }
+        'trim_list_buffers' { return $Value -in '0', '1' }
+        'fps_cap_keep' { return $Value -in '0', '1' }
         'no_tearing' { return $Value -in '0', '1' }
         'inflate_cache' { return $Value -in '0', '1' }
         'dstorage_staging' { return $Value -cin 'default', '64', '128', '256' }
@@ -1694,6 +1708,10 @@ function Export-Logs([string]$OutDir = '') {
         @('mfg/surum.txt', (Join-Path $script:BinDir 'mfg\surum.txt')),
         @('trainer.ini', (Join-Path $script:Root 'trainer.ini')), @('logs/trainer.log', (Join-Path $script:Root 'logs\trainer.log')),
         @('mfg/dlss5-surum.txt', (Join-Path $script:BinDir 'mfg\dlss5-surum.txt')))
+    # The opt-in features' own logs of the last run (logs\ozellikler\*.log, LARP_FEATURE_LOG_DIR).
+    foreach ($f in @(Get-ChildItem -LiteralPath (Join-Path $script:Root 'logs\ozellikler') -Filter '*.log' -File -ErrorAction SilentlyContinue)) {
+        $items += , @(('logs/ozellikler/' + $f.Name), $f.FullName)
+    }
     # MFG Unlocker's own log of the last run (bin\RTXMFG-<program>-<id>.log; the .previous ones stay out).
     $mfgLog = @(Get-ChildItem -LiteralPath $script:BinDir -Filter 'RTXMFG-*.log' -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -notmatch '\.previous' } | Sort-Object LastWriteTime -Descending) | Select-Object -First 1
     if ($mfgLog) { $items += , @(('mfg/' + $mfgLog.Name), $mfgLog.FullName) }

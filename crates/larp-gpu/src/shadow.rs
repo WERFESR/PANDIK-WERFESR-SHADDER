@@ -2415,6 +2415,8 @@ impl Shadow {
         // Else placed with other copies (`crate::ownedslab`), zeroed as a
         // committed buffer is.
         let mut slab = None;
+        // WERFESR (LARP_COPY_SLAB_REUSE, VODKA 0.7.7): a reused range, cleared on the copy queue first.
+        let pooled = pooled.or_else(|| crate::slabreuse::owned_buffer(size));
         let pooled = pooled.or_else(|| {
             let (heap, offset, placed) = crate::ownedslab::place(size)?;
             let buffer = host()?
@@ -2626,9 +2628,13 @@ impl Shadow {
         };
         let (buffer, object_direct, slab) = match direct {
             Some((buffer, map)) => (buffer, Some(Box::new(objdirect::Direct::new(map))), None),
-            None => match crate::ownedslab::shadow_buffer(size, false) {
-                Some((buffer, placed)) => (buffer, None, Some(placed)),
-                None => (host()?.uav_buffer(crate::hostmem::Pool::Copies, size)?, None, None),
+            None => match crate::slabreuse::uploaded_buffer(size) {
+                // WERFESR (LARP_COPY_SLAB_REUSE, VODKA 0.7.7): a reused range, cleared on the copy queue first.
+                Some(buffer) => (buffer, None, None),
+                None => match crate::ownedslab::shadow_buffer(size, false) {
+                    Some((buffer, placed)) => (buffer, None, Some(placed)),
+                    None => (host()?.uav_buffer(crate::hostmem::Pool::Copies, size)?, None, None),
+                },
             },
         };
         crate::host::name(&buffer, || format!("buffer object {start:#x}+{len:#x}, uploaded"));

@@ -126,6 +126,27 @@ pub(crate) fn effective_interval() -> Duration {
 static LIVE_OVERRIDE_US: AtomicU64 = AtomicU64::new(0);
 static LIVE_OVERRIDE_UNTIL: AtomicU64 = AtomicU64::new(0);
 
+// WERFESR, from vodka-rdna #251, opt-in `LARP_FPS_CAP_KEEP=1`: the F10 frame_rate cap stays a floor
+// for the frame interval after the short live-override window. The title may ask 16,667 us (60
+// fps) at startup or later even after accepting a saved 30 or 45 fps, which lifted the cap.
+static MIN_INTERVAL_US: AtomicU64 = AtomicU64::new(0);
+
+fn fps_cap_keep() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("LARP_FPS_CAP_KEEP").is_ok_and(|v| matches!(v.trim(), "1" | "on" | "true")))
+}
+
+/// The base frame rate's cap from settings (`None` or 0: the title decides).
+pub fn set_fps_cap(fps: Option<u32>) {
+    if !fps_cap_keep() {
+        return;
+    }
+    let us = fps.filter(|&f| f > 0).map_or(0, |f| (1_000_000u64 + u64::from(f) / 2) / u64::from(f));
+    MIN_INTERVAL_US.store(us, Ordering::Release);
+    tracing::info!(?fps, min_interval_us = us, "frame interval: kept base fps cap (LARP_FPS_CAP_KEEP)");
+    crate::featlog!("fps_cap_keep", "cap set from settings: {:?} fps (frame interval at least {us} us)", fps);
+}
+
 /// Applies a live `frame_rate` cap from the layer's F10 settings menu immediately
 /// and shields the clock against the title's stale `SetFrameIntervalX` calls
 /// emitted during the same settings commit (#219).
@@ -166,10 +187,19 @@ fn effective_interval_us(asked_us: u32) -> Duration {
     if override_us != 0 {
         LIVE_OVERRIDE_US.store(0, Ordering::Relaxed);
     }
-    match asked_us {
+    let requested = match asked_us {
         0 => SIXTIETH,
         us => Duration::from_micros(u64::from(us)),
+    };
+    // A slower request (30 fps in a cutscene) stays; a faster one stops at the kept cap.
+    let min = Duration::from_micros(MIN_INTERVAL_US.load(Ordering::Acquire));
+    if min > requested {
+        let n = crate::featlog::FPS_CLAMPED.fetch_add(1, Ordering::Relaxed) + 1;
+        if n.is_power_of_two() {
+            crate::featlog!("fps_cap_keep", "the title asked {} us per frame; kept at the cap's {} us (#{n})", requested.as_micros(), min.as_micros());
+        }
     }
+    requested.max(min)
 }
 
 fn clock() -> std::sync::MutexGuard<'static, Option<Clock>> {

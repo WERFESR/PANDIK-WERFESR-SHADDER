@@ -117,6 +117,13 @@ pub mod shader_cache;
 pub mod shader_replace;
 pub mod sharpen;
 mod memory;
+// WERFESR: opt-in shorter idle times for system-RAM graphics copies (vodka-rdna #233).
+mod memory_saver;
+// WERFESR: opt-in reuse of freed copy slab ranges (VODKA 0.7.7, LARP_COPY_SLAB_REUSE).
+mod slabreuse;
+// WERFESR: a log file per opt-in feature (LARP_FEATURE_LOG_DIR).
+#[macro_use]
+pub(crate) mod featlog;
 mod shadow;
 mod safecopy;
 mod staging;

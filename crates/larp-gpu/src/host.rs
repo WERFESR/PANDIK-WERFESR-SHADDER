@@ -731,20 +731,45 @@ mod host_ram_tests {
 /// Effective idle timeout (in milliseconds) for system-RAM caches (loose
 /// shadows), scaled down
 /// when free physical RAM is low. Never returns less than 2,000 ms.
+/// With the memory saver on (`crate::memory_saver`, opt-in) the normal and moderate timeouts are
+/// shorter: 5 s and 3 s instead of 10 s and 5 s.
 pub(crate) fn ram_idle_ms(avail_phys: Option<u64>) -> u64 {
+    ram_idle_ms_for(avail_phys, crate::memory_saver::enabled())
+}
+
+fn ram_idle_ms_for(avail_phys: Option<u64>, saver: bool) -> u64 {
     const GIB: u64 = 1024 * 1024 * 1024;
-    const NORMAL_MS: u64 = 10_000;
-    const MODERATE_MS: u64 = 5_000;
+    if saver && !avail_phys.is_some_and(|a| a < 2 * GIB) {
+        crate::featlog::MEMORY_SAVER_SHORT.fetch_add(1, Ordering::Relaxed);
+    }
+    let (normal_ms, moderate_ms) = if saver { (5_000, 3_000) } else { (10_000, 5_000) };
     const HIGH_MS: u64 = 2_000;
     let Some(avail) = avail_phys else {
-        return NORMAL_MS;
+        return normal_ms;
     };
     if avail < 2 * GIB {
         HIGH_MS
     } else if avail < 4 * GIB {
-        MODERATE_MS
+        moderate_ms
     } else {
-        NORMAL_MS
+        normal_ms
+    }
+}
+
+#[cfg(test)]
+mod memory_saver_tests {
+    use super::ram_idle_ms_for;
+    const GIB: u64 = 1 << 30;
+
+    #[test]
+    fn the_memory_saver_shortens_the_normal_and_moderate_timeouts() {
+        assert_eq!(ram_idle_ms_for(Some(8 * GIB), false), 10_000);
+        assert_eq!(ram_idle_ms_for(Some(3 * GIB), false), 5_000);
+        assert_eq!(ram_idle_ms_for(Some(GIB), false), 2_000);
+        assert_eq!(ram_idle_ms_for(None, false), 10_000);
+        assert_eq!(ram_idle_ms_for(Some(8 * GIB), true), 5_000);
+        assert_eq!(ram_idle_ms_for(Some(3 * GIB), true), 3_000);
+        assert_eq!(ram_idle_ms_for(Some(GIB), true), 2_000);
     }
 }
 
@@ -783,6 +808,8 @@ fn sweep() {
     }
     crate::pipeline::save_lists_soon();
     crate::drivercache::start();
+    crate::slabreuse::sweep();
+    crate::featlog::tick();
     crate::shadow::let_go_idle();
     crate::heaps::trim_idle_card_spare();
     let finished = finished();
@@ -3328,8 +3355,9 @@ fn scratch_buffer(host: &Host, size: u64) -> Option<(ID3D12Resource, *mut u8)> {
 /// The two sizes handed out by HostList::scratch_at share one byte limit.
 /// Keep the most recently returned chunk of each size at the end of its stack.
 struct Spare<T> {
-    first: Vec<T>,
-    full: Vec<T>,
+    // Each chunk with the coarse time it came back to the pool.
+    first: Vec<(T, u64)>,
+    full: Vec<(T, u64)>,
     bytes: u64,
 }
 
@@ -3351,12 +3379,13 @@ impl<T> Spare<T> {
             _ => return None,
         };
         self.bytes -= size;
-        Some(chunk)
+        Some(chunk.0)
     }
 
     /// Admit chunks in return order. Leave the rest in the caller's vector
     /// so their resources can be freed after unlocking the pool.
     fn give(&mut self, chunks: &mut Vec<(T, u64)>) {
+        let now = COARSE_MS.load(Ordering::Relaxed);
         let kept = chunks.extract_if(.., |&mut (_, size)| {
             if !matches!(size, SCRATCH_FIRST | SCRATCH_CHUNK) || size > SPARE_MOST - self.bytes {
                 return false;
@@ -3366,12 +3395,57 @@ impl<T> Spare<T> {
         });
         for (chunk, size) in kept {
             if size == SCRATCH_FIRST {
-                self.first.push(chunk);
+                self.first.push((chunk, now));
             } else {
-                self.full.push(chunk);
+                self.full.push((chunk, now));
             }
         }
     }
+
+    /// WERFESR, from vodka-rdna #260: at most [`TRIM_BATCH`] chunks that came back `idle_ms` or
+    /// more ago and `on_card` says live in card memory, oldest first. Returned so their resources
+    /// are freed after the pool's lock.
+    fn trim_idle(&mut self, now: u64, idle_ms: u64, on_card: impl Fn(&T) -> bool) -> (Vec<T>, u64) {
+        let mut out = Vec::new();
+        let mut bytes = 0;
+        for (stack, size) in [(&mut self.first, SCRATCH_FIRST), (&mut self.full, SCRATCH_CHUNK)] {
+            let room = TRIM_BATCH - out.len();
+            for (chunk, _) in stack.extract_if(.., |(chunk, since)| now.saturating_sub(*since) >= idle_ms && on_card(chunk)).take(room) {
+                bytes += size;
+                out.push(chunk);
+            }
+        }
+        self.bytes -= bytes;
+        (out, bytes)
+    }
+}
+
+const TRIM_BATCH: usize = 16;
+
+/// WERFESR, from vodka-rdna #260, opt-in `LARP_TRIM_LIST_BUFFERS=1`: under card memory pressure,
+/// list scratch chunks on the card that no list has taken for `idle_ms` are let go, 16 at a time.
+pub(crate) fn trim_idle_list_buffers(now: u64, idle_ms: u64) {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*ON.get_or_init(|| std::env::var("LARP_TRIM_LIST_BUFFERS").is_ok_and(|v| matches!(v.trim(), "1" | "on" | "true"))) {
+        return;
+    }
+    let chunks = {
+        let mut spare = SPARE.lock().unwrap_or_else(|e| e.into_inner());
+        let (chunks, bytes) = spare.trim_idle(now, idle_ms, |chunk| chunk.card);
+        if !chunks.is_empty() {
+            for i in [1, 3] {
+                ALIVE[i].fetch_sub(chunks.len() as u64, Ordering::Relaxed);
+                ALIVE[i + 1].fetch_sub(bytes, Ordering::Relaxed);
+            }
+            tracing::debug!(chunks = chunks.len(), mb = bytes >> 20, "list scratch: idle card chunks let go (LARP_TRIM_LIST_BUFFERS)");
+            crate::featlog::TRIM_SWEEPS.fetch_add(1, Ordering::Relaxed);
+            crate::featlog::TRIM_CHUNKS.fetch_add(chunks.len() as u64, Ordering::Relaxed);
+            crate::featlog::TRIM_BYTES.fetch_add(bytes, Ordering::Relaxed);
+            crate::featlog!("trim_list_buffers", "card memory tight: {} idle list scratch chunks let go ({} MB)", chunks.len(), bytes >> 20);
+        }
+        chunks
+    };
+    drop(chunks);
 }
 
 /// Scratch chunks no list holds.
@@ -3474,6 +3548,20 @@ mod scratch_pool_tests {
         assert_eq!(pool.take(SCRATCH_CHUNK), None);
         assert_eq!(pool.take(SCRATCH_FIRST), Some(2));
         assert_eq!(pool.bytes, SPARE_MOST - SCRATCH_FIRST);
+    }
+
+    #[test]
+    fn idle_trim_takes_old_card_chunks_in_bounded_batches() {
+        let mut pool = Spare::new();
+        pool.give(&mut vec![(1, SCRATCH_FIRST), (2, SCRATCH_CHUNK), (3, SCRATCH_FIRST)]);
+        let (gone, bytes) = pool.trim_idle(10, 5, |c| *c != 3);
+        assert_eq!(gone, [1, 2]);
+        assert_eq!(bytes, SCRATCH_FIRST + SCRATCH_CHUNK);
+        assert_eq!(pool.bytes, SCRATCH_FIRST);
+        assert!(pool.trim_idle(4, 5, |_| true).0.is_empty());
+        let count = TRIM_BATCH + 3;
+        pool.give(&mut vec![(9, SCRATCH_FIRST); count]);
+        assert_eq!(pool.trim_idle(10, 5, |_| true).0.len(), TRIM_BATCH);
     }
 
     #[test]
@@ -7838,6 +7926,9 @@ impl Host {
         if owned.is_empty() {
             return;
         }
+        // A producer can publish a reused buffer between the submission's first
+        // clear and owned_sends: its clear goes ahead of its upload here.
+        self.flush_slab_zeros(number);
         let (owned, up): (Vec<_>, Vec<_>) = owned.into_iter().partition(|send| send.copy.readback().is_some());
         // Flush any pending alias-pool tile mappings on the graphics queue
         // ahead of uploads into newly created tiled alias-pool buffers
@@ -8241,6 +8332,70 @@ impl Host {
     /// so far go out first here, which holds those of every copy taken (a
     /// piece takes its chunks before its bytes are queued), and the copy
     /// queue goes behind them ([`Host::copies_behind_tiles`]).
+    /// WERFESR (LARP_COPY_SLAB_REUSE, VODKA 0.7.7): the reused copy slab ranges
+    /// (`crate::slabreuse`) cleared on the copy queue ahead of submission
+    /// `number`'s uploads and lists, which all run behind the copy queue
+    /// ([`Host::behind_copies`]). The buffers are kept until it has finished.
+    fn flush_slab_zeros(&self, number: u64) {
+        if !crate::slabreuse::zeros_waiting() {
+            return;
+        }
+        let zeros = crate::slabreuse::take_pending_zeros();
+        if zeros.is_empty() {
+            return;
+        }
+        let Some(source) = crate::slabreuse::zero_source() else {
+            fail(format_args!("copy slabs: reused ranges without a clear source"));
+        };
+        let copies: Vec<_> = zeros
+            .iter()
+            .map(|(to, len)| CopyUp { class: CopyClass::Object, to, from: source, offset: 0, at: 0, len: *len })
+            .collect();
+        self.copy_send(number, &copies);
+        let bytes: u64 = zeros.iter().map(|(_, len)| *len).sum();
+        crate::featlog::SLAB_CLEARS.fetch_add(zeros.len() as u64, Ordering::Relaxed);
+        crate::featlog::SLAB_CLEAR_BYTES.fetch_add(bytes, Ordering::Relaxed);
+        for (to, _) in zeros {
+            retire(to);
+        }
+    }
+
+    /// WERFESR (LARP_RT_COMPACT): prebuilt bottom levels' compaction copies
+    /// (`crate::rt::take_compactions`) on a list of the layer's own, ahead of
+    /// submission `number`'s lists and behind every compute flight; their new
+    /// ranges are named only once this submission has finished (`retire`).
+    fn rt_compact_send(&self, number: u64) {
+        let Some(compactions) = crate::rt::take_compactions() else { return };
+        let Some((lease, list)) = self.small_list() else {
+            drop(compactions);
+            return;
+        };
+        let Ok(l4) = list.cast::<ID3D12GraphicsCommandList4>() else {
+            keep_small(number, (lease, list), Vec::new());
+            drop(compactions);
+            return;
+        };
+        self.graphics_send(crate::queues::SEND_COPIES, |_| true);
+        crate::cardzones::layer(&list, true, "layer: ray tracing compaction copies");
+        let landing = compactions.record(&l4);
+        crate::cardzones::layer_close(&list);
+        // SAFETY: the list's last submission finished; the leases live in `landing` until this one has.
+        let sent = unsafe {
+            crate::submitzones::host(|| -> windows::core::Result<()> {
+                list.Close()?;
+                crate::residency::execute(&self.queues[crate::queues::GRAPHICS], &[Some(list.cast()?)]);
+                Ok(())
+            })
+        };
+        if let Err(e) = sent {
+            fail(format_args!("ray tracing compaction copies could not be sent ({e})"));
+        }
+        self.card_sent(crate::queues::GRAPHICS);
+        keep_small(number, (lease, list), Vec::new());
+        // Lands (moves each structure to its copy) once this submission has finished.
+        retire(landing);
+    }
+
     fn pieces_send(&self, number: u64) {
         let _zone = larp_tracy::zone!("pieces_send");
         let copies = crate::pieces::take();
@@ -10953,6 +11108,8 @@ impl Host {
             // Drain any already-queued piece and owned buffer uploads early and
             // signal the copy queue immediately so copy DMA overlaps submission prep
             // (OceanDrive 58d4718b8b).
+            self.flush_slab_zeros(this_submission);
+            self.rt_compact_send(this_submission);
             self.pieces_send(this_submission);
             if crate::shadow::owned_sends_waiting() {
                 self.small_send(this_submission, prelude_sends.as_mut());
@@ -11187,6 +11344,7 @@ impl Host {
         // The pieces' uploads (`crate::pieces`): ahead of everything of
         // this submission.
         crate::submitzones::to(crate::submitzones::Place::PiecesSend);
+        self.flush_slab_zeros(this_submission);
         self.pieces_send(this_submission);
         // Textures of the title's events (`crate::texevents`): their copies
         // ahead of this submission's lists, then the slots the events wrote.

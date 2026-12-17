@@ -89,8 +89,10 @@ fn warm_soon() {
         let views = find();
         if !needs_probe(&views) {
             tracing::info!(views = views.len(), "driver shader cache: startup warm-map not needed (already mapped)");
+            crate::featlog!("dxcache_warm", "not needed: the driver's cache is already mapped ({} views)", views.len());
             return;
         }
+        crate::featlog!("dxcache_warm", "the driver's cache is not mapped yet ({} views): compiling a throwaway pipeline", views.len());
         let status = match compile_probe() {
             Ok(()) => "compiled",
             Err(_) => "compile failed",
@@ -103,6 +105,11 @@ fn warm_soon() {
             status, views = views.len(), mapped_mb, warm_mapped = !needs_probe(&views), trimmed = trim, skipped,
             elapsed_ms = started.elapsed().as_millis(),
             "driver shader cache: startup warm-map (LARP_DXCACHE_WARM)"
+        );
+        crate::featlog!(
+            "dxcache_warm",
+            "probe {status}; {} views of {mapped_mb} MB mapped now; warm-mapped {}; taken out of the working set {} (pieces skipped {skipped}); {} ms",
+            views.len(), !needs_probe(&views), trim, started.elapsed().as_millis()
         );
     });
     if let Err(error) = spawned {
