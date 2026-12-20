@@ -64,9 +64,16 @@ fn run(id: &'static str) {
                         r#"{{"cmd":"SET_ACTIVITY","args":{{"pid":{},"activity":{activity}}},"nonce":"{nonce}"}}"#,
                         std::process::id()
                     );
-                    if send(&mut pipe, 1, &body).is_err() || read_frame(&mut pipe).is_err() {
+                    let answer = send(&mut pipe, 1, &body).and_then(|()| read_frame(&mut pipe));
+                    let Ok((_, answer)) = answer else {
                         tracing::info!("discord presence: the Discord client closed the connection; trying again");
                         break;
+                    };
+                    let answer = String::from_utf8_lossy(&answer);
+                    if answer.contains(r#""evt":"ERROR""#) {
+                        tracing::warn!(answer = %answer, "discord presence: the client refused the status");
+                    } else if last.is_empty() {
+                        tracing::info!(details = %details, state = %state, "discord presence: status shown");
                     }
                     last = activity;
                 }
