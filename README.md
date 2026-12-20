@@ -21,6 +21,7 @@ Oyun dosyalarını kullanıcının kendisinin sağladığı bir Xbox Series uyum
 - **Performans ve takılma ayarları:** hepsi isteğe bağlı, kapalı gelir.
 - **DLSS 5 seçimi:** motorun içindeki yerleşik DLSS 5 (MFG Unlocker ve ReShade olmadan, model boyutu %100/75/50/25) ya da DLSS 5 Uplift; tek kartta, ikisi aynı anda açılmaz.
 - **Güncellemeler ve sürümler:** launcher açılışta GitHub'daki yeni sürümü haber verir ve tek tıkla günceller (zip'in SHA-256'sı kontrol edilir, değişen dosyalar yedeklenir; ayarlar, tuşlar, kayıtlar ve modlar korunur). **Sürümler** sayfasından istenen sürüme geçilir; `SURUM-DEGISTIR.cmd` aynısını konsoldan yapar.
+- **Logları analiz et ve ayarla:** son oyunun logundan takılma ve FPS düşüşünün sebebini bulur, çözecek ayarı tek tek sorar ve onaylanırsa uygular. PC kurulumu sayfası disk, RAM, sürücü ve eklenti sorunlarını da gösterir.
 - **Discord:** isteğe bağlı "GTA VI oynuyor" durumu; altında oyundan okunan bilgi (karakter, araç, hız, aranma, saat, nakit).
 
 **v2.3'te neler var**
@@ -99,6 +100,8 @@ GPL-3.0-or-later ([LICENSE](LICENSE)).
 - **Shader recompiler fixes** (opt-in, per-program rules keyed by BLAKE3 hash, so only those programs are translated again): far streetlamp profiles sampled as cube arrays in the DXIL (`TextureCubeArray`, face + 8 x slice), point samples of the sun shadow min/max pyramid nudged as the RDNA2 sampler rounds (black 16x16 tiles on NVIDIA), sun tile flags packed whole.
 - **XeSS frame generation 3x/4x** on NVIDIA and AMD, with frame pacing.
 - **Self-updating launcher:** checks the GitHub releases of this repository at start, installs a release zip after checking its size and SHA-256 digest, backs up replaced files and keeps the player's settings, controls and saves; a Versions page switches to any release.
+- **Log analysis in the launcher:** reads the last game's log (world time, FPS, compile stalls, hitches, free RAM at the pipeline preload, frame generator, DLSS 5 GPU time, VRAM pressure, cache disk errors) and offers the setting that fixes each finding, applied only after the player confirms.
+- **Preload under low RAM (opt-in):** the pipelines earlier runs drew are preloaded with only the commit floor, not the 2 GB free-RAM floor; with 946 MB free at start this turned 229 in-world compile stalls into 0.
 - A full disk no longer drops shaders: a translation the cache cannot store is still used for the run.
 - A blue overlay theme and logo.
 
