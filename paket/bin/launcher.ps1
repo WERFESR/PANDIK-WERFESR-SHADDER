@@ -548,7 +548,7 @@ function Join-Keys($arr) { return (@($arr) -join ', ') }
 $script:OptDefaults = [ordered]@{
     frame_rate = '30'; stream_budget = 'tier'; mouse_keyboard = '1'; mouse_sensitivity = 'default'
     mouse_invert_y = '0'; tr_patch_update = '1'; werfesr_menu = '1'; cache_dir = 'default'; fullscreen = '1'
-    button_prompts = 'auto'; rt_sun_shadow_floor = '1'; range_allocator_fix = '1'; title_watchdog = '1'; mip_bias = 'off'; coop = 'off'; mfg_unlocker = '0'; console = 's'; anisotropy16 = '0'; ray_reconstruction = '0'; fg_low_latency = '0'; fast_inflate = '0'; cold_skip = '0'; short_pipeline_wait = '0'; dlss_preset = 'default'; recording_threads = 'default'; skip_intro = '0'; keep_world_load = '0'; quad_prewarm = '0'; pipeline_frame_wait = '0'; audio_lock = '0'; fast_first_compile = '0'; cvv = '0'; no_tearing = '0'; dxcache_warm = '0'; vram_pack = '0'; copy_slab_reuse = '0'; rt_compact = '0'; memory_saver = '0'; grow_counts_copies = '0'; trim_list_buffers = '0'; fps_cap_keep = '0'; inflate_cache = '0'; dstorage_staging = 'default'
+    button_prompts = 'auto'; rt_sun_shadow_floor = '1'; range_allocator_fix = '1'; title_watchdog = '1'; mip_bias = 'off'; coop = 'off'; mfg_unlocker = '0'; console = 's'; anisotropy16 = '0'; ray_reconstruction = '0'; fg_low_latency = '0'; fast_inflate = '0'; cold_skip = '0'; short_pipeline_wait = '0'; dlss_preset = 'default'; recording_threads = 'default'; skip_intro = '0'; keep_world_load = '0'; quad_prewarm = '0'; pipeline_frame_wait = '0'; audio_lock = '0'; fast_first_compile = '0'; cvv = '0'; no_tearing = '0'; dxcache_warm = '0'; dlss_int8 = '0'; vram_pack = '0'; copy_slab_reuse = '0'; rt_compact = '0'; memory_saver = '0'; grow_counts_copies = '0'; trim_list_buffers = '0'; fps_cap_keep = '0'; inflate_cache = '0'; dstorage_staging = 'default'
     shadder_tier = 'auto'; card_budget = 'tier'; kept_mips_mb = 'tier'; arena_keep_mb = 'tier'; anisotropy = 'tier'; rt_minimize_memory = 'tier'; rt_positions_mb = 'tier'; rt_fast_trace = 'tier'; dstorage_cache_gb = 'default'; fma_split = '1'; hair_tile_shadows = '1'; weather_fix = '1'; lazy_pipelines = '0'; parachute_guard = '1'; async_compute = '1'; perf_overlay_start = '0'; hide_pipeline_banner = '0'; gpu_crash_diag = '0'; above_normal_priority = '1'; vsync = '0'; fg_fps_cap = 'off'; ultrawide = 'auto'
 }
 
@@ -840,6 +840,7 @@ function Test-OptValue([string]$Key, [string]$Value) {
         'fast_first_compile' { return $Value -in '0', '1' }
         'cvv' { return $Value -in '0', '1' }
         'dxcache_warm' { return $Value -in '0', '1' }
+        'dlss_int8' { return $Value -in '0', '1' }
         'memory_saver' { return $Value -in '0', '1' }
         'vram_pack' { return $Value -in '0', '1' }
         'copy_slab_reuse' { return $Value -in '0', '1' }
@@ -1275,6 +1276,8 @@ function Get-Presets($Traits) {
     $up = if ($Traits.Rtx) { 'dlss' } else { 'fsr' }
     # MFG Unlocker (Calisma dosyalari) downloaded and on: DLSS frame generation on RTX 30/20 too.
     $mfg = $script:St -and [string]$script:St.OptCur['mfg_unlocker'] -eq '1' -and (Test-Path -LiteralPath (Join-Path $script:BinDir 'mfg\MFGUnlocker.dll'))
+    # DLSS INT8 (bin\dlss-int8) gives RTX 30 DLSS frame generation without MFG Unlocker, as MFG does for the presets.
+    $mfg = $mfg -or ($script:St -and [string]$script:St.OptCur['dlss_int8'] -eq '1' -and (Test-Path -LiteralPath (Join-Path $script:BinDir 'dlss-int8\dlssg_sm86.dll')))
     $fg = if ($Traits.Rtx40 -or $mfg) { 'dlss' } else { 'fsr' }
     $rf = if ($Traits.Nvidia) { 'on' } else { 'off' }
     $lowVram = ($Traits.VramGB -gt 0 -and $Traits.VramGB -le 6)
@@ -1570,7 +1573,7 @@ function Get-EstimateHw {
     return @{ Gpu = $name; VramGB = $t.VramGB; Rtx40 = $t.Rtx40; Rtx50 = ($name -match 'RTX\s*[A-Za-z ]*\s*50\d\d')
         Cpu = $(if ($sys.Cpu) { [string]$sys.Cpu.Name } else { '' }); Threads = $(if ($sys.Cpu) { [string]$sys.Cpu.Threads } else { '' })
         DittoSR = (Test-Path -LiteralPath (Join-Path $script:BinDir 'dittosr\amd_fidelityfx_dx12.dll')); Hz = $hz
-        Mfg = ([string]$script:St.OptCur['mfg_unlocker'] -eq '1' -and (Test-Path -LiteralPath (Join-Path $script:BinDir 'mfg\MFGUnlocker.dll'))) }
+        Mfg = (([string]$script:St.OptCur['mfg_unlocker'] -eq '1' -and (Test-Path -LiteralPath (Join-Path $script:BinDir 'mfg\MFGUnlocker.dll'))) -or ([string]$script:St.OptCur['dlss_int8'] -eq '1' -and (Test-Path -LiteralPath (Join-Path $script:BinDir 'dlss-int8\dlssg_sm86.dll')))) }
 }
 
 function Get-BasisText($E, [string]$Name) {
@@ -1614,7 +1617,7 @@ function Update-FpsView {
     }
     if ($p.FgN -gt 1) { [void]$L.Add(("Kare üretimi {0}x: oyun saniyede {1} kare çiziyor, aradakiler üretiliyor." -f $p.FgN, (Format-FpsRange $p.TitleLo $p.TitleHi))) }
     switch -Wildcard ($p.FgNote) {
-        'no-dlss-fg' { [void]$L.Add('Kartında DLSS kare üretimi yok (RTX 40/50 gerekir): kare üretimi çalışmaz. Kare üretici olarak FSR ya da MVFG seç; ya da Çalışma dosyaları > MFG Unlocker''ı aç.') }
+        'no-dlss-fg' { [void]$L.Add('Kartında DLSS kare üretimi yok (RTX 40/50 gerekir): kare üretimi çalışmaz. Kare üretici olarak FSR ya da MVFG seç; ya da Çalışma dosyaları > DLSS INT8 (RTX 30) ya da MFG Unlocker''ı aç.') }
         'needs-upscaler' { [void]$L.Add('Kare üretimi için yükseltici (DLSS, FSR ya da DittoSR) açık olmalı: şu an kare üretimi çalışmaz.') }
         'no-dittosr' { [void]$L.Add('DittoSR klasörü (bin\dittosr) yok: Ditto kare üretimi çalışmaz.') }
         'max-*' { [void]$L.Add(("Bu kare üretici en fazla {0}x üretir: {0}x sayıldı." -f $p.FgN)) }
@@ -1787,17 +1790,24 @@ function Get-HealthChecks([string]$Root, $Sys, $History, [string]$LogText, $Hags
     # 1. Pakette olmayan ve oyunun yukledigi dosyalar (OptiScaler'in dxgi.dll'i, ReShade, .asi)
     $bin = Join-Path $Root 'bin'
     $foreign = @(); $mfgLegacy = @()
+    # DLSS 5 Uplift (GITC Uplift through ReShade, put there on purpose: bin\dlss5-uplift.installed): its files are not
+    # strangers, it is named once as information.
+    $uplift = Test-Path -LiteralPath (Join-Path $bin 'dlss5-uplift.installed')
+    $upliftFiles = @('dxgi.dll', 'nvngx_latewarp.dll')
     if (Test-Path -LiteralPath $bin) {
         foreach ($f in @(Get-ChildItem -LiteralPath $bin -File -ErrorAction SilentlyContinue)) {
             if ($f.Extension -notin '.dll', '.asi') { continue }
             if ($script:BinKnown -contains $f.Name) { continue }
+            if ($uplift -and $upliftFiles -contains $f.Name) { continue }
             if ($script:HasRuntimes -and (Get-FileProduct $f.FullName).Product -match 'MFG Unlocker') { $mfgLegacy += $f.Name; continue }
             $foreign += $f.Name
         }
         foreach ($d in @(Get-ChildItem -LiteralPath $bin -Directory -ErrorAction SilentlyContinue)) {
+            if ($uplift -and $d.Name -match '^(reshade-shaders|GITC-Uplift)$') { continue }
             if ($d.Name -match 'optiscaler|reshade|plugins|scripts') { $foreign += ($d.Name + '\') }
         }
     }
+    if ($uplift) { & $add 'ok' 'DLSS 5 Uplift (ReShade) kurulu: oyunda Home tuşu > GITC Uplift.' 'Kaldırmak için mod klasöründeki Uninstall.bat''ın sildiği dosyalar: bin\dxgi.dll, *.addon64, gitc-uplift-helper64.exe, nvngx_latewarp.dll, GITC-Uplift\, reshade-shaders\, ReShade.ini.' $null }
     if ($foreign.Count) {
         & $add 'err' ("bin klasöründe pakette olmayan dosyalar: {0}" -f ($foreign -join ', ')) 'Bunlar oyuna araya giriyor (örneğin OptiScaler, dxgi.dll); çökme ve FPS düşüşü yapabilir. Başka bir klasöre taşı. Kare üretimi paketin kendi FSR''ıyla zaten çalışıyor.' $null
     } else { & $add 'ok' 'bin klasöründe yabancı DLL yok.' '' $null }
@@ -1963,6 +1973,8 @@ function Invoke-SelfTest {
     $oldCtl = Join-Path $work 'data\7952987A\controls.ini'
     $oldCtlHash = if (Test-Path $oldCtl) { (Get-FileHash $oldCtl).Hash } else { '' }
     $script:OptPath = Join-Path $work 'options.ini'
+    # Kullanicinin bilerek kurdugu DLSS 5 Uplift isareti test kopyasinin saglik kontrolu sayilarini bozmasin.
+    foreach ($n in 'dlss5-uplift.installed', 'nvngx_latewarp.dll') { $upm = Join-Path $work "bin\$n"; if (Test-Path -LiteralPath $upm) { Remove-Item -LiteralPath $upm -Force } }
     # Yeni cikarilmis bir pakette options.ini yok (ilk acilista varsayilandan yapilir): test kopyasinda da yap.
     if (-not (Test-Path -LiteralPath $script:OptPath) -and (Test-Path -LiteralPath (Join-Path $origRoot 'options.varsayilan.ini'))) { Copy-Item -LiteralPath (Join-Path $origRoot 'options.varsayilan.ini') -Destination $script:OptPath }
     $script:BackedUp = @{}
@@ -3636,6 +3648,24 @@ $script:MainXaml = @'
                     <Grid>
                       <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                       <StackPanel>
+                        <TextBlock Text="DLSS INT8 KARE ÜRETİMİ (RTX 30, MFG'SİZ)" Style="{StaticResource Sec}" Margin="0,0,0,6"/>
+                        <Border x:Name="Int8Pill" CornerRadius="11" Padding="11,3" BorderThickness="1" BorderBrush="#71717A" HorizontalAlignment="Left"><TextBlock x:Name="Int8PillText" FontWeight="SemiBold" Foreground="#A1A1AA"/></Border>
+                      </StackPanel>
+                      <CheckBox x:Name="Int8On" Grid.Column="1" Style="{StaticResource Toggle}" VerticalAlignment="Center"/>
+                    </Grid>
+                    <TextBlock x:Name="Int8Note" Style="{StaticResource Dim}" Margin="0,10,0,0" TextWrapping="Wrap"/>
+                    <TextBlock Style="{StaticResource Dim}" Margin="0,8,0,0" TextWrapping="Wrap" Text="RTX 30 kartlarda DLSS kare üretimini MFG Unlocker olmadan açar (sdli1995/dlssg_for_sm86). Açınca F10'daki kare üreticisi DLSS olur ve MFG Unlocker kapanır; ikisi birlikte çalışmaz."/>
+                    <WrapPanel Margin="0,14,0,0">
+                      <Button x:Name="BtnInt8Get" Content="İndir" Style="{StaticResource PinkBtn}" Margin="0,0,8,8"/>
+                      <Button x:Name="BtnInt8Remove" Content="Kaldır" Style="{StaticResource CyanBtn}" Margin="0,0,8,8"/>
+                    </WrapPanel>
+                  </StackPanel>
+                </Border>
+                <Border Style="{StaticResource Card}">
+                  <StackPanel>
+                    <Grid>
+                      <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                      <StackPanel>
                         <TextBlock Text="MFG UNLOCKER" Style="{StaticResource Sec}" Margin="0,0,0,6"/>
                         <Border x:Name="MfgPill" CornerRadius="11" Padding="11,3" BorderThickness="1" BorderBrush="#71717A" HorizontalAlignment="Left"><TextBlock x:Name="MfgPillText" FontWeight="SemiBold" Foreground="#A1A1AA"/></Border>
                       </StackPanel>
@@ -4961,6 +4991,22 @@ function Update-RuntimeView {
         }
         $gtr = Get-GpuTraits $script:Sys
         if ($on -and $m.State -eq 'on' -and $gtr.Known -and $gtr.Nvidia -and -not $gtr.Rtx40) { $u.MfgNote.Text += '  Not: RTX 20/30 kartta DLSS ara karesini MFG yazılımla yapar; taban FPS yaklaşık üçte bir düşer (bu PC''de 20''den 14''e) ve gecikme artar. Az gecikme için MFG''yi kapat: F10''da FSR 2x daha hafif.' }
+        # DLSS INT8 (MFG'siz DLSS kare uretimi, RTX 30)
+        $i8 = Get-Int8State $script:BinDir
+        $i8on = ([string]$script:St.OptCur['dlss_int8'] -eq '1')
+        if ($i8.State -eq 'on') {
+            if ($i8on) { Set-PillState $u.Int8Pill $u.Int8PillText ("Açık · {0}" -f $i8.Tag) 'Green' } else { Set-PillState $u.Int8Pill $u.Int8PillText ("Kurulu, kapalı · {0}" -f $i8.Tag) 'Orange' }
+            $u.BtnInt8Get.Content = 'Yeniden indir'
+            $u.Int8Note.Text = 'bin\dlss-int8 içinde; dosyalar SHA-256 ile doğrulandı.'
+        } else {
+            Set-PillState $u.Int8Pill $u.Int8PillText 'İndirilmedi' 'TextDim'
+            $u.BtnInt8Get.Content = 'İndir'
+            $u.Int8Note.Text = 'İndir deyince GitHub''dan (sdli1995/dlssg_for_sm86 0.4.3-bugfix2) indirilir, zip''in ve her dosyanın SHA-256''sı kontrol edilir, bin\dlss-int8 içine konur.'
+        }
+        if (-not $sl.Ok) { $u.Int8Note.Text += ("  Uyarı: NVIDIA Streamline eksik (bin\streamline\{0}); kare üretimi bunsuz çalışmaz." -f $sl.Missing) }
+        $u.Int8On.IsChecked = ($i8on -and $i8.State -eq 'on')
+        $u.Int8On.IsEnabled = ($i8.State -eq 'on')
+        $u.BtnInt8Remove.IsEnabled = ($i8.State -eq 'on')
         $u.MfgOn.IsChecked = ($on -and $m.State -eq 'on')
         $u.MfgOn.IsEnabled = ($m.State -eq 'on')
         $u.BtnMfgRemove.IsEnabled = ($m.State -eq 'on')
@@ -5047,6 +5093,24 @@ function Set-MfgEnabled([bool]$On) {
         $fg = [string]$script:St.F10Cur['frame_generator']
         if ($On -and $fg -ne 'dlss') { $script:St.F10Cur['frame_generator'] = 'dlss'; Update-F10Row 'frame_generator'; $msg += ' F10 kare üreticisi DLSS yapıldı (Kaydet).' }
         elseif (-not $On -and $fg -eq 'dlss' -and (Test-NeedsMfgForDlssFg)) { $script:St.F10Cur['frame_generator'] = 'fsr'; Update-F10Row 'frame_generator'; $msg += ' Bu kartta DLSS kare üretimi kilitsiz çalışmadığı için F10 kare üreticisi FSR yapıldı (Kaydet).' }
+        Update-Dirty
+    }
+    Update-RuntimeView
+    Update-Presets
+    Set-Status $msg 'ok'
+}
+
+# DLSS INT8 on/off: on turns MFG Unlocker off (they cannot share a process) and makes F10's frame generator DLSS.
+function Set-Int8Enabled([bool]$On) {
+    if (Test-RuntimeBusy) { Update-RuntimeView; return }
+    if ($On -and (Get-Int8State $script:BinDir).State -ne 'on') { Set-Status 'Önce DLSS INT8''i indir.' 'warn'; Update-RuntimeView; return }
+    Set-OptNow 'dlss_int8' $(if ($On) { '1' } else { '0' })
+    $msg = if ($On) { 'DLSS INT8 açık: RTX 30''da DLSS kare üretimi MFG Unlocker''sız.' } else { 'DLSS INT8 kapalı.' }
+    if ($On -and [string]$script:St.OptCur['mfg_unlocker'] -eq '1') { Set-OptNow 'mfg_unlocker' '0'; $msg += ' MFG Unlocker kapatıldı.' }
+    if ($script:Schema.Settings | Where-Object { $_.key -eq 'frame_generator' }) {
+        $fg = [string]$script:St.F10Cur['frame_generator']
+        if ($On -and $fg -ne 'dlss') { $script:St.F10Cur['frame_generator'] = 'dlss'; Update-F10Row 'frame_generator'; $msg += ' F10 kare üreticisi DLSS yapıldı (Kaydet).' }
+        elseif (-not $On -and $fg -eq 'dlss' -and (Test-NeedsMfgForDlssFg)) { $script:St.F10Cur['frame_generator'] = 'fsr'; Update-F10Row 'frame_generator'; $msg += ' F10 kare üreticisi FSR yapıldı (Kaydet).' }
         Update-Dirty
     }
     Update-RuntimeView
@@ -5304,6 +5368,24 @@ function Build-MainWindow {
     $ui.BtnPkgOpen.Add_Click({ param($snd, $ea) Invoke-Guard { Start-Process explorer.exe ('"' + $script:Root + '"') } })
     $ui.QcMfg.Add_Click({ param($snd, $ea) Invoke-Guard { Set-MfgEnabled ([bool]$snd.IsChecked) } })
     $ui.MfgOn.Add_Click({ param($snd, $ea) Invoke-Guard { Set-MfgEnabled ([bool]$snd.IsChecked) } })
+    $ui.Int8On.Add_Click({ param($snd, $ea) Invoke-Guard { Set-Int8Enabled ([bool]$snd.IsChecked) } })
+    $ui.BtnInt8Get.Add_Click({ param($snd, $ea) Invoke-Guard {
+        if (Test-RuntimeBusy) { return }
+        $r = Show-Dialog 'DLSS INT8 indir' 'GitHub''dan sdli1995/dlssg_for_sm86 0.4.3-bugfix2 paketi indirilecek. Zip''in ve içinden çıkan 9 dosyanın SHA-256''sı (VODKA''nın doğruladığı değerler) kontrol edilir, bin\dlss-int8 içine konur. Hiçbir şey çalıştırılmaz.' @() @('İndir', 'Vazgeç')
+        if ($r -ne 0) { return }
+        Set-Status 'DLSS INT8 indiriliyor...' 'info'
+        Start-RuntimeJob 'Install-Int8 $args[0] $args[1]' @($script:BinDir, [long[]]@(0, 0)) {
+            param($res, $err)
+            if ($err) { Set-Status ("DLSS INT8 kurulamadı: {0}" -f $err) 'err'; Write-Log "int8 kur: $err"; Update-RuntimeView; return }
+            Update-RuntimeView
+            Set-Status ("DLSS INT8 {0} kuruldu ve doğrulandı. Açmak için anahtarı aç." -f $res) 'ok'
+        } } })
+    $ui.BtnInt8Remove.Add_Click({ param($snd, $ea) Invoke-Guard {
+        if (Test-RuntimeBusy) { return }
+        $r = Show-Dialog 'DLSS INT8''i kaldır' 'bin\dlss-int8 klasörü silinecek ve DLSS INT8 kare üretimi kapanacak.' @() @('Kaldır', 'Vazgeç')
+        if ($r -ne 0) { return }
+        if ([string]$script:St.OptCur['dlss_int8'] -eq '1') { Set-Int8Enabled $false }
+        Remove-Int8 $script:BinDir; Update-RuntimeView; Set-Status 'DLSS INT8 kaldırıldı.' 'ok' } })
     $ui.BtnMfgGet.Add_Click({ param($snd, $ea) Invoke-Guard {
         if (Test-RuntimeBusy) { return }
         if ($script:MfgLatest) { Start-MfgInstall $script:MfgLatest } else { Start-MfgCheck -Install } } })

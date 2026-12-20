@@ -487,3 +487,77 @@ function Set-Dlss5Settings([string]$Bin, [hashtable]$Values) {
     $p = Join-Path $Bin 'RTXMFG-Universal.json'
     [IO.File]::WriteAllText($p, ($o | ConvertTo-Json -Compress -Depth 6), (New-Object Text.UTF8Encoding($false)))
 }
+
+# ---- DLSS INT8 (sdli1995/dlssg_for_sm86): DLSS kare uretimi RTX 30'da MFG Unlocker'siz ---------------------------
+# Motor bin\dlss-int8\dlssg_sm86.dll'i LARP_DLSS_INT8 ile yukler (streamline.rs load_dlss_int8). Adres ve SHA-256'lar
+# VODKA'nin scripts\get-runtimes.ps1 (DLSSINT8, 0.4.3-bugfix2) listesinden.
+$script:Int8Pkg = @{
+    Tag = '0.4.3-bugfix2'
+    Url = 'https://github.com/sdli1995/dlssg_for_sm86/releases/download/0.4.3-bugfix2/dlssg-release-0.4.3-bugfix2-x64.zip'
+    Sha256 = '032735c063d372d52961ca4583d449fa2f800be74d5d6373da3ee9b574bc0860'
+    Files = @(
+        @('dlssg_sm86.dll', '898190fe1521027cd6b3a2a881a2558a993be7dbf9c94ec90c6128e36f634a56', 'version.dll'),
+        @('dlssg_sm86/backend/sm86_backend.dll', '2e73ff16db16cf75bd9aecfdbe918520c112db4595572602bab0be311e472fdb', $null),
+        @('dlssg_sm86/kernels/fg_kernels.dll', '1b98a185873edefbfac0fbc2874b1da85289b84c963d340f87c7cc5e7eaff7b3', $null),
+        @('dlssg_sm86/runtime/nvngx_dlssg.dll', 'cadee1aa6db3907babdc3285da2aebc4553d92b89c38ba3eae8abd8bba1bea72', $null),
+        @('dlssg_sm86/sr/nvngx_dlss.dll', '858ccff96360c3098db9264cd6f13d04a027e09b6ce7ad5bbc297570e824b4f2', $null),
+        @('dlssg_sm86/sr/sr_kernels.dll', 'da77fb2ee39137145545511b68a179c85942b32615ddc615dcc4807a9c48801c', $null),
+        @('dlssg_sm86/rr/nvngx_dlssd.dll', '8be37e0da7a04852a84e45315f7d231ca59a3c3c71f6b4ea9680e883966b3cbf', $null),
+        @('dlssg_sm86/rr/rr_kernels.dll', '66450c1e516c8341323adb95eb4b872b8165ee6bec0edc0c7919368c94d4cc7a', $null),
+        @('THIRD_PARTY_NOTICES.txt', '4963071aad4988b4b2323a35eb36ae0fbb23faba3d50be03cf0d85313f5206b9', $null)
+    )
+}
+
+# 'on' when every file of the package is in bin\dlss-int8 (sizes not hashed here: Install checked them), else 'none'.
+function Get-Int8State([string]$Bin) {
+    $dir = Join-Path $Bin 'dlss-int8'
+    foreach ($f in $script:Int8Pkg.Files) { if (-not (Test-Path -LiteralPath (Join-Path $dir $f[0]))) { return [pscustomobject]@{ State = 'none'; Dir = $dir; Missing = $f[0] } } }
+    $tag = ''; $t = Join-Path $dir 'surum.txt'; if (Test-Path -LiteralPath $t) { $tag = ([IO.File]::ReadAllLines($t) | Select-Object -First 1) }
+    return [pscustomobject]@{ State = 'on'; Dir = $dir; Missing = ''; Tag = $tag }
+}
+
+# Downloads the package (temporary file beside bin, on the package's drive), checks the zip's and every file's
+# SHA-256, then puts the files in bin\dlss-int8. Nothing is run.
+function Install-Int8([string]$Bin, [long[]]$Progress) {
+    $p = $script:Int8Pkg
+    if ($p.Url -notmatch '^https://github\.com/sdli1995/dlssg_for_sm86/releases/download/') { throw "unexpected download address: $($p.Url)" }
+    $tmp = Join-Path (Split-Path -Parent $Bin) ('dlss-int8-indirme-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+    [void](New-Item -ItemType Directory -Path $tmp)
+    try {
+        $zip = Join-Path $tmp 'int8.zip'
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+        $old = $ProgressPreference; $ProgressPreference = 'SilentlyContinue'
+        try { Invoke-WebRequest -Uri $p.Url -OutFile $zip -UseBasicParsing -TimeoutSec 600 -Headers @{ 'User-Agent' = 'PANDIK-launcher' } } finally { $ProgressPreference = $old }
+        $got = Get-Sha256 $zip
+        if ($got -ne $p.Sha256) { throw "zip checksum mismatch: $got" }
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $stage = Join-Path $tmp 'files'
+        $za = [IO.Compression.ZipFile]::OpenRead($zip)
+        try {
+            foreach ($f in $p.Files) {
+                $src = if ($f[2]) { $f[2] } else { $f[0] }
+                $entry = $za.GetEntry($src)
+                if (-not $entry) { $entry = @($za.Entries | Where-Object { $_.FullName -replace '\\', '/' -ieq $src }) | Select-Object -First 1 }
+                if (-not $entry) { throw "zip has no $src" }
+                $out = Join-Path $stage ($f[0] -replace '/', '\')
+                [void](New-Item -ItemType Directory -Force -Path (Split-Path -Parent $out))
+                [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $out, $true)
+                $h = Get-Sha256 $out
+                if ($h -ne $f[1]) { throw "$($f[0]) checksum mismatch: $h" }
+            }
+        } finally { $za.Dispose() }
+        $dir = Join-Path $Bin 'dlss-int8'
+        foreach ($f in $p.Files) {
+            $to = Join-Path $dir ($f[0] -replace '/', '\')
+            [void](New-Item -ItemType Directory -Force -Path (Split-Path -Parent $to))
+            Copy-Item -LiteralPath (Join-Path $stage ($f[0] -replace '/', '\')) -Destination $to -Force
+        }
+        [IO.File]::WriteAllText((Join-Path $dir 'surum.txt'), ("{0}`r`nzip sha256 {1}`r`n{2}`r`n" -f $p.Tag, $p.Sha256, $p.Url))
+        return $p.Tag
+    } finally { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
+}
+
+function Remove-Int8([string]$Bin) {
+    $dir = Join-Path $Bin 'dlss-int8'
+    if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Recurse -Force }
+}
