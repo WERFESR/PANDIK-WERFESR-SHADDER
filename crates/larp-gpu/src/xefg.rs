@@ -12,6 +12,12 @@
 //!
 //! Ported from MrEikka/jaxe (GPL-3.0, as larp), `crates/jaxe-gpu/src/xefg.rs`. While its swap chain presents,
 //! FSR/DLSS frame generation ([`crate::dlssfg`]) and AMD's swap chain ([`crate::fsrfg`]) stay off: one generator.
+//!
+//! Off Intel cards Intel's library generates one frame (2x) at most. For the known `libxess_fg.dll` 1.3.1.78 (XeSS
+//! SDK 3.0.1 / 3.0.2), that cap is lifted in memory before its context is made ([`crate::xeunlock`]), up to three
+//! (4x), and its present thread is made to give each generated frame a time slot of its own ([`crate::xepacing`]).
+//! Both from HJY-hajiyang/VDL-FSR (GPL-3.0), after OptiScaler / AMD-NR's XeFGUnlock and XeFGPacing. The multiplier
+//! then follows F10's frame generation count in game (2x, 3x, 4x or Off), within the most the library takes.
 
 use std::ffi::{CStr, c_char, c_void};
 use std::ptr::{null, null_mut};
@@ -169,12 +175,14 @@ pub(crate) fn presents() -> bool {
 }
 
 static PRESENTS: AtomicBool = AtomicBool::new(false);
+/// The interpolated frames Intel's library was unlocked for ([`crate::xeunlock`]; 0: its own cap).
+static UNLOCKED: AtomicU32 = AtomicU32::new(0);
 
 /// The frames shown to each of the title's while XeSS FG generates now (0: not generating).
 static SHOWN_EACH: AtomicU32 = AtomicU32::new(0);
-/// If the user asked for a higher multiplier than Intel's SDK allows on this GPU
-/// (e.g. 3x/4x on NVIDIA/AMD, where Intel caps `libxess_fg` to 2x), stores the
-/// capped multiplier (`> 0`) so the overlay and logs can explain why.
+/// If the user asked for a higher multiplier than Intel's library takes on this GPU
+/// (3x/4x on NVIDIA/AMD with a `libxess_fg` the unlock does not know, where Intel caps it
+/// at 2x), stores the capped multiplier (`> 0`) so the overlay and logs can explain why.
 static CAPPED_TO: AtomicU32 = AtomicU32::new(0);
 static GENERATED: AtomicU64 = AtomicU64::new(0);
 
@@ -185,10 +193,12 @@ pub(crate) fn status() -> Option<(String, u32)> {
 }
 
 /// If XeSS FG was clamped below the requested multiplier (Intel caps non-Intel
-/// GPUs at 2x), returns `(requested, active)`.
+/// GPUs at 2x, unless its library was unlocked), returns `(requested, active)`.
 pub(crate) fn capped() -> Option<(u32, u32)> {
     let cap = CAPPED_TO.load(Relaxed);
-    (cap > 0 && asked() > cap).then(|| (asked(), cap))
+    // The multiplier is chosen at startup here (no in-game change of it on this base).
+    let wanted = asked();
+    (cap > 0 && wanted > cap).then_some((wanted, cap))
 }
 
 fn resolve_xess_dir() -> Result<std::path::PathBuf, String> {
@@ -223,6 +233,20 @@ fn load() -> Result<Api, String> {
     };
     let xell = open("libxell.dll")?;
     let fg = open("libxess_fg.dll")?;
+    // Before any context is made: up to 4x whenever XeSS is asked for, so F10 can switch 2x, 3x and 4x in game.
+    // Only the known build is patched; any other keeps Intel's cap.
+    if asked() > 0 && crate::xeunlock::enabled() {
+        const MOST: u32 = 3;
+        match crate::xeunlock::apply(fg, MOST) {
+            Ok(build) => {
+                UNLOCKED.store(MOST, Relaxed);
+                tracing::info!(%build, most = MOST + 1, "XeSS frame generation: unlocked for more than one generated frame");
+                // The library paces only one generated frame itself: above 2x the rest would come in a clump.
+                crate::xepacing::install(fg);
+            }
+            Err(why) => tracing::warn!(%why, "XeSS frame generation: not unlocked past Intel's cap"),
+        }
+    }
     let find = |m, name: &CStr| -> Result<usize, String> {
         // SAFETY: a loaded module and a terminated name.
         unsafe { GetProcAddress(m, name.as_ptr().cast()) }.map(|f| f as usize).ok_or_else(|| format!("no {}", name.to_string_lossy()))
@@ -293,6 +317,14 @@ struct Running {
     flags: u32,
     enabled: bool,
     tagged: bool,
+    /// The multiplier last handed to Intel's swap chain (2 to 4; one it refused is not asked again).
+    #[allow(dead_code)]
+    multiplier: u32,
+    /// The most interpolated frames the library takes (its own most, or the unlocked one).
+    #[allow(dead_code)]
+    max_interpolated: u32,
+    /// The multiplier was just changed: the next tagged frame starts the history over.
+    retune_reset: bool,
     /// The frame id last given to `xellSleep`.
     slept: Option<u32>,
     meter: Meter,
@@ -433,15 +465,17 @@ pub(crate) fn swap_chain(
     let mut props = Properties::default();
     // SAFETY: a made context and room for the answer.
     unsafe { (api.properties)(fg, &mut props) };
-    let interpolated = (asked() - 1).min(props.max_supported_interpolations.max(1));
-    let most = props.max_supported_interpolations.saturating_add(1);
+    // WERFESR (vodka-rdna a757f2b): with libxess_fg 1.3.1.78 unlocked in memory ([`crate::xeunlock`]) up to 4x.
+    let max_interpolated = props.max_supported_interpolations.max(UNLOCKED.load(Relaxed));
+    let interpolated = (asked() - 1).min(max_interpolated.max(1));
+    let most = max_interpolated.saturating_add(1);
     let actual = interpolated.saturating_add(1);
     if asked() > most {
         CAPPED_TO.store(actual, Relaxed);
         tracing::warn!(
             asked = asked(),
             most,
-            "XeSS frame generation: requested {}x, but Intel libxess_fg caps non-Intel GPUs at {}x (3x/4x require Intel Arc); running at {}x",
+            "XeSS frame generation: requested {}x, but this libxess_fg caps it at {}x (the unlock takes only 1.3.1.78); running at {}x",
             asked(),
             most,
             actual,
@@ -462,11 +496,24 @@ pub(crate) fn swap_chain(
     tracing::info!(
         version = VERSION.get().map_or("?", String::as_str),
         asked = asked(),
-        most = props.max_supported_interpolations.saturating_add(1),
+        most,
         multiplier = interpolated.saturating_add(1),
+        unlocked = UNLOCKED.load(Relaxed) > 1,
         "XeSS frame generation: its swap chain presents"
     );
-    *held() = Some(Running { fg, xell, id: 0, flags, enabled: false, tagged: false, slept: None, meter: Meter::new() });
+    *held() = Some(Running {
+        fg,
+        xell,
+        id: 0,
+        flags,
+        enabled: false,
+        tagged: false,
+        multiplier: interpolated.saturating_add(1),
+        max_interpolated: max_interpolated.max(interpolated),
+        retune_reset: false,
+        slept: None,
+        meter: Meter::new(),
+    });
     SHOWN_EACH.store(0, Relaxed);
     PRESENTS.store(true, Release);
     Some(swap_chain)
@@ -541,9 +588,11 @@ pub(crate) fn tag(
         projection,
         jitter: input.jitter,
         motion_scale: input.vectors_scale,
-        reset_history: u32::from(input.reset || !r.enabled),
-        frame_render_time: 0.0,
+        reset_history: u32::from(input.reset || !r.enabled || r.retune_reset),
+        // The measured render time once the pacing has seen whole frames (0: the library measures it).
+        frame_render_time: crate::xepacing::render_time_ms() as f32,
     };
+    crate::xepacing::note_fed_frame_time(f64::from(constants.frame_render_time));
     let raw = list.as_raw();
     // SAFETY: a live context and an open list; the resources live until the list has run (the frame's copies are
     // kept by the next frame's dispatch only after this present).
