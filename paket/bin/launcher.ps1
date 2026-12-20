@@ -11,7 +11,7 @@ param(
     [string]$PackageRoot
 )
 $ErrorActionPreference = 'Stop'
-$script:LauncherVersion = '2.3.1'
+$script:LauncherVersion = '2.3.2'
 
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Xaml
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
@@ -40,6 +40,9 @@ if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'calisma.ps1')) { . (Join-Pa
 $script:HasVersions = $false
 if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'surum.ps1')) { . (Join-Path $PSScriptRoot 'surum.ps1'); $script:HasVersions = $true }
 $script:Releases = @(); $script:PandikUpdate = $null
+# PC kurulumu > "Logları analiz et ve ayarla": bin\cozum.ps1.
+$script:HasCozum = $false
+if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'cozum.ps1')) { . (Join-Path $PSScriptRoot 'cozum.ps1'); $script:HasCozum = $true }
 $script:HasTrainer = $false
 if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'trainer.ps1')) { . (Join-Path $PSScriptRoot 'trainer.ps1'); $script:HasTrainer = $true }
 
@@ -1814,7 +1817,9 @@ function Get-HealthChecks([string]$Root, $Sys, $History, [string]$LogText, $Hags
     $foreign = @(); $mfgLegacy = @()
     # DLSS 5 Uplift (GITC Uplift through ReShade, put there on purpose: bin\dlss5-uplift.installed): its files are not
     # strangers, it is named once as information.
-    $uplift = Test-Path -LiteralPath (Join-Path $bin 'dlss5-uplift.installed')
+    # (also when switched off on the DLSS 5 card: its marker and dxgi.dll are then *.kapali, GITC-Uplift\ stays)
+    $upliftOn = Test-Path -LiteralPath (Join-Path $bin 'dlss5-uplift.installed')
+    $uplift = $upliftOn -or (Test-Path -LiteralPath (Join-Path $bin 'GITC-Uplift'))
     $upliftFiles = @('dxgi.dll', 'nvngx_latewarp.dll')
     if (Test-Path -LiteralPath $bin) {
         foreach ($f in @(Get-ChildItem -LiteralPath $bin -File -ErrorAction SilentlyContinue)) {
@@ -1829,7 +1834,8 @@ function Get-HealthChecks([string]$Root, $Sys, $History, [string]$LogText, $Hags
             if ($d.Name -match 'optiscaler|reshade|plugins|scripts') { $foreign += ($d.Name + '\') }
         }
     }
-    if ($uplift) { & $add 'ok' 'DLSS 5 Uplift (ReShade) kurulu: oyunda F3 tuşu > GITC Uplift.' 'Kaldırmak için mod klasöründeki Uninstall.bat''ın sildiği dosyalar: bin\dxgi.dll, *.addon64, gitc-uplift-helper64.exe, nvngx_latewarp.dll, GITC-Uplift\, reshade-shaders\, ReShade.ini.' $null }
+    if ($uplift -and -not $upliftOn) { & $add 'ok' 'DLSS 5 Uplift (ReShade) kurulu, şu an kapalı (Çalışma dosyaları > DLSS 5 kartı).' '' $null }
+    elseif ($uplift) { & $add 'ok' 'DLSS 5 Uplift (ReShade) kurulu: oyunda F3 tuşu > GITC Uplift.' 'Kaldırmak için mod klasöründeki Uninstall.bat''ın sildiği dosyalar: bin\dxgi.dll, *.addon64, gitc-uplift-helper64.exe, nvngx_latewarp.dll, GITC-Uplift\, reshade-shaders\, ReShade.ini.' $null }
     if ($foreign.Count) {
         & $add 'err' ("bin klasöründe pakette olmayan dosyalar: {0}" -f ($foreign -join ', ')) 'Bunlar oyuna araya giriyor (örneğin OptiScaler, dxgi.dll); çökme ve FPS düşüşü yapabilir. Başka bir klasöre taşı. Kare üretimi paketin kendi FSR''ıyla zaten çalışıyor.' $null
     } else { & $add 'ok' 'bin klasöründe yabancı DLL yok.' '' $null }
@@ -1914,13 +1920,99 @@ function Get-HealthChecks([string]$Root, $Sys, $History, [string]$LogText, $Hags
             & $add 'warn' ("Ekran kartı donma süresi (TDR) {0} sn (Windows varsayılanı)." -f $Tdr) 'Ekran kartı 2 saniye cevap vermezse Windows sürücüyü sıfırlıyor; oyun "Device Lost" ile kapanıyor. Aşağıdaki butonla 10 saniye yap (yönetici izni ister, bilgisayarı yeniden başlatınca geçerli olur).' 'tdr'
         }
     }
+    # 8. Önbellek diskinde boş yer: dolunca shader'lar kaydedilemiyor, her açılış baştan hazırlıyor.
+    if ($Sys -and $Sys.CacheDrive -and $null -ne $Sys.CacheDrive.FreeGB) {
+        $fg = [double]$Sys.CacheDrive.FreeGB
+        if ($fg -lt 3) { & $add 'err' ("Önbellek diskinde ({0}:) sadece {1:0.#} GB boş yer var." -f $Sys.CacheDrive.Letter, $fg) 'Disk dolunca shader''lar kaydedilemiyor: her açılış baştan hazırlanıyor, oyun içinde takılma oluyor. En az 10 GB boş yer aç ya da Paket ayarlarından önbelleği boş bir SSD''ye taşı.' $null }
+        elseif ($fg -lt 10) { & $add 'warn' ("Önbellek diskinde ({0}:) {1:0.#} GB boş yer var." -f $Sys.CacheDrive.Letter, $fg) 'Motor 10 GB''ın altında çözülmüş doku saklamayı bırakır; yeni bir sürümde shader''lar yeniden hazırlanınca disk dolabilir. 10 GB''ın üstünde tut.' $null }
+        else { & $add 'ok' ("Önbellek diskinde {0:0} GB boş yer var." -f $fg) '' $null }
+    }
+    # 9. Oyun ya da önbellek HDD'de.
+    if ($Sys -and $Sys.GameDrive -and $Sys.GameDrive.Kind -eq 'HDD') { & $add 'warn' ("Oyun dosyaları HDD'de ({0}:)." -f $Sys.GameDrive.Letter) 'Dünya yüklenirken ve araba sürerken dokular geç gelir, takılma olur. Oyun klasörünü SSD''ye taşı.' $null }
+    if ($Sys -and $Sys.CacheDrive -and $Sys.CacheDrive.Kind -eq 'HDD') { & $add 'warn' ("Shader önbelleği HDD'de ({0}:)." -f $Sys.CacheDrive.Letter) 'Her açılışta 90 bin pipeline okunuyor; HDD''de bu dakikalar sürer. Paket ayarlarından önbellek klasörünü SSD''ye al.' $null }
+    # 10. RAM: 16 GB altı zorlanıyor.
+    if ($Sys -and $Sys.Ram -and [double]$Sys.Ram.TotalGB -gt 0 -and [double]$Sys.Ram.TotalGB -lt 15) { & $add 'warn' ("Bilgisayarda {0:0} GB RAM var." -f [double]$Sys.Ram.TotalGB) 'Oyun en az 16 GB istiyor. Paket ayarlarında "Hafıza tasarrufu" ve "RAM azken de oyun içi takılmayı önle"yi aç; sayfa dosyası SSD''de ve büyük olsun.' $null }
+    # 11. FrameWarp eklentisi (ReShade): pipeline'ları çok yavaşlatır.
+    $fwOn = @(Get-ChildItem -LiteralPath $bin -File -Filter '*.addon64' -ErrorAction SilentlyContinue | Where-Object { $_.Name -match 'FrameWarp' })
+    if ($fwOn.Count) { & $add 'err' ("FrameWarp eklentisi açık: {0}." -f (($fwOn | ForEach-Object Name) -join ', ')) 'Her shader''ın hazırlanmasını yaklaşık 100 kat yavaşlatıyor (bir ölçümde 2 FPS). "Logları analiz et ve ayarla" bunu kapatabilir ya da dosyanın adını .kapali yap.' $null }
+    # 12. Yerleşik DLSS 5 için NVIDIA sürücüsü 610.88 ve üstü.
+    if ($script:St -and [string]$script:St.OptCur['neural_rendering'] -eq '1' -and $Sys -and @($Sys.Smi).Count) {
+        $dv = 0.0; [void][double]::TryParse([string]@($Sys.Smi)[0].Driver, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$dv)
+        if ($dv -gt 0 -and $dv -lt 610.88) { & $add 'warn' ("Yerleşik DLSS 5 açık ama NVIDIA sürücüsü {0}." -f @($Sys.Smi)[0].Driver) 'RTX 20/30/40 kartlarda yerleşik DLSS 5 en az 610.88 sürücü istiyor; eskisinde açılmaz. Sürücüyü güncelle.' $null }
+    }
+    # 13. Son oyunda takılma: log analizine yönlendir.
+    if ($script:HasCozum -and $LogText) {
+        $lm = Get-LogMetrics $LogText
+        if ($lm.Entry -and $lm.WorldSec -ge 60) {
+            $pm = $lm.Hitches / ($lm.WorldSec / 60)
+            if ($lm.Stalls -ge 15 -or $pm -ge 15) { & $add 'warn' ("Son oyunda takılma vardı: {0} shader takılması, dakikada {1:0} kısa takılma." -f $lm.Stalls, $pm) 'Yukarıdaki "Logları analiz et ve ayarla" düğmesine bas: sebebini bulur ve çözecek ayarı sorar.' $null }
+            else { & $add 'ok' ("Son oyun akıcıydı: FPS ortanca {0:0.#}, {1} shader takılması." -f $lm.FpsMedian, $lm.Stalls) '' $null }
+        }
+    }
     return $L.ToArray()
+}
+
+# ---- Logları analiz et ve ayarla (bin\cozum.ps1) --------------------------------------------------------
+function Invoke-LogFix {
+    if (-not $script:HasCozum) { return }
+    if (Get-GameRunning) { [void](Show-Dialog 'Oyun açık' 'Ayarlar oyun kapalıyken değiştirilir. Önce oyunu kapat, sonra tekrar bas.' @() @('Tamam')); return }
+    $text = Read-PlayLogs $script:Root
+    $m = Get-LogMetrics $text
+    $sum = Format-LogSummary $m
+    $f10 = @{}; foreach ($k in $script:St.F10Cur.Keys) { $f10[$k] = [string]$script:St.F10Cur[$k] }
+    $opt = @{}; foreach ($k in $script:St.OptCur.Keys) { $opt[$k] = [string]$script:St.OptCur[$k] }
+    $found = @(Get-LogFindings $script:BinDir $m $opt $f10 $script:Sys $text)
+    Write-Log ("log analizi: {0} | {1} bulgu" -f $sum, $found.Count)
+    if (-not $found.Count) {
+        $script:UI.LogFixNote.Text = $sum + ' Bilinen bir sorun bulunmadı.'
+        [void](Show-Dialog 'Log analizi' ($sum + "`n`nBilinen bir sorun bulunmadı. Takılma sürüyorsa Konsol > ""Logları topla"" ile oluşan zip'i gönder.") @() @('Tamam'))
+        return
+    }
+    $fixable = @($found | Where-Object { @($_.Changes).Count }).Count
+    if ((Show-Dialog 'Log analizi' ("{0}`n`n{1} şey bulundu ({2} tanesi bir ayarla çözülür). Her birini tek tek göstereceğim: Uygula dersen değişir, Geç dersen dokunulmaz." -f $sum, $found.Count, $fixable) @() @('Devam', 'Vazgeç')) -ne 0) { return }
+    $done = New-Object System.Collections.Generic.List[string]
+    $i = 0
+    foreach ($fd in $found) {
+        $i++
+        $changes = @($fd.Changes)
+        $head = "{0}/{1}  {2}" -f $i, $found.Count, $fd.Title
+        if (-not $changes.Count) { [void](Show-Dialog $head $fd.Why @() @('Tamam')); continue }
+        $lines = @($changes | ForEach-Object { '  • ' + (Format-LogChange $_) })
+        $msg = "{0}`n`nUygula dersen şu değişir (yedeği alınır):`n{1}" -f $fd.Why, ($lines -join "`n")
+        if ((Show-Dialog $head $msg @() @('Uygula', 'Geç')) -ne 0) { continue }
+        $f10Changed = $false
+        foreach ($c in $changes) {
+            try {
+                switch ($c.Kind) {
+                    'opt' { Set-OptNow $c.Key $c.Value }
+                    'f10' {
+                        if ($script:Schema -and $script:Schema.ByKey.ContainsKey($c.Key) -and (Test-F10Value $script:Schema $c.Key $c.Value)) {
+                            $script:St.F10Cur[$c.Key] = $c.Value; Update-F10Row $c.Key; $f10Changed = $true
+                        } else { Write-Log "log analizi: F10 $($c.Key)=$($c.Value) bu programda yok, atlandı" }
+                    }
+                    'off' { if (Test-Path -LiteralPath $c.Path) { Move-Item -LiteralPath $c.Path -Destination ($c.Path + '.kapali') -Force } }
+                }
+                $done.Add((Format-LogChange $c))
+            } catch { Write-Log ("log analizi: {0} uygulanamadı: {1}" -f (Format-LogChange $c), $_.Exception.Message) }
+        }
+        if ($f10Changed) { [void](Save-F10) }
+    }
+    Update-Dirty
+    if ($script:HasRuntimes) { Update-RuntimeView }
+    Update-HealthView
+    if ($done.Count) {
+        $script:UI.LogFixNote.Text = ("Uygulandı ({0:dd.MM HH:mm}): {1}. Oyunun bir sonraki açılışında geçerli." -f (Get-Date), ($done -join ', '))
+        Set-Status ("Log analizi: {0} ayar değişti. Oyunu yeniden açınca geçerli." -f $done.Count) 'ok'
+    } else {
+        $script:UI.LogFixNote.Text = $sum + ' Hiçbir şey değiştirilmedi.'
+        Set-Status 'Log analizi: hiçbir şey değiştirilmedi.' 'info'
+    }
 }
 
 function Update-HealthView {
     $u = $script:UI
     if (-not $u -or -not $u.ContainsKey('HealthList')) { return }
-    $text = Read-LastPlayLog $script:Root
+    $text = if ($script:HasCozum) { Read-PlayLogs $script:Root } else { Read-LastPlayLog $script:Root }
     $tdr = if ($script:HasRuntimes) { Get-TdrDelay } else { $null }
     $script:Health = @(Get-HealthChecks $script:Root $script:Sys $script:History $text (Get-HagsMode) $tdr)
     $u.HealthList.Children.Clear()
@@ -1982,6 +2074,21 @@ function Invoke-SelfTest {
         Assert ($null -eq (Find-PandikUpdate $fake 'v2.4')) 'surum: guncelken bildirim yok'
         Assert ((Test-PandikEntryName 'bin/GTA6.exe') -and -not (Test-PandikEntryName '../x') -and -not (Test-PandikEntryName 'C:/x') -and -not (Test-PandikEntryName '/x')) 'surum: zip yolu paketin disina cikamaz'
         Assert ($script:PandikKeep -contains 'bin/bindings.ini') 'surum: tus atamalari korunur'
+    }
+    if ($script:HasCozum) {
+        $ts = '2026-12-20T14:21:00.000000Z'
+        $fake = @("$ts INFO larp_gpu::pipeline::make: pipelines: memory floor reached for this preload group, remaining pipelines will load on demand tier=1 floor_mb=2048 avail_commit_mb=49945 avail_phys_mb=946",
+            "$ts INFO larp_gpu::pipeline::make: pipelines: startup queue drained, switching to steady workers made=97565 kept_preloaded=64 preload_ram_skipped=10801")
+        for ($k = 0; $k -lt 30; $k++) { $fake += ('2026-12-20T14:24:{0:00}.000000Z WARN larp_gpu::pipeline: stall on draw/dispatch ms=200' -f $k) }
+        $fake += '2026-12-20T14:30:00.000000Z INFO larp_gpu::host: 14.1 fps, 70.0 ms/frame, 9000 draws/frame'
+        $lm = Get-LogMetrics ($fake -join "`n")
+        Assert ($lm.Floor1Phys -eq 946 -and $lm.Kept -eq 64 -and $lm.Stalls -ge 29) 'log analizi: RAM ve takilma okunur'
+        $fx = @(Get-LogFindings '' $lm @{ drawn_preload_low_ram = '0' } @{} $null ($fake -join "`n"))
+        Assert (@($fx | Where-Object { $_.Id -eq 'lowram' -and $_.Changes[0].Key -eq 'drawn_preload_low_ram' -and $_.Changes[0].Value -eq '1' }).Count -eq 1) 'log analizi: RAM azken on hazirlama onerilir'
+        $fx2 = @(Get-LogFindings '' $lm @{ drawn_preload_low_ram = '1' } @{} $null ($fake -join "`n"))
+        Assert (-not @($fx2 | Where-Object { $_.Id -eq 'lowram' }).Count) 'log analizi: acik ayar tekrar onerilmez'
+        Assert ((Get-LogFindings '' (Get-LogMetrics '') @{} @{} $null '').Count -eq 0) 'log analizi: bos logda oneri yok'
+        Assert (Test-OptValue 'drawn_preload_low_ram' '1') 'log analizi: onerdigi ayar gecerli'
     }
     # --- calisma kopyasi: orijinal test paketine dokunma
     $work = Join-Path ([IO.Path]::GetTempPath()) ('werfesr-selftest-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
@@ -3356,6 +3463,14 @@ $script:MainXaml = @'
             <Grid>
               <Grid.ColumnDefinitions><ColumnDefinition Width="1.1*"/><ColumnDefinition Width="16"/><ColumnDefinition Width="1*"/></Grid.ColumnDefinitions>
               <StackPanel Grid.Column="0">
+                <Border Style="{StaticResource Card}">
+                  <StackPanel>
+                    <TextBlock Text="LOGLARDAN SORUN BUL VE AYARLA" Style="{StaticResource Sec}" Margin="0,0,0,8"/>
+                    <TextBlock Style="{StaticResource Dim}" TextWrapping="Wrap" Text="Takılma, FPS düşüşü ya da çökme mi yaşadın? Bu düğme son oyununun logunu okur: takılmaların sebebini rakamlarıyla bulur ve çözecek ayarı söyler. Her öneriyi tek tek sorar, sen onaylamadan hiçbir şey değişmez."/>
+                    <TextBlock x:Name="LogFixNote" Style="{StaticResource Dim}" Foreground="#BFF5D6" TextWrapping="Wrap" Margin="0,8,0,0"/>
+                    <Button x:Name="BtnLogFix" Content="Logları analiz et ve ayarla" Style="{StaticResource PinkBtn}" HorizontalAlignment="Left" Margin="0,12,0,0"/>
+                  </StackPanel>
+                </Border>
                 <Border Style="{StaticResource Card}">
                   <StackPanel>
                     <TextBlock Text="SORUN KONTROLÜ" Style="{StaticResource Sec}" Margin="0,0,0,8"/>
@@ -5684,6 +5799,8 @@ function Build-MainWindow {
     $ui.NrScale.Add_SelectionChanged({ param($snd, $ea) if ($script:Loading -or -not $snd.SelectedItem) { return }
         Invoke-Guard { Set-OptNow 'neural_rendering_scale' ([string]$snd.SelectedItem.Tag); Set-Status ("Yerleşik DLSS 5 model boyutu: {0}" -f $snd.SelectedItem.Content) 'ok' } })
     $ui.BtnVerCheck.Add_Click({ param($snd, $ea) Invoke-Guard { Start-VersionCheck -Manual } })
+    $ui.BtnLogFix.Add_Click({ param($snd, $ea) Invoke-Guard { Invoke-LogFix } })
+    if (-not $script:HasCozum) { $ui.BtnLogFix.IsEnabled = $false }
     $ui.SideSub.Cursor = 'Hand'
     $ui.SideSub.Add_MouseLeftButtonUp({ param($snd, $ea) if ($script:PandikUpdate) { $script:UI.Tabs.SelectedIndex = 5 } })
     $ui.BtnVerUpdate.Add_Click({ param($snd, $ea) Invoke-Guard { Start-VersionInstall $script:PandikUpdate } })
