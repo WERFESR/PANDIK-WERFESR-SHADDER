@@ -391,11 +391,75 @@ pub(crate) unsafe extern "system" fn handler(info: *mut EXCEPTION_POINTERS) -> i
     if unsafe { emulate_amd_only(info) } {
         return -1; // EXCEPTION_CONTINUE_EXECUTION
     }
-    if FATAL.contains(&fault.ExceptionCode) {
+    if FATAL.contains(&fault.ExceptionCode) && first_chance_shown(fault.ExceptionAddress as usize) {
         // SAFETY: as above.
         unsafe { report("first-chance exception", info, false) };
     }
     EXCEPTION_CONTINUE_SEARCH
+}
+
+/// How many first-chance reports one faulting address gets in full.
+const SHOWN_PER_ADDRESS: u32 = 3;
+const REPEAT_SLOTS: usize = 64;
+static REPEAT_AT: [std::sync::atomic::AtomicUsize; REPEAT_SLOTS] =
+    [const { std::sync::atomic::AtomicUsize::new(0) }; REPEAT_SLOTS];
+static REPEAT_COUNT: [std::sync::atomic::AtomicU32; REPEAT_SLOTS] =
+    [const { std::sync::atomic::AtomicU32::new(0) }; REPEAT_SLOTS];
+
+/// Whether a first-chance exception at `at` is reported with its registers
+/// and stack. A mod that calls into the title with a bad handle every frame
+/// and catches the fault itself (ViceLuau through ViceHook: 950 of one
+/// address in six minutes, 26 lines each, every one walking the stack on the
+/// title's thread) gets its first three in full; after that one line at the
+/// 100th, 1000th, 10000th... repeat, and nothing in between.
+/// `LARP_EXCEPTION_LOG_ALL=1` reports every one, as before.
+fn first_chance_shown(at: usize) -> bool {
+    use std::sync::atomic::Ordering::Relaxed;
+    static ALL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *ALL.get_or_init(|| std::env::var("LARP_EXCEPTION_LOG_ALL").is_ok_and(|v| v.trim() == "1")) || at == 0 {
+        return true;
+    }
+    let start = (at >> 4) % REPEAT_SLOTS;
+    for i in 0..REPEAT_SLOTS {
+        let slot = (start + i) % REPEAT_SLOTS;
+        let held = REPEAT_AT[slot].load(Relaxed);
+        let mine = held == at
+            || (held == 0 && match REPEAT_AT[slot].compare_exchange(0, at, Relaxed, Relaxed) {
+                Ok(_) => true,
+                Err(now) => now == at,
+            });
+        if !mine {
+            continue;
+        }
+        let n = REPEAT_COUNT[slot].fetch_add(1, Relaxed).saturating_add(1);
+        if n <= SHOWN_PER_ADDRESS {
+            return true;
+        }
+        if n >= 100 && n.is_power_of_ten() {
+            let _ = writeln!(
+                std::io::stderr(),
+                "larp: first-chance exception at {} seen {n} times (after the first {SHOWN_PER_ADDRESS} shown in full, \
+                 repeats are counted only; LARP_EXCEPTION_LOG_ALL=1 shows each)",
+                locate(at)
+            );
+        }
+        return false;
+    }
+    // The table is full of other addresses: report as before.
+    true
+}
+
+trait PowerOfTen {
+    fn is_power_of_ten(self) -> bool;
+}
+impl PowerOfTen for u32 {
+    fn is_power_of_ten(self) -> bool {
+        let mut n = self;
+        while n >= 10 && n % 10 == 0 {
+            n /= 10;
+        }
+        n == 1
+    }
 }
 
 /// For an unhandled-exception filter: reports the exception that is about
