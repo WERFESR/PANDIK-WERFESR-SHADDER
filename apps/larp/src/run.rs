@@ -114,7 +114,20 @@ pub fn run(
         show(name, dll.bind_imports(&with_dlls, policy)?);
     }
     let exe_name = exe.file_name().unwrap_or_default().to_string_lossy();
-    show(&exe_name, image.bind_imports(&with_dlls, policy)?);
+    // WERFESR: the title's achievement reports, watched on their way to libHttpClient (opt-in).
+    struct Watched<'a>(&'a dyn larp_loader::ImportResolver);
+    impl larp_loader::ImportResolver for Watched<'_> {
+        fn resolve(&self, dll: &str, symbol: &larp_pe::ImportSymbol) -> larp_loader::Resolution {
+            let found = self.0.resolve(dll, symbol);
+            if let (larp_loader::Resolution::Found { address, .. }, larp_pe::ImportSymbol::Name { name, .. }) = (&found, symbol)
+                && let Some(ours) = larp_hle::werfesr::basarim::wrap(dll, name, *address)
+            {
+                return larp_loader::Resolution::Found { address: ours, provenance: larp_loader::Provenance::Hle };
+            }
+            found
+        }
+    }
+    show(&exe_name, image.bind_imports(&Watched(&with_dlls), policy)?);
     if !execute {
         println!("not executing (pass --execute to start the title)");
         return Ok(());

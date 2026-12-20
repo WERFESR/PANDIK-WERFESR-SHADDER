@@ -11,7 +11,7 @@ param(
     [string]$PackageRoot
 )
 $ErrorActionPreference = 'Stop'
-$script:LauncherVersion = '2.3.2'
+$script:LauncherVersion = '2.4'
 
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Xaml
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
@@ -43,6 +43,9 @@ $script:Releases = @(); $script:PandikUpdate = $null
 # PC kurulumu > "Logları analiz et ve ayarla": bin\cozum.ps1.
 $script:HasCozum = $false
 if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'cozum.ps1')) { . (Join-Path $PSScriptRoot 'cozum.ps1'); $script:HasCozum = $true }
+# Başarımlar sayfası: bin\basarim.ps1 (kupa listesi, oyunun gönderdiği kayıtlar).
+$script:HasTrophies = $false
+if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'basarim.ps1')) { . (Join-Path $PSScriptRoot 'basarim.ps1'); $script:HasTrophies = $true }
 $script:HasTrainer = $false
 if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'trainer.ps1')) { . (Join-Path $PSScriptRoot 'trainer.ps1'); $script:HasTrainer = $true }
 
@@ -557,7 +560,7 @@ function Join-Keys($arr) { return (@($arr) -join ', ') }
 $script:OptDefaults = [ordered]@{
     frame_rate = '30'; stream_budget = 'tier'; mouse_keyboard = '1'; mouse_sensitivity = 'default'
     mouse_invert_y = '0'; tr_patch_update = '1'; werfesr_menu = '1'; cache_dir = 'default'; fullscreen = '1'
-    button_prompts = 'auto'; rt_sun_shadow_floor = '1'; range_allocator_fix = '1'; title_watchdog = '1'; mip_bias = 'off'; coop = 'off'; mfg_unlocker = '0'; console = 's'; anisotropy16 = '0'; ray_reconstruction = '0'; fg_low_latency = '0'; fast_inflate = '0'; cold_skip = '0'; short_pipeline_wait = '0'; dlss_preset = 'default'; recording_threads = 'default'; skip_intro = '0'; keep_world_load = '0'; quad_prewarm = '0'; pipeline_frame_wait = '0'; audio_lock = '0'; fast_first_compile = '0'; cvv = '0'; no_tearing = '0'; dxcache_warm = '0'; dlss_int8 = '0'; vram_pack = '0'; copy_slab_reuse = '0'; rt_compact = '0'; visual_fixes = '0'; neural_rendering = '0'; neural_rendering_scale = '0.5'; drawn_preload_low_ram = '0'; ram_protect = '0'; memory_saver = '0'; grow_counts_copies = '0'; trim_list_buffers = '0'; fps_cap_keep = '0'; discord = '0'; discord_app_id = ''; inflate_cache = '0'; dstorage_staging = 'default'
+    button_prompts = 'auto'; rt_sun_shadow_floor = '1'; range_allocator_fix = '1'; title_watchdog = '1'; mip_bias = 'off'; coop = 'off'; mfg_unlocker = '0'; console = 's'; anisotropy16 = '0'; ray_reconstruction = '0'; fg_low_latency = '0'; fast_inflate = '0'; cold_skip = '0'; short_pipeline_wait = '0'; dlss_preset = 'default'; recording_threads = 'default'; skip_intro = '0'; keep_world_load = '0'; quad_prewarm = '0'; pipeline_frame_wait = '0'; audio_lock = '0'; fast_first_compile = '0'; cvv = '0'; no_tearing = '0'; dxcache_warm = '0'; dlss_int8 = '0'; vram_pack = '0'; copy_slab_reuse = '0'; rt_compact = '0'; visual_fixes = '0'; neural_rendering = '0'; neural_rendering_scale = '0.5'; drawn_preload_low_ram = '0'; ram_protect = '0'; achievements = '0'; memory_saver = '0'; grow_counts_copies = '0'; trim_list_buffers = '0'; fps_cap_keep = '0'; discord = '0'; discord_app_id = ''; inflate_cache = '0'; dstorage_staging = 'default'
     shadder_tier = 'auto'; card_budget = 'tier'; kept_mips_mb = 'tier'; arena_keep_mb = 'tier'; anisotropy = 'tier'; rt_minimize_memory = 'tier'; rt_positions_mb = 'tier'; rt_fast_trace = 'tier'; dstorage_cache_gb = 'default'; fma_split = '1'; hair_tile_shadows = '1'; weather_fix = '1'; lazy_pipelines = '0'; parachute_guard = '1'; async_compute = '1'; perf_overlay_start = '0'; hide_pipeline_banner = '0'; gpu_crash_diag = '0'; above_normal_priority = '1'; vsync = '0'; fg_fps_cap = 'off'; ultrawide = 'auto'
 }
 
@@ -810,6 +813,7 @@ $script:PerfOptDefs = @(
     @{ Key = 'rt_compact'; Title = 'Ray tracing yapılarını sıkıştır (VODKA 0.7.7)'; Text = 'Oyunun hazır gelen ray tracing yapıları kurulduktan sonra ekran kartında sıkıştırılmış bir kopyaya taşınır; aynı görüntü daha az bellek. VODKA''nın 8 GB kartta ölçümünde ray tracing belleğinin tepesi 729 MB''tan 391 MB''a indi (LARP_RT_COMPACT). Deneysel; ray tracing kapalıyken etkisi yok.' }
     @{ Key = 'visual_fixes'; Title = 'Görüntü düzeltmeleri (VODKA 0.8)'; Text = 'Uzaktaki sokak lambaları yeniden ışık verir (ışık profilleri küp dizisi olarak okunur); güneşli zeminde çıkan siyah 16x16 kareler düzelir (güneş gölgesi örnekleri konsoldaki gibi yuvarlanır, karo bayrakları tam paketlenir). Sadece ilgili birkaç shader yeniden çevrilir (LARP_CUBE_ARRAYS, LARP_ROUNDED_POINT_SAMPLES, LARP_SUN_TILE_PACK).' }
     @{ Key = 'neural_rendering'; Title = 'DLSS 5 yerleşik (VODKA, MFG ve ReShade olmadan)'; Text = 'DLSS 5 doğrudan motorun içinden çalışır: MFG Unlocker ve ReShade (Uplift) gerekmez, oyunda F10 > Picture > DLSS 5 (built-in) ile açılıp kapanır. DLSS büyütme açık olmalı. RTX 20/30/40 kartlar için bin\dlss-nr-compat\nvngx_dlssnr.dll gerekir (openNR 310.9.16; DLSS 5 indirmesiyle veya Uplift ile gelen dosya, oyun açılırken kendiliğinden kopyalanır). Uplift ile aynı anda açma (LARP_NEURAL_RENDERING). Deneysel.' }
+    @{ Key = 'achievements'; Title = 'Başarımları kaydet'; Text = 'Oyun bir başarım kazandığında Xbox''a gönderdiği kaydı yakalar ve Başarımlar sayfasına yazar (data\7952987A\basarimlar.txt). Oyunun gönderdiği hiçbir şey değiştirilmez (LARP_ACHIEVEMENTS).' }
     @{ Key = 'ram_protect'; Title = 'Oyunun RAM''ini koru (arka planda program açıkken)'; Text = 'RAM dolunca Windows önce oyunun belleğini diske atıyordu; oyun o belleği geri beklerken yarım saniyelik, bazen saniyelerce donmalar oluyordu. Açıkken oyunun RAM''deki belleğine bir taban konur (RAM''in %45''i, 2-8 GB): sıkışınca Windows önce arka planda bekleyen programların (tarayıcı, Discord) belleğini diske atar. Programları kapatmana gerek kalmaz; onlara dönünce bir an geç açılabilirler (LARP_WORKING_SET_MIN_MB). Deneysel: etkisi henüz ölçümle kanıtlanmadı.' }
     @{ Key = 'drawn_preload_low_ram'; Title = 'RAM azken de oyun içi takılmayı önle'; Text = 'Dünyada daha önce çizilen ~4.000 pipeline, boş RAM 2 GB''ın altında olsa da oyun başlarken hazırlanır (yalnızca sayfa dosyasında 2 GB yer şartı kalır). Kapalıyken boş RAM azsa bu adım atlanıyor, o pipeline''lar oyun içinde ilk görüldükleri anda yapılıp takılma yapıyordu (bir ölçümde 946 MB boş RAM: 229 takılma, 46 saniye). Bellek yine aynı kadar kullanılır, sadece önceden (LARP_PRELOAD_DRAWN_PHYS_MB). Arka planda çok program açık oynayanlar için.' }
     @{ Key = 'memory_saver'; Title = 'Hafıza tasarrufu (16-24 GB RAM)'; Text = 'Ekran kartının sistem RAM''inde tuttuğu boştaki kopyalar 10 sn yerine 5 sn sonra (RAM azken 5 yerine 3 sn) bırakılır; 16 GB RAM''de bilgisayar daha az sıkışır. 32 GB ve üstünde gerek yok (vodka-rdna #233, LARP_MEMORY_SAVER).' }
@@ -863,6 +867,7 @@ function Test-OptValue([string]$Key, [string]$Value) {
         'neural_rendering' { return $Value -in '0', '1' }
         'drawn_preload_low_ram' { return $Value -in '0', '1' }
         'ram_protect' { return $Value -in '0', '1' }
+        'achievements' { return $Value -in '0', '1' }
         'neural_rendering_scale' { return $Value -cin '1', '0.75', '0.5', '0.25' }
         'grow_counts_copies' { return $Value -in '0', '1' }
         'trim_list_buffers' { return $Value -in '0', '1' }
@@ -2008,6 +2013,48 @@ function Invoke-LogFix {
     } else {
         $script:UI.LogFixNote.Text = $sum + ' Hiçbir şey değiştirilmedi.'
         Set-Status 'Log analizi: hiçbir şey değiştirilmedi.' 'info'
+    }
+}
+
+# ---- Başarımlar (bin\basarim.ps1) -----------------------------------------------------------------------
+function Update-TrophyView {
+    $u = $script:UI
+    if (-not $script:HasTrophies -or -not $u.ContainsKey('TrophyList')) { return }
+    $rec = Get-AchievementRecords $script:Root
+    $on = ([string]$script:St.OptCur['achievements'] -eq '1')
+    $mapped = @($script:Trophies | Where-Object { $_.Xbox -and $rec.ContainsKey($_.Xbox) -and $rec[$_.Xbox].Unlocked })
+    $raw = @($rec.Values | Where-Object { $_.Unlocked } | Sort-Object Unlocked)
+    $u.TrophySummary.Text = ("{0} / {1} kupa açıldı  ·  oyunun gönderdiği başarım: {2}" -f $mapped.Count, $script:Trophies.Count, $raw.Count)
+    $epoch = [datetime]::new(1970, 1, 1, 0, 0, 0, [DateTimeKind]::Utc)
+    $unmatched = @($raw | Where-Object { $id = $_.Id; -not ($script:Trophies | Where-Object { $_.Xbox -eq $id }) })
+    $u.TrophyRaw.Text = if (-not $on) { "Kayıt kapalı: Ayarlar > Paket ayarları > 'Başarımları kaydet'i aç." }
+        elseif ($unmatched.Count) { "Eşleşmesi henüz bilinmeyen başarımlar: " + (($unmatched | ForEach-Object { '#{0} ({1:dd.MM.yyyy HH:mm})' -f $_.Id, $epoch.AddSeconds($_.Unlocked).ToLocalTime() }) -join ', ') }
+        elseif ($raw.Count) { 'Bütün kayıtlar kupalarla eşleşti.' }
+        else { 'Henüz kayıt yok: oyunda bir başarım kazanınca burada görünür.' }
+    $u.TrophyList.Children.Clear()
+    $colors = @{ P = '#7FB2FF'; G = '#F5C542'; S = '#C9CED6'; B = '#D08A4E' }
+    $names = @{ P = 'Platin'; G = 'Altın'; S = 'Gümüş'; B = 'Bronz' }
+    foreach ($t in $script:Trophies) {
+        $done = $t.Xbox -and $rec.ContainsKey($t.Xbox) -and $rec[$t.Xbox].Unlocked
+        $g = New-Object Windows.Controls.Grid
+        $g.Margin = '0,5,0,5'
+        foreach ($w in 'Auto', '*', 'Auto') { $cd = New-Object Windows.Controls.ColumnDefinition; $cd.Width = $w; [void]$g.ColumnDefinitions.Add($cd) }
+        $badge = New-Object Windows.Controls.Border
+        $badge.CornerRadius = 9; $badge.Padding = '9,2'; $badge.Margin = '0,0,14,0'; $badge.VerticalAlignment = 'Top'; $badge.MinWidth = 62
+        $badge.BorderThickness = 1; $badge.BorderBrush = (New-Object Windows.Media.BrushConverter).ConvertFromString($colors[$t.Grade])
+        $bt = New-Object Windows.Controls.TextBlock; $bt.Text = $names[$t.Grade]; $bt.FontSize = 11; $bt.FontWeight = 'SemiBold'; $bt.HorizontalAlignment = 'Center'
+        $bt.Foreground = $badge.BorderBrush; $badge.Child = $bt
+        $sp = New-Object Windows.Controls.StackPanel
+        $n = New-Object Windows.Controls.TextBlock; $n.Text = $t.Name; $n.FontSize = 13.5; $n.FontWeight = 'SemiBold'
+        $n.Foreground = $script:Win.FindResource($(if ($done) { 'Green' } else { 'TextMain' }))
+        $d = New-Object Windows.Controls.TextBlock; $d.Text = $t.Desc; $d.FontSize = 12; $d.TextWrapping = 'Wrap'; $d.Foreground = $script:Win.FindResource('TextDim')
+        [void]$sp.Children.Add($n); [void]$sp.Children.Add($d)
+        $st = New-Object Windows.Controls.TextBlock; $st.FontSize = 12; $st.VerticalAlignment = 'Top'; $st.Margin = '14,0,0,0'
+        if ($done) { $st.Text = 'Açıldı  ' + $epoch.AddSeconds($rec[$t.Xbox].Unlocked).ToLocalTime().ToString('dd.MM.yyyy'); $st.Foreground = $script:Win.FindResource('Green') }
+        else { $st.Text = 'Kilitli'; $st.Foreground = $script:Win.FindResource('TextMuted') }
+        [Windows.Controls.Grid]::SetColumn($sp, 1); [Windows.Controls.Grid]::SetColumn($st, 2)
+        [void]$g.Children.Add($badge); [void]$g.Children.Add($sp); [void]$g.Children.Add($st)
+        [void]$u.TrophyList.Children.Add($g)
     }
 }
 
@@ -4056,6 +4103,31 @@ $script:MainXaml = @'
           </StackPanel>
         </ScrollViewer>
       </TabItem>
+
+      <!-- ============ 7. BASARIMLAR ============ -->
+      <TabItem>
+        <TabItem.Header>
+          <StackPanel Orientation="Horizontal">
+            <Path Width="16" Height="16" Stretch="Uniform" Data="M 4 1 L 12 1 L 12 6 C 12 8.5 10 10 8 10 C 6 10 4 8.5 4 6 Z M 4 3 L 1 3 L 1 5 C 1 6.5 2.5 7 4 7 M 12 3 L 15 3 L 15 5 C 15 6.5 13.5 7 12 7 M 8 10 L 8 13 M 5 15 L 11 15" Stroke="{Binding Path=(TextElement.Foreground), RelativeSource={RelativeSource Self}}" StrokeThickness="1.5" StrokeLineJoin="Round" VerticalAlignment="Center"/>
+            <TextBlock Text="Başarımlar" Margin="14,0,0,0" VerticalAlignment="Center"/>
+          </StackPanel>
+        </TabItem.Header>
+        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+          <StackPanel Margin="40,32,40,28">
+            <TextBlock Style="{StaticResource PageTitle}" Text="Başarımlar"/>
+            <TextBlock Style="{StaticResource Dim}" Margin="0,6,0,22" TextWrapping="Wrap" Text="GTA VI'ın 55 kupası (PlayStation listesi). Oyun bir başarım kazandığında bunu Xbox'a bildirmek için gönderdiği kaydı motor yakalar ve buraya yazar (Paket ayarları > 'Başarımları kaydet' açık olmalı). Oyunun başarım numaralarının hangi kupaya denk geldiği oynadıkça eşleştirilecek; eşleşmesi bilinmeyenler aşağıda numarasıyla görünür."/>
+            <Border Style="{StaticResource Card}">
+              <StackPanel>
+                <TextBlock Text="DURUM" Style="{StaticResource Sec}" Margin="0,0,0,6"/>
+                <TextBlock x:Name="TrophySummary" FontSize="18" FontWeight="Bold" Foreground="White" TextWrapping="Wrap"/>
+                <TextBlock x:Name="TrophyRaw" Style="{StaticResource Dim}" Margin="0,8,0,0" TextWrapping="Wrap"/>
+              </StackPanel>
+            </Border>
+            <TextBlock Text="KUPALAR" Style="{StaticResource Sec}" Margin="2,10,0,8"/>
+            <StackPanel x:Name="TrophyList"/>
+          </StackPanel>
+        </ScrollViewer>
+      </TabItem>
     </TabControl>
 
     <!-- Alt serit (vodka gibi): durum, FPS, kaydet, OYNA -->
@@ -6070,13 +6142,13 @@ function Invoke-RenderPng([string]$OutDir) {
     # bazi satirlari "degismis" gostermek icin
     $script:St.F10Cur['upscaler'] = 'dlss'; Update-F10Row 'upscaler'; Update-Dirty
     Set-Status 'Değişti: Görüntü yükseltici -> dlss (Kaydet''e basınca yazılır)' 'info'
-    $pages = @(@(0, -1, 'oyna'), @(1, -1, 'pc-kurulumu'), @(2, 0, 'ayarlar-grafik'), @(2, 1, 'ayarlar-gelismis'), @(2, 2, 'ayarlar-kontroller'), @(2, 3, 'ayarlar-paket'), @(3, -1, 'calisma'), @(4, -1, 'konsol'), @(5, -1, 'surumler'))
+    $pages = @(@(0, -1, 'oyna'), @(1, -1, 'pc-kurulumu'), @(2, 0, 'ayarlar-grafik'), @(2, 1, 'ayarlar-gelismis'), @(2, 2, 'ayarlar-kontroller'), @(2, 3, 'ayarlar-paket'), @(3, -1, 'calisma'), @(4, -1, 'konsol'), @(5, -1, 'surumler'), @(6, -1, 'basarimlar'))
     $n = 0
     foreach ($pg in $pages) {
         $n++
         $script:UI.Tabs.SelectedIndex = $pg[0]
         if ($pg[1] -ge 0) { $script:UI.SetTabs.SelectedIndex = $pg[1] }
-        if ($pg[0] -eq 3) { Update-RuntimeView } elseif ($pg[0] -eq 4) { Update-LogView } elseif ($pg[0] -eq 5) { if ($script:HasVersions) { try { $script:Releases = @(Get-PandikReleases); $script:PandikUpdate = Find-PandikUpdate $script:Releases (Get-InstalledTag) } catch { } }; Update-VersionView }
+        if ($pg[0] -eq 3) { Update-RuntimeView } elseif ($pg[0] -eq 4) { Update-LogView } elseif ($pg[0] -eq 6) { Update-TrophyView } elseif ($pg[0] -eq 5) { if ($script:HasVersions) { try { $script:Releases = @(Get-PandikReleases); $script:PandikUpdate = Find-PandikUpdate $script:Releases (Get-InstalledTag) } catch { } }; Update-VersionView }
         $p = Join-Path $OutDir ("{0}-{1}.png" -f $n, $pg[2]); Save-Png $root $p $W $H; Write-Host "  $p"
     }
     foreach ($pg in @(@(0, -1, 'oyna-uzun'), @(1, -1, 'pc-kurulumu-uzun'), @(2, 3, 'ayarlar-paket-uzun'), @(3, -1, 'calisma-uzun'))) {
@@ -6128,6 +6200,7 @@ try {
 $script:Win.Add_ContentRendered({ Invoke-Guard { if (-not $script:AnaBusy -and -not $script:Sys) { Start-Analysis } } })
 $script:Win.Add_ContentRendered({ Invoke-Guard { Start-StartupCheck } })
 $script:Win.Add_ContentRendered({ Invoke-Guard { Update-VersionView; Start-VersionCheck } })
+$script:Win.Add_ContentRendered({ Invoke-Guard { Update-TrophyView } })
 $gameTimer = New-Object Windows.Threading.DispatcherTimer
 $gameTimer.Interval = [TimeSpan]::FromSeconds(3)
 $gameTimer.Add_Tick({ Invoke-Guard { Update-GameState } })

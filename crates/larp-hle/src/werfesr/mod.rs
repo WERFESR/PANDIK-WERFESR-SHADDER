@@ -2,6 +2,7 @@
 //! one-shots (`flags`), the title's own cheat codes (`cheats`), the money (`money`), the weapons (`weapons`) and its menu (`menu`). Off unless `LARP_WERFESR_MENU=1`.
 
 pub mod actions;
+pub mod basarim;
 pub mod cheats;
 pub mod coop;
 pub mod flags;
