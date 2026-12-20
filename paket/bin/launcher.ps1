@@ -4982,6 +4982,12 @@ function Update-RuntimeView {
             'off' { Set-PillState $u.Dlss5Pill $u.Dlss5PillText ("Kapalı · {0}" -f $d.Version) 'Orange'; $u.Dlss5Note.Text = 'Dosya bin\mfg\nvngx_dlssnr.dll.kapali olarak duruyor; açınca geri gelir.' }
             default { Set-PillState $u.Dlss5Pill $u.Dlss5PillText 'Dosya yok' 'TextDim'; $u.Dlss5Note.Text = '"Bilgisayarda bul" İndirilenler, Masaüstü ve Belgeler''de nvngx_dlssnr.dll arar; ya da "Dosya seç..." ile göster.' }
         }
+        # DLSS 5 is loaded by MFG Unlocker: without it (downloaded and on) the file does nothing in game.
+        if ($d.State -eq 'on') {
+            $mfgNow = Get-MfgInstalled $script:BinDir
+            if ($mfgNow.State -ne 'on') { $u.Dlss5Note.Text = 'UYARI: MFG Unlocker indirilmemiş: DLSS 5 onunla çalışır, şu an oyunda açılmaz. Yukarıdaki MFG Unlocker kartından İndir, sonra aç.' }
+            elseif ([string]$script:St.OptCur['mfg_unlocker'] -ne '1') { $u.Dlss5Note.Text = 'UYARI: MFG Unlocker kapalı: DLSS 5 onunla çalışır, şu an oyunda açılmaz. MFG Unlocker''ı aç.' }
+        }
         $tag = Get-Dlss5Tag $script:BinDir
         $lt = $script:DlssuLatest
         $newer = ($lt -and $tag -and (ConvertTo-DlssuVersion $lt.Tag) -gt (ConvertTo-DlssuVersion $tag))
@@ -5322,8 +5328,27 @@ function Build-MainWindow {
             $r = Show-Dialog 'DLSS 5 çok ağır' 'Bu bilgisayarda (RTX 3060) DLSS 5 her karede ekran kartından 20-70 ms aldı: FPS yarıya iner, kare üretimi gecikmeli hissettirir, görüntü yağlı boya gibi yumuşar. Yalnızca denemek için aç; oyunda MFG menüsünden (Backspace > DLSS 5) kapatabilirsin. Dosya yine de yerinde dursun mu, açılsın mı?' @() @('Yine de aç', 'Kapalı kalsın')
             if ($r -ne 0) { $snd.IsChecked = $false; return }
         }
-        $st = Switch-Dlss5 $script:BinDir ([bool]$snd.IsChecked); Update-RuntimeView
-        Set-Status $(if ($st -eq 'on') { 'DLSS 5 açık: oyunda Backspace > DLSS 5.' } else { 'DLSS 5 kapalı.' }) 'ok' } })
+        $on = [bool]$snd.IsChecked
+        $st = Switch-Dlss5 $script:BinDir $on
+        # MFG Unlocker's own DLSS 5 switch (RTXMFG-Universal.json "dlss5") follows the launcher's.
+        try { Set-Dlss5Settings $script:BinDir @{ dlss5 = ($st -eq 'on') }; Update-Dlss5Opts } catch { Write-Log "DLSS 5 ayari yazilamadi: $($_.Exception.Message)" }
+        Update-RuntimeView
+        if ($st -ne 'on') { Set-Status 'DLSS 5 kapalı.' 'ok'; return }
+        # DLSS 5 runs through MFG Unlocker: say so, and offer to get it or turn it on.
+        $mfg = Get-MfgInstalled $script:BinDir
+        if ($mfg.State -ne 'on') {
+            $r = Show-Dialog 'DLSS 5 için MFG Unlocker gerekli' 'DLSS 5 dosyası açıldı ama oyunda DLSS 5''i MFG Unlocker yükler; MFG Unlocker indirilmemiş. Şimdi indirilsin mi? İndirme bitince MFG Unlocker kartından açman yeter.' @() @('MFG Unlocker''ı indir', 'Sonra')
+            if ($r -eq 0) { if ($script:MfgLatest) { Start-MfgInstall $script:MfgLatest } else { Start-MfgCheck -Install } }
+            else { Set-Status 'DLSS 5 dosyası açık, ama MFG Unlocker indirilmeden oyunda çalışmaz.' 'warn' }
+            return
+        }
+        if ([string]$script:St.OptCur['mfg_unlocker'] -ne '1') {
+            $r = Show-Dialog 'DLSS 5 için MFG Unlocker açık olmalı' 'DLSS 5''i oyunda MFG Unlocker yükler ve şu an kapalı. Açılsın mı? (MFG Unlocker bu portta oyunu kastırabilir.)' @() @('MFG Unlocker''ı aç', 'Kapalı kalsın')
+            if ($r -eq 0) { Set-MfgEnabled $true; Set-Status 'DLSS 5 ve MFG Unlocker açık: oyunda Backspace > DLSS 5.' 'ok' }
+            else { Set-Status 'DLSS 5 dosyası açık, ama MFG Unlocker kapalıyken oyunda çalışmaz.' 'warn' }
+            return
+        }
+        Set-Status 'DLSS 5 açık: oyunda Backspace > DLSS 5.' 'ok' } })
     $ui.BtnDlss5Get.Add_Click({ param($snd, $ea) Invoke-Guard {
         if (Test-RuntimeBusy) { return }
         $r = Show-Dialog 'DLSS 5 indir' 'DLSS Unlocked''ın GitHub sürümünden yalnızca nvngx_dlssnr.dll alınır (yaklaşık 190 MB indirilir, 745 MB''lık zip''in tamamı değil). Dosya zip''teki CRC ile, kontrol edilmiş sürümde SHA-256 ile doğrulanır ve kapalı olarak bin\mfg içine konur.' @() @('İndir', 'Vazgeç')
