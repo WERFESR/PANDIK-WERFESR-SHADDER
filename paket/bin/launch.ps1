@@ -41,7 +41,7 @@ $ini = Join-Path $here 'options.ini'
 # options.varsayilan.ini when it is not there yet.
 $iniDefault = Join-Path $here 'options.varsayilan.ini'
 if (-not (Test-Path $ini) -and (Test-Path $iniDefault)) { Copy-Item -LiteralPath $iniDefault -Destination $ini }
-$opt = @{ frame_rate = '60'; stream_budget = 'tier'; mouse_keyboard = '0'; mouse_sensitivity = 'default'; mouse_invert_y = '0'; tr_patch_update = '1'; werfesr_menu = '1'; cache_dir = 'default'; fullscreen = '1'; button_prompts = 'auto'; rt_sun_shadow_floor = '1'; range_allocator_fix = '1'; title_watchdog = '1'; mip_bias = 'off'; coop = 'off'; mfg_unlocker = '0'; console = 's'; anisotropy16 = '0'; ray_reconstruction = '0'; fg_low_latency = '0'; fast_inflate = '0'; cold_skip = '0'; short_pipeline_wait = '0'; dlss_preset = 'default'; recording_threads = 'default'; skip_intro = '0'; keep_world_load = '0'; quad_prewarm = '0'; pipeline_frame_wait = '0'; audio_lock = '0'; fast_first_compile = '0'; cvv = '0'; no_tearing = '0'; dxcache_warm = '0'; dlss_int8 = '0'; vram_pack = '0'; copy_slab_reuse = '0'; rt_compact = '0'; memory_saver = '0'; grow_counts_copies = '0'; trim_list_buffers = '0'; fps_cap_keep = '0'; inflate_cache = '0'; dstorage_staging = 'default'; shadder_tier = 'auto'; card_budget = 'tier'; kept_mips_mb = 'tier'; arena_keep_mb = 'tier'; anisotropy = 'tier'; rt_minimize_memory = 'tier'; rt_positions_mb = 'tier'; rt_fast_trace = 'tier'; dstorage_cache_gb = 'default'; fma_split = '1'; hair_tile_shadows = '1'; weather_fix = '1'; lazy_pipelines = '0'; parachute_guard = '1'; async_compute = '1'; perf_overlay_start = '0'; hide_pipeline_banner = '0'; gpu_crash_diag = '0'; above_normal_priority = '1'; vsync = '0'; fg_fps_cap = 'off'; ultrawide = 'auto' }
+$opt = @{ frame_rate = '60'; stream_budget = 'tier'; mouse_keyboard = '0'; mouse_sensitivity = 'default'; mouse_invert_y = '0'; tr_patch_update = '1'; werfesr_menu = '1'; cache_dir = 'default'; fullscreen = '1'; button_prompts = 'auto'; rt_sun_shadow_floor = '1'; range_allocator_fix = '1'; title_watchdog = '1'; mip_bias = 'off'; coop = 'off'; mfg_unlocker = '0'; console = 's'; anisotropy16 = '0'; ray_reconstruction = '0'; fg_low_latency = '0'; fast_inflate = '0'; cold_skip = '0'; short_pipeline_wait = '0'; dlss_preset = 'default'; recording_threads = 'default'; skip_intro = '0'; keep_world_load = '0'; quad_prewarm = '0'; pipeline_frame_wait = '0'; audio_lock = '0'; fast_first_compile = '0'; cvv = '0'; no_tearing = '0'; dxcache_warm = '0'; dlss_int8 = '0'; vram_pack = '0'; copy_slab_reuse = '0'; rt_compact = '0'; memory_saver = '0'; grow_counts_copies = '0'; trim_list_buffers = '0'; fps_cap_keep = '0'; discord = '0'; discord_app_id = ''; inflate_cache = '0'; dstorage_staging = 'default'; shadder_tier = 'auto'; card_budget = 'tier'; kept_mips_mb = 'tier'; arena_keep_mb = 'tier'; anisotropy = 'tier'; rt_minimize_memory = 'tier'; rt_positions_mb = 'tier'; rt_fast_trace = 'tier'; dstorage_cache_gb = 'default'; fma_split = '1'; hair_tile_shadows = '1'; weather_fix = '1'; lazy_pipelines = '0'; parachute_guard = '1'; async_compute = '1'; perf_overlay_start = '0'; hide_pipeline_banner = '0'; gpu_crash_diag = '0'; above_normal_priority = '1'; vsync = '0'; fg_fps_cap = 'off'; ultrawide = 'auto' }
 if (Test-Path $ini) {
     foreach ($line in Get-Content $ini) {
         $t = ($line -replace '[;#].*$', '').Trim()
@@ -79,7 +79,7 @@ if ($opt['coop'] -notmatch '^(off|echo|host(:[0-9]{1,5})?|join:[A-Za-z0-9][A-Za-
 }
 # console: the launcher's Play button (series-s.cmd / series-x.cmd decide what the game sees); only checked here.
 if ($opt['console'] -notin 's', 'x') { throw "${ini}: console is s or x, not $($opt['console'])" }
-foreach ($k in 'skip_intro', 'keep_world_load', 'quad_prewarm', 'pipeline_frame_wait', 'audio_lock', 'fast_first_compile', 'cvv', 'no_tearing', 'inflate_cache', 'dxcache_warm', 'memory_saver', 'grow_counts_copies', 'trim_list_buffers', 'fps_cap_keep', 'vram_pack', 'copy_slab_reuse', 'rt_compact', 'dlss_int8') { if ($opt[$k] -notin '0', '1') { throw "${ini}: $k is 0 or 1, not $($opt[$k])" } }
+foreach ($k in 'skip_intro', 'keep_world_load', 'quad_prewarm', 'pipeline_frame_wait', 'audio_lock', 'fast_first_compile', 'cvv', 'no_tearing', 'inflate_cache', 'dxcache_warm', 'memory_saver', 'grow_counts_copies', 'trim_list_buffers', 'fps_cap_keep', 'vram_pack', 'copy_slab_reuse', 'rt_compact', 'dlss_int8', 'discord') { if ($opt[$k] -notin '0', '1') { throw "${ini}: $k is 0 or 1, not $($opt[$k])" } }
 if ($opt['dstorage_staging'] -notin 'default', '64', '128', '256') { throw "${ini}: dstorage_staging is default, 64, 128 or 256, not $($opt['dstorage_staging'])" }
 if ($opt['recording_threads'] -notin 'default', 'auto', '6', '7', '8') { throw "${ini}: recording_threads is default, auto, 6, 7 or 8, not $($opt['recording_threads'])" }
 if ($opt['dlss_preset'] -notin 'default', 'K', 'M') { throw "${ini}: dlss_preset is default, K or M, not $($opt['dlss_preset'])" }
@@ -156,6 +156,13 @@ if ($opt['rt_compact'] -eq '1') { $env:LARP_RT_COMPACT = '1' }
 if ($opt['grow_counts_copies'] -eq '1') { $env:LARP_GROW_COUNTS_COPIES = '1' }
 if ($opt['trim_list_buffers'] -eq '1') { $env:LARP_TRIM_LIST_BUFFERS = '1' }
 if ($opt['fps_cap_keep'] -eq '1') { $env:LARP_FPS_CAP_KEEP = '1' }
+# discord: Discord "Playing" status with what the game reads (driving/on foot, speed, wanted level, clock, cash),
+# over the Discord client's local pipe only. discord_app_id is the user's own Discord application's ID.
+if ($opt['discord_app_id'] -and $opt['discord_app_id'] -notmatch '^\d{15,21}$') { throw "${ini}: discord_app_id is a Discord application ID (15-21 digits), not $($opt['discord_app_id'])" }
+if ($opt['discord'] -eq '1') {
+    if ($opt['discord_app_id']) { $env:LARP_DISCORD = '1'; $env:LARP_DISCORD_APP_ID = $opt['discord_app_id'] }
+    else { Write-Host "discord: acik ama discord_app_id bos; Discord durumu gosterilmeyecek" }
+}
 if ($opt['no_tearing'] -eq '1') { $env:LARP_NO_TEARING = '1' }
 # inflate_cache: VODKA 0.6.2's RAM working set of decoded zlib blocks (programs from 2026-12-14 on); auto sizes it by
 # the PC's RAM (192 MB at 16 GB, none under 15 GB).

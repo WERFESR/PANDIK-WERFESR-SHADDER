@@ -548,7 +548,7 @@ function Join-Keys($arr) { return (@($arr) -join ', ') }
 $script:OptDefaults = [ordered]@{
     frame_rate = '30'; stream_budget = 'tier'; mouse_keyboard = '1'; mouse_sensitivity = 'default'
     mouse_invert_y = '0'; tr_patch_update = '1'; werfesr_menu = '1'; cache_dir = 'default'; fullscreen = '1'
-    button_prompts = 'auto'; rt_sun_shadow_floor = '1'; range_allocator_fix = '1'; title_watchdog = '1'; mip_bias = 'off'; coop = 'off'; mfg_unlocker = '0'; console = 's'; anisotropy16 = '0'; ray_reconstruction = '0'; fg_low_latency = '0'; fast_inflate = '0'; cold_skip = '0'; short_pipeline_wait = '0'; dlss_preset = 'default'; recording_threads = 'default'; skip_intro = '0'; keep_world_load = '0'; quad_prewarm = '0'; pipeline_frame_wait = '0'; audio_lock = '0'; fast_first_compile = '0'; cvv = '0'; no_tearing = '0'; dxcache_warm = '0'; dlss_int8 = '0'; vram_pack = '0'; copy_slab_reuse = '0'; rt_compact = '0'; memory_saver = '0'; grow_counts_copies = '0'; trim_list_buffers = '0'; fps_cap_keep = '0'; inflate_cache = '0'; dstorage_staging = 'default'
+    button_prompts = 'auto'; rt_sun_shadow_floor = '1'; range_allocator_fix = '1'; title_watchdog = '1'; mip_bias = 'off'; coop = 'off'; mfg_unlocker = '0'; console = 's'; anisotropy16 = '0'; ray_reconstruction = '0'; fg_low_latency = '0'; fast_inflate = '0'; cold_skip = '0'; short_pipeline_wait = '0'; dlss_preset = 'default'; recording_threads = 'default'; skip_intro = '0'; keep_world_load = '0'; quad_prewarm = '0'; pipeline_frame_wait = '0'; audio_lock = '0'; fast_first_compile = '0'; cvv = '0'; no_tearing = '0'; dxcache_warm = '0'; dlss_int8 = '0'; vram_pack = '0'; copy_slab_reuse = '0'; rt_compact = '0'; memory_saver = '0'; grow_counts_copies = '0'; trim_list_buffers = '0'; fps_cap_keep = '0'; discord = '0'; discord_app_id = ''; inflate_cache = '0'; dstorage_staging = 'default'
     shadder_tier = 'auto'; card_budget = 'tier'; kept_mips_mb = 'tier'; arena_keep_mb = 'tier'; anisotropy = 'tier'; rt_minimize_memory = 'tier'; rt_positions_mb = 'tier'; rt_fast_trace = 'tier'; dstorage_cache_gb = 'default'; fma_split = '1'; hair_tile_shadows = '1'; weather_fix = '1'; lazy_pipelines = '0'; parachute_guard = '1'; async_compute = '1'; perf_overlay_start = '0'; hide_pipeline_banner = '0'; gpu_crash_diag = '0'; above_normal_priority = '1'; vsync = '0'; fg_fps_cap = 'off'; ultrawide = 'auto'
 }
 
@@ -803,6 +803,7 @@ $script:PerfOptDefs = @(
     @{ Key = 'grow_counts_copies'; Title = 'Doku belleği taşmasını önle'; Text = 'Doku belleği büyürken o karede yapılan kopyalar da hesaba katılır; ikisi aynı boş yeri alıp ekran kartı belleğini sınırın üstüne çıkarmaz (vodka-rdna #249, LARP_GROW_COUNTS_COPIES).' }
     @{ Key = 'trim_list_buffers'; Title = 'Boştaki çizim tamponlarını bırak'; Text = 'Ekran kartı belleği dolduğunda 5 sn''dir kullanılmayan çizim tamponları serbest bırakılır, 16''şar 16''şar (vodka-rdna #260, LARP_TRIM_LIST_BUFFERS). 8 GB ve altı kartlarda işe yarar.' }
     @{ Key = 'fps_cap_keep'; Title = 'FPS sınırını koru'; Text = 'F10''da seçtiğin kare hızı sınırı (30, 40, 45...) oyun sonradan 60 istese de korunur; ara sahnedeki 30 FPS yine çalışır (vodka-rdna #251, LARP_FPS_CAP_KEEP).' }
+    @{ Key = 'discord'; Title = 'Discord''da "GTA 6 oynuyor" görün'; Text = 'Discord''da oynuyor durumu ve altında oyundan okunan bilgi görünür: Jason/Lucia, araç sürüyor / yürüyor, hız, aranma yıldızı, oyun saati, nakit. Sadece bilgisayardaki Discord uygulamasıyla konuşur. options.ini''de discord_app_id = kendi Discord uygulamanın kimliği (discord.com/developers) gerekir (LARP_DISCORD).' }
     @{ Key = 'inflate_cache'; Title = 'Yakınlaştırma ve nişan takılmasını azalt'; Text = 'Açılmış oyun verisi RAM''de tutulur; kamera yakınlaşıp uzaklaşırken aynı veri yeniden açılmaz (VODKA 0.6.2: en yavaş yakınlaştırma karesi 62.8 ms''den 45.1 ms''ye). 16 GB RAM''de 192 MB kullanır, 15 GB altında çalışmaz. Program 14 Aralık ve sonrası.' }
     @{ Key = 'no_tearing'; Title = 'Yırtılmayı engelle'; Text = 'Ekranda yatay yırtılma çizgisi görürsen aç (LARP_NO_TEARING).' }
 )
@@ -848,6 +849,8 @@ function Test-OptValue([string]$Key, [string]$Value) {
         'grow_counts_copies' { return $Value -in '0', '1' }
         'trim_list_buffers' { return $Value -in '0', '1' }
         'fps_cap_keep' { return $Value -in '0', '1' }
+        'discord' { return $Value -in '0', '1' }
+        'discord_app_id' { return $Value -eq '' -or $Value -match '^\d{15,21}$' }
         'no_tearing' { return $Value -in '0', '1' }
         'inflate_cache' { return $Value -in '0', '1' }
         'dstorage_staging' { return $Value -cin 'default', '64', '128', '256' }
@@ -1675,10 +1678,16 @@ function Update-PlaytimeView {
     Add-InfoRow $g 'Son 7 gün' (Format-Minutes $p.WeekMin)
     Add-InfoRow $g 'Bugün' (Format-Minutes $p.TodayMin)
     $l = $p.Last
-    $brush = 'TextMain'
-    $how = 'normal kapandı'
-    if ($l.ended -ne 'normal') { $brush = 'Orange'; $how = $(if ($l.exit -and $l.exit -ne '0') { "çıkış kodu $($l.exit), kapanış logda yok" } else { 'kapanışı logda yok (çökmüş olabilir)' }) }
-    Add-InfoRow $g 'Son oturum' ("{0}, {1}  ({2})" -f (Format-SessionTime $l.start), (Format-Minutes (ConvertTo-SessionNumber $l.minutes)), $how) $brush
+    # Son 5 oturum, en yenisi üstte: başlangıç, süre, nasıl kapandığı.
+    $recent = @($script:History | Where-Object { $_.start } | Sort-Object start -Descending | Select-Object -First 5)
+    for ($i = 0; $i -lt $recent.Count; $i++) {
+        $r = $recent[$i]
+        $brush = 'TextMain'
+        $how = 'normal kapandı'
+        if ($r.ended -ne 'normal') { $brush = 'Orange'; $how = $(if ($r.exit -and $r.exit -ne '0') { "çıkış kodu $($r.exit)" } else { 'kapanışı logda yok' }) }
+        $label = $(if ($i -eq 0) { 'Son 5 oturum' } else { '' })
+        Add-InfoRow $g $label ("{0}. {1}, {2}  ({3})" -f ($i + 1), (Format-SessionTime $r.start), (Format-Minutes (ConvertTo-SessionNumber $r.minutes)), $how) $brush
+    }
     if ((ConvertTo-SessionNumber $l.samples) -ge 12) {
         $n = (Get-FrameGenMultiplier @{ frame_generation = $l.frame_generation; upscaler = $l.upscaler; frame_generator = $l.frame_generator } @{ Rtx40 = $true; Rtx50 = $true; DittoSR = $true }).N
         $lo = ConvertTo-SessionNumber $l.fps_p10; $md = ConvertTo-SessionNumber $l.fps_p50; $hi = ConvertTo-SessionNumber $l.fps_p90

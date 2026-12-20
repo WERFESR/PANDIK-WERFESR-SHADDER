@@ -7,4 +7,5 @@ pub mod coop;
 pub mod flags;
 pub mod menu;
 pub mod money;
+pub mod presence;
 pub mod weapons;

@@ -285,6 +285,8 @@ pub fn run(
     larp_hle::werfesr::menu::set_settings_file(&larp_hle::runtime::title().settings_file());
     // SAFETY: the title's mapped image; no title code runs yet.
     unsafe { larp_hle::werfesr::actions::install(image.base()) };
+    // WERFESR: Discord presence, only with LARP_DISCORD=1 and an application ID.
+    larp_hle::werfesr::presence::start();
     larp_hle::native_actions::install_for(&hash, image.base());
     crate::hooks::render_phases(&hash, image.base());
     crate::hooks::render_phases_create(&hash, image.base());

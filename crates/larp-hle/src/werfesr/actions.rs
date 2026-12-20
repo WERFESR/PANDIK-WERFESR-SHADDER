@@ -77,6 +77,27 @@ const WANTED_RESET: (usize, [u8; 17]) =
 const PED_POOL: usize = 0x0ABB_6918;
 const NEAREST_METRES: f32 = 15.0;
 
+/// The player's state as last read on the title's thread (`READ_EVERY` updates).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Status {
+    pub in_vehicle: bool,
+    pub on_bike: bool,
+    /// Kilometres an hour, the player's (or the vehicle's, inside one) speed.
+    pub speed_kmh: f32,
+    /// The player's model key (0: not read).
+    pub model: u64,
+    pub hour: i32,
+    pub minute: i32,
+    pub loading: bool,
+}
+
+/// corroborated, confirmed in game (run 26); (entity: 2) -> float.
+const GET_ENTITY_SPEED: u64 = 0x5ACC_207E_0494_5AEF;
+/// inferred-high; (ped: 2) -> bool.
+const IS_PED_ON_ANY_BIKE: u64 = 0x94C7_4948_338D_2A83;
+/// corroborated; () -> bool.
+const GET_IS_LOADING_SCREEN_ACTIVE: u64 = 0x6F9A_64F3_8E2B_40A7;
+
 /// The title's deferred call takes four words: what the function is given, the function, how its argument is
 /// copied into the queue and how the copy is dropped.
 #[repr(C)]
@@ -162,6 +183,8 @@ const KEEP_EVERY: u64 = 60;
 static WANTED: AtomicI32 = AtomicI32::new(-1);
 static HOUR: AtomicI32 = AtomicI32::new(-1);
 static WORLD: Mutex<Option<[f32; 3]>> = Mutex::new(None);
+/// What the player is doing, read with the rest for the Discord presence (`super::presence`).
+static STATUS: Mutex<Option<Status>> = Mutex::new(None);
 static READ_AT: AtomicU64 = AtomicU64::new(0);
 const READ_EVERY: u64 = 15;
 /// The player's model when the world first ran (the one to go back to), 0: not read yet.
@@ -397,6 +420,35 @@ impl Game {
         let out = unsafe { self.native(GET_ENTITY_COORDS, &[me[0], me[1], 1]) }.ok()?;
         let place = [out[0] as u32, (out[0] >> 32) as u32, out[1] as u32].map(f32::from_bits);
         place.iter().all(|c| c.is_finite() && c.abs() < 1.0e6).then_some(place)
+    }
+
+    /// The player's state for the presence: in a vehicle, on a bike, the speed, the model, the clock.
+    ///
+    /// # Safety
+    /// On the title's thread, from the deferred call.
+    unsafe fn status(&self, clock: Option<(i32, i32, i32)>) -> Status {
+        let mut st = Status { hour: clock.map_or(-1, |c| c.0), minute: clock.map_or(-1, |c| c.1), ..Status::default() };
+        // SAFETY: GET_IS_LOADING_SCREEN_ACTIVE takes nothing.
+        st.loading = unsafe { self.native(GET_IS_LOADING_SCREEN_ACTIVE, &[]) }.is_ok_and(|r| r[0] as u8 != 0);
+        // SAFETY: forwarded.
+        let Ok(me) = (unsafe { self.me() }) else { return st };
+        // SAFETY: IS_PED_IN_ANY_VEHICLE (ped: 2, b1, b2, at get in), as `actions` calls it elsewhere.
+        st.in_vehicle = unsafe { self.native(super::flags::IS_PED_IN_ANY_VEHICLE, &[me[0], me[1], 0, 0, 0]) }
+            .is_ok_and(|r| r[0] as u32 != 0);
+        if st.in_vehicle {
+            // SAFETY: IS_PED_ON_ANY_BIKE (ped: 2).
+            st.on_bike = unsafe { self.native(IS_PED_ON_ANY_BIKE, &me) }.is_ok_and(|r| r[0] as u8 != 0);
+        }
+        // SAFETY: GET_ENTITY_SPEED (entity: 2) -> a float in the first slot.
+        if let Ok(r) = unsafe { self.native(GET_ENTITY_SPEED, &me) } {
+            let ms = f32::from_bits(r[0] as u32);
+            if ms.is_finite() && (0.0..200.0).contains(&ms) {
+                st.speed_kmh = ms * 3.6;
+            }
+        }
+        // SAFETY: GET_ENTITY_MODEL (entity: 2).
+        st.model = unsafe { self.native(GET_ENTITY_MODEL, &me) }.map_or(0, |r| r[0]);
+        st
     }
 
     /// CLEAR_AREA around the player: the place (x|y, z), 50 m, flag 0 (CptnTrainer's call).
@@ -1233,8 +1285,13 @@ impl Game {
                     let _ = unsafe { self.perform(&Request::Wanted(0), frame) };
                 }
             }
-            if let Some((h, _, _)) = self.clock() {
+            let clock = self.clock();
+            if let Some((h, _, _)) = clock {
                 HOUR.store(h, Ordering::Relaxed);
+            }
+            if super::presence::wanted() {
+                // SAFETY: forwarded; read-only natives with the cells they take.
+                *STATUS.lock().unwrap_or_else(|e| e.into_inner()) = Some(unsafe { self.status(clock) });
             }
             if FIRST_MODEL.load(Ordering::Relaxed) == 0
                 && let Ok(me) = unsafe { self.me() }
@@ -1535,6 +1592,11 @@ pub fn wanted() -> i32 {
 
 pub fn hour() -> i32 {
     HOUR.load(Ordering::Relaxed)
+}
+
+/// The player's state last read (`Status`), for the Discord presence.
+pub fn status() -> Option<Status> {
+    *STATUS.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 pub fn position() -> Option<[f32; 3]> {
