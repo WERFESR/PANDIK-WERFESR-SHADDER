@@ -187,13 +187,14 @@ if ($opt['cold_skip'] -eq '1') { $env:LARP_COLD_SKIP = '1' }
 if ($opt['ray_reconstruction'] -eq '1') { $env:LARP_RR = '1' }
 # neural_rendering: VODKA's built-in DLSS 5 (dlss::nr, LARP_NEURAL_RENDERING; F10 > Picture > DLSS 5 (built-in) switches it
 # live). RTX 20/30/40 take the pinned openNR 310.9.16 file in bin\dlss-nr-compat\ (the engine checks its SHA-256 itself):
-# copied there from a matching copy already in the package (GITC-Uplift\, mfg\) when it is not there yet. RTX 50 use
+# copied there from a matching copy already in the package (GITC-Uplift\, mfg\, also the launcher's download kept
+# off as mfg\nvngx_dlssnr.dll.kapali) when it is not there yet. RTX 50 use
 # NVIDIA's signed file through NGX. Not together with DLSS 5 Uplift (ReShade).
 if ($opt['neural_rendering'] -eq '1') {
     $nrDir = Join-Path $bin 'dlss-nr-compat'; $nrDll = Join-Path $nrDir 'nvngx_dlssnr.dll'
     $nrSha = 'CDFA6C1EC784867182164C7836F324F087B5C9F374D0C9FE46F54999FEABF3ED'
     if (-not (Test-Path -LiteralPath $nrDll)) {
-        foreach ($c in (Join-Path $bin 'GITC-Uplift\nvngx_dlssnr.dll'), (Join-Path $bin 'mfg\nvngx_dlssnr.dll')) {
+        foreach ($c in (Join-Path $bin 'GITC-Uplift\nvngx_dlssnr.dll'), (Join-Path $bin 'mfg\nvngx_dlssnr.dll'), (Join-Path $bin 'mfg\nvngx_dlssnr.dll.kapali')) {
             if ((Test-Path -LiteralPath $c) -and (Get-FileHash -LiteralPath $c -Algorithm SHA256).Hash -eq $nrSha) {
                 New-Item -ItemType Directory -Force -Path $nrDir | Out-Null
                 Copy-Item -LiteralPath $c -Destination $nrDll
