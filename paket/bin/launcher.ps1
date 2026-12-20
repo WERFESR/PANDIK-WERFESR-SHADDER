@@ -2023,6 +2023,9 @@ function Update-TrophyView {
     $rec = Get-AchievementRecords $script:Root
     $on = ([string]$script:St.OptCur['achievements'] -eq '1')
     $mapped = @($script:Trophies | Where-Object { $_.Xbox -and $rec.ContainsKey($_.Xbox) -and $rec[$_.Xbox].Unlocked })
+    $others = @($script:Trophies | Where-Object { $_.Xbox }).Count
+    $platinum = ($others -gt 0 -and $mapped.Count -ge $others)
+    if ($platinum) { $mapped += @($script:Trophies | Where-Object { -not $_.Xbox }) }
     $raw = @($rec.Values | Where-Object { $_.Unlocked } | Sort-Object Unlocked)
     $u.TrophySummary.Text = ("{0} / {1} kupa açıldı  ·  oyunun gönderdiği başarım: {2}" -f $mapped.Count, $script:Trophies.Count, $raw.Count)
     $epoch = [datetime]::new(1970, 1, 1, 0, 0, 0, [DateTimeKind]::Utc)
@@ -2035,7 +2038,8 @@ function Update-TrophyView {
     $colors = @{ P = '#7FB2FF'; G = '#F5C542'; S = '#C9CED6'; B = '#D08A4E' }
     $names = @{ P = 'Platin'; G = 'Altın'; S = 'Gümüş'; B = 'Bronz' }
     foreach ($t in $script:Trophies) {
-        $done = $t.Xbox -and $rec.ContainsKey($t.Xbox) -and $rec[$t.Xbox].Unlocked
+        $r = if ($t.Xbox -and $rec.ContainsKey($t.Xbox)) { $rec[$t.Xbox] } else { $null }
+        $done = if ($t.Xbox) { [bool]($r -and $r.Unlocked) } else { $platinum }
         $g = New-Object Windows.Controls.Grid
         $g.Margin = '0,5,0,5'
         foreach ($w in 'Auto', '*', 'Auto') { $cd = New-Object Windows.Controls.ColumnDefinition; $cd.Width = $w; [void]$g.ColumnDefinitions.Add($cd) }
@@ -2050,7 +2054,9 @@ function Update-TrophyView {
         $d = New-Object Windows.Controls.TextBlock; $d.Text = $t.Desc; $d.FontSize = 12; $d.TextWrapping = 'Wrap'; $d.Foreground = $script:Win.FindResource('TextDim')
         [void]$sp.Children.Add($n); [void]$sp.Children.Add($d)
         $st = New-Object Windows.Controls.TextBlock; $st.FontSize = 12; $st.VerticalAlignment = 'Top'; $st.Margin = '14,0,0,0'
-        if ($done) { $st.Text = 'Açıldı  ' + $epoch.AddSeconds($rec[$t.Xbox].Unlocked).ToLocalTime().ToString('dd.MM.yyyy'); $st.Foreground = $script:Win.FindResource('Green') }
+        if ($done -and $r) { $st.Text = 'Açıldı  ' + $epoch.AddSeconds($r.Unlocked).ToLocalTime().ToString('dd.MM.yyyy'); $st.Foreground = $script:Win.FindResource('Green') }
+        elseif ($done) { $st.Text = 'Açıldı'; $st.Foreground = $script:Win.FindResource('Green') }
+        elseif ($r -and $r.Percent -gt 0) { $st.Text = ('%{0}' -f $r.Percent); $st.Foreground = $script:Win.FindResource('Orange') }
         else { $st.Text = 'Kilitli'; $st.Foreground = $script:Win.FindResource('TextMuted') }
         [Windows.Controls.Grid]::SetColumn($sp, 1); [Windows.Controls.Grid]::SetColumn($st, 2)
         [void]$g.Children.Add($badge); [void]$g.Children.Add($sp); [void]$g.Children.Add($st)
@@ -4115,7 +4121,7 @@ $script:MainXaml = @'
         <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
           <StackPanel Margin="40,32,40,28">
             <TextBlock Style="{StaticResource PageTitle}" Text="Başarımlar"/>
-            <TextBlock Style="{StaticResource Dim}" Margin="0,6,0,22" TextWrapping="Wrap" Text="GTA VI'ın 55 kupası (PlayStation listesi). Oyun bir başarım kazandığında bunu Xbox'a bildirmek için gönderdiği kaydı motor yakalar ve buraya yazar (Paket ayarları > 'Başarımları kaydet' açık olmalı). Oyunun başarım numaralarının hangi kupaya denk geldiği oynadıkça eşleştirilecek; eşleşmesi bilinmeyenler aşağıda numarasıyla görünür."/>
+            <TextBlock Style="{StaticResource Dim}" Margin="0,6,0,22" TextWrapping="Wrap" Text="GTA VI'ın 55 kupası (PlayStation listesi). Oyun bir başarım kazandığında bunu Xbox'a bildirmek için gönderdiği kaydı motor yakalar ve buraya yazar (Paket ayarları > 'Başarımları kaydet' açık olmalı). Oyun açılırken kayıttaki ilerlemeyi de gönderir: kısmen ilerlemiş kupaların yüzdesi turuncu görünür."/>
             <Border Style="{StaticResource Card}">
               <StackPanel>
                 <TextBlock Text="DURUM" Style="{StaticResource Sec}" Margin="0,0,0,6"/>

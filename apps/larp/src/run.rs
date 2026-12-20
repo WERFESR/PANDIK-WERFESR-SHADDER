@@ -304,6 +304,7 @@ pub fn run(
     unsafe { larp_hle::werfesr::actions::install(image.base()) };
     // WERFESR: Discord presence, only with LARP_DISCORD=1 and an application ID.
     larp_hle::werfesr::presence::start();
+    larp_hle::werfesr::sistem::start();
     larp_hle::native_actions::install_for(&hash, image.base());
     crate::hooks::render_phases(&hash, image.base());
     crate::hooks::render_phases_create(&hash, image.base());

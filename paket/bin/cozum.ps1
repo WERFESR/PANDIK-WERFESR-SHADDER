@@ -15,7 +15,7 @@ function Get-LogMetrics([string]$Text) {
     $m = [ordered]@{
         Entry = $null; WorldSec = 0.0; Stalls = 0; StallMs = 0.0; Hitches = 0; BigHitches = 0; Fps = @(); FpsMedian = 0.0
         Floor1Phys = $null; Kept = $null; Int8 = $false; Mfg = $false; Generator = ''; Multiplier = 0
-        Disk112 = $false; NrUs = $null; NrOn = $false; NrInterrupted = $false; Lines = 0
+        Disk112 = $false; NrUs = $null; NrOn = $false; NrInterrupted = $false; Lines = 0; Sys = @()
     }
     if (-not $Text) { return [pscustomobject]$m }
     $lines = $Text -split "`r?`n"
@@ -39,6 +39,10 @@ function Get-LogMetrics([string]$Text) {
         if ($ln -match 'DLSS neural rendering: the first frame was evaluated') { $m.NrOn = $true }
         if ($ln -match 'DLSS neural rendering: GPU timing .*gpu_eval_us=([\d.]+)') { $m.NrUs = [double]::Parse($Matches[1], $script:Inv) }
         if ($ln -match 'Previous NR session was interrupted') { $m.NrInterrupted = $true }
+        if ($ln -match 'system: PC state' -and $ln -match 'free_ram_mb=(\d+) game_ram_mb=(\d+) game_page_faults=(\d+) pc_cpu=(\d+) game_cpu=(\d+) busiest=(.*?) busiest_cpu=(\d+) biggest=(.*?) biggest_ram_mb=(\d+)') {
+            $m.Sys += [pscustomobject]@{ Free = [int]$Matches[1]; Game = [int]$Matches[2]; Faults = [long]$Matches[3]; Pc = [int]$Matches[4]; GameCpu = [int]$Matches[5]
+                Busiest = $Matches[6].Trim(); BusiestCpu = [int]$Matches[7]; Biggest = $Matches[8].Trim(); BiggestMb = [int]$Matches[9]; InWorld = [bool]$m.Entry }
+        }
         if ($null -eq $m.Entry) { continue }
         if ($ln -match 'stall on draw/dispatch ms=(\d+)') { $m.Stalls++; $m.StallMs += [double]$Matches[1] }
         if ($ln -match 'hitch: frame interval exceeded threshold dt_ms=([\d.]+)') {
@@ -134,6 +138,23 @@ function Get-LogFindings([string]$Bin, $M, [hashtable]$Opt, [hashtable]$F10, $Sy
     # 6. RAM az ve hafıza tasarrufu kapalı (16-24 GB).
     if ($null -ne $M.Floor1Phys -and $M.Floor1Phys -lt 1500 -and $ramGB -gt 0 -and $ramGB -le 24.5 -and (& $o 'memory_saver') -ne '1') {
         & $add 'memsaver' 'warn' 'RAM sıkışıyor' ("Bilgisayarda {0:0} GB RAM var ve oyun açılırken boş RAM {1} MB'a inmişti. Çözüm: 'Hafıza tasarrufu': ekran kartının sistem RAM'inde tuttuğu boştaki kopyalar daha erken bırakılır." -f $ramGB, $M.Floor1Phys) @(@{ Kind = 'opt'; Key = 'memory_saver'; Value = '1' })
+    }
+    # 6b. Sistem gözcüsü (LARP_SYSTEM_LOG): dünyadayken RAM ya da başka bir programın işlemci kullanımı.
+    $world = @($M.Sys | Where-Object { $_.InWorld })
+    if ($world.Count -ge 3 -and $perMin -ge 15) {
+        $low = @($world | Where-Object { $_.Free -lt 700 })
+        $busy = @($world | Where-Object { $_.Pc -ge 90 -and $_.BusiestCpu -ge 15 })
+        if ($low.Count -ge [math]::Max(2, [int]($world.Count / 3))) {
+            $minFree = ($world | Measure-Object Free -Minimum).Minimum
+            $big = @($world | Group-Object Biggest | Sort-Object Count -Descending)[0].Name
+            $ch = @(); if ((& $o 'ram_protect') -ne '1') { $ch += @{ Kind = 'opt'; Key = 'ram_protect'; Value = '1' } }
+            & $add 'ramsys' 'warn' 'Oyun sırasında RAM doldu' ("Dünyadayken boş RAM {0} MB'a kadar indi (ölçümlerin {1}/{2}'inde 700 MB'ın altında); oyun en çok bunu beklerken takıldı. O sırada RAM'i en çok kullanan program: {3}. Çözüm (deneysel): 'Oyunun RAM'ini koru': RAM sıkışınca Windows önce arka plandaki programların belleğini diske atar." -f $minFree, $low.Count, $world.Count, $big) $ch
+        } elseif ($busy.Count -ge [math]::Max(2, [int]($world.Count / 3))) {
+            $top = @($busy | Group-Object Busiest | Sort-Object Count -Descending)[0]
+            $pct = [int](($top.Group | Measure-Object BusiestCpu -Average).Average)
+            $ch = @(); if ((& $o 'above_normal_priority') -ne '1') { $ch += @{ Kind = 'opt'; Key = 'above_normal_priority'; Value = '1' } }
+            & $add 'cpusys' 'warn' 'Oyun sırasında işlemci doluydu' ("Dünyadayken işlemci %90'ın üstündeydi ve '{0}' işlemcinin ortalama %{1}'ini kullanıyordu; oyun işlemci beklerken takıldı. {2}" -f $top.Name, $pct, $(if ($ch.Count) { "Çözüm: oyunu 'normalin üstü' öncelikte başlatmak." } else { "Oyun zaten normalin üstü öncelikte çalışıyor." })) $ch
+        }
     }
     # 7. Disk doldu: kaydedilemeyen çeviri ve pipeline'lar her açılışta baştan yapılır.
     if ($M.Disk112) {
