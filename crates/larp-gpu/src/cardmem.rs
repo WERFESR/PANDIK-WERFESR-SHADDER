@@ -119,6 +119,11 @@ pub(crate) struct Figures {
 }
 
 impl Figures {
+    /// Respect a lower launch budget. A zero DXGI budget gives no usable limit (VODKA's `dlss::nr`).
+    pub(crate) fn over_budget(&self) -> bool {
+        self.budget != 0 && self.used > self.budget
+    }
+
     /// What the layer aims to stay under: the budget less a thirty-second
     /// of it, at least [`MARGIN_LEAST`].
     /// (LarpCity PR #5691.)

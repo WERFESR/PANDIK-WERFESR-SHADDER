@@ -75,6 +75,12 @@ pub fn paper_white() -> f32 {
     })
 }
 
+/// The paper white the neural renderer's input is exposed for (VODKA's `dlss::nr`): fixed for
+/// the run, as [`paper_white`] is (no live slider here).
+pub(crate) fn scene_paper_white() -> f32 {
+    paper_white()
+}
+
 /// SMPTE ST 2084 constants.
 const PQ_M1: f64 = 2610.0 / 16384.0;
 const PQ_M2: f64 = 2523.0 / 4096.0 * 128.0;

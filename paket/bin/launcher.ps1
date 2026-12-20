@@ -355,6 +355,8 @@ timecycle_quality|Günün saati efekt kalitesi|Günün saatine bağlı efektleri
 display_mode|Pencere modu|Çerçevesiz (borderless): bütün ekranı kaplar, Alt+Tab anında. Pencereli: taşınabilir pencere. Oyunda Alt+Enter ikisi arasında geçer.
 upscaler_sharpener|Keskinleştirici|Büyütülen görüntüyü hangi yöntemin keskinleştireceği: RCAS (AMD, motorun seçtiği), NIS (NVIDIA) ya da CAS.
 ray_reconstruction|DLSS Ray Reconstruction|Ray tracing gölge ve yansımalarındaki gürültüyü DLSS temizler. Ekran kartını yorar, 8 GB kartlarda açma.
+neural_rendering_scale|DLSS 5 model boyutu|Yerleşik DLSS 5 modelinin çalıştığı boyut. Küçüldükçe çok hızlanır: %50 işin yaklaşık dörtte biri.
+neural_rendering|DLSS 5 (yerleşik)|DLSS 5 motorun içinden çalışır (MFG ve ReShade olmadan). DLSS büyütme açık olmalı; RTX 20/30/40'ta bin\dlss-nr-compat dosyası gerekir. Deneysel.
 frame_warp|Frame Warp (Reflex 2)|Son anda kamerayı kaydırıp gecikmeyi azaltan deneysel NVIDIA özelliği. Varsayılan kapalı.
 depth_of_field|Alan derinliği|Arka planı ve uzağı bulanıklaştıran sinema etkisi. Kapatınca uzak her yer net görünür.
 first_person_fov|Birinci şahıs görüş açısı|Birinci şahıs kamerada yatay görüş açısı (16:9'da derece). game: oyunun kendi değeri.
@@ -548,7 +550,7 @@ function Join-Keys($arr) { return (@($arr) -join ', ') }
 $script:OptDefaults = [ordered]@{
     frame_rate = '30'; stream_budget = 'tier'; mouse_keyboard = '1'; mouse_sensitivity = 'default'
     mouse_invert_y = '0'; tr_patch_update = '1'; werfesr_menu = '1'; cache_dir = 'default'; fullscreen = '1'
-    button_prompts = 'auto'; rt_sun_shadow_floor = '1'; range_allocator_fix = '1'; title_watchdog = '1'; mip_bias = 'off'; coop = 'off'; mfg_unlocker = '0'; console = 's'; anisotropy16 = '0'; ray_reconstruction = '0'; fg_low_latency = '0'; fast_inflate = '0'; cold_skip = '0'; short_pipeline_wait = '0'; dlss_preset = 'default'; recording_threads = 'default'; skip_intro = '0'; keep_world_load = '0'; quad_prewarm = '0'; pipeline_frame_wait = '0'; audio_lock = '0'; fast_first_compile = '0'; cvv = '0'; no_tearing = '0'; dxcache_warm = '0'; dlss_int8 = '0'; vram_pack = '0'; copy_slab_reuse = '0'; rt_compact = '0'; visual_fixes = '0'; memory_saver = '0'; grow_counts_copies = '0'; trim_list_buffers = '0'; fps_cap_keep = '0'; discord = '0'; discord_app_id = ''; inflate_cache = '0'; dstorage_staging = 'default'
+    button_prompts = 'auto'; rt_sun_shadow_floor = '1'; range_allocator_fix = '1'; title_watchdog = '1'; mip_bias = 'off'; coop = 'off'; mfg_unlocker = '0'; console = 's'; anisotropy16 = '0'; ray_reconstruction = '0'; fg_low_latency = '0'; fast_inflate = '0'; cold_skip = '0'; short_pipeline_wait = '0'; dlss_preset = 'default'; recording_threads = 'default'; skip_intro = '0'; keep_world_load = '0'; quad_prewarm = '0'; pipeline_frame_wait = '0'; audio_lock = '0'; fast_first_compile = '0'; cvv = '0'; no_tearing = '0'; dxcache_warm = '0'; dlss_int8 = '0'; vram_pack = '0'; copy_slab_reuse = '0'; rt_compact = '0'; visual_fixes = '0'; neural_rendering = '0'; neural_rendering_scale = '0.5'; memory_saver = '0'; grow_counts_copies = '0'; trim_list_buffers = '0'; fps_cap_keep = '0'; discord = '0'; discord_app_id = ''; inflate_cache = '0'; dstorage_staging = 'default'
     shadder_tier = 'auto'; card_budget = 'tier'; kept_mips_mb = 'tier'; arena_keep_mb = 'tier'; anisotropy = 'tier'; rt_minimize_memory = 'tier'; rt_positions_mb = 'tier'; rt_fast_trace = 'tier'; dstorage_cache_gb = 'default'; fma_split = '1'; hair_tile_shadows = '1'; weather_fix = '1'; lazy_pipelines = '0'; parachute_guard = '1'; async_compute = '1'; perf_overlay_start = '0'; hide_pipeline_banner = '0'; gpu_crash_diag = '0'; above_normal_priority = '1'; vsync = '0'; fg_fps_cap = 'off'; ultrawide = 'auto'
 }
 
@@ -800,6 +802,7 @@ $script:PerfOptDefs = @(
     @{ Key = 'copy_slab_reuse'; Title = 'Kopya belleğini yeniden kullan (VODKA 0.7.7)'; Text = 'Oyunun küçük GPU kopyaları için ayrılan bellek parçaları, kopya bitince ekran kartında sıfırlanıp yeniden kullanılır; birkaç uzun ömürlü kopya artık koca bir yığını tutmaz. VODKA''nın 8 GB kartta ölçümünde kopyaların tepe belleği 1.194 MB''tan 746 MB''a indi (LARP_COPY_SLAB_REUSE). Deneysel.' }
     @{ Key = 'rt_compact'; Title = 'Ray tracing yapılarını sıkıştır (VODKA 0.7.7)'; Text = 'Oyunun hazır gelen ray tracing yapıları kurulduktan sonra ekran kartında sıkıştırılmış bir kopyaya taşınır; aynı görüntü daha az bellek. VODKA''nın 8 GB kartta ölçümünde ray tracing belleğinin tepesi 729 MB''tan 391 MB''a indi (LARP_RT_COMPACT). Deneysel; ray tracing kapalıyken etkisi yok.' }
     @{ Key = 'visual_fixes'; Title = 'Görüntü düzeltmeleri (VODKA 0.8)'; Text = 'Uzaktaki sokak lambaları yeniden ışık verir (ışık profilleri küp dizisi olarak okunur); güneşli zeminde çıkan siyah 16x16 kareler düzelir (güneş gölgesi örnekleri konsoldaki gibi yuvarlanır, karo bayrakları tam paketlenir). Sadece ilgili birkaç shader yeniden çevrilir (LARP_CUBE_ARRAYS, LARP_ROUNDED_POINT_SAMPLES, LARP_SUN_TILE_PACK).' }
+    @{ Key = 'neural_rendering'; Title = 'DLSS 5 yerleşik (VODKA, MFG ve ReShade olmadan)'; Text = 'DLSS 5 doğrudan motorun içinden çalışır: MFG Unlocker ve ReShade (Uplift) gerekmez, oyunda F10 > Picture > DLSS 5 (built-in) ile açılıp kapanır. DLSS büyütme açık olmalı. RTX 20/30/40 kartlar için bin\dlss-nr-compat\nvngx_dlssnr.dll gerekir (openNR 310.9.16; DLSS 5 indirmesiyle veya Uplift ile gelen dosya, oyun açılırken kendiliğinden kopyalanır). Uplift ile aynı anda açma (LARP_NEURAL_RENDERING). Deneysel.' }
     @{ Key = 'memory_saver'; Title = 'Hafıza tasarrufu (16-24 GB RAM)'; Text = 'Ekran kartının sistem RAM''inde tuttuğu boştaki kopyalar 10 sn yerine 5 sn sonra (RAM azken 5 yerine 3 sn) bırakılır; 16 GB RAM''de bilgisayar daha az sıkışır. 32 GB ve üstünde gerek yok (vodka-rdna #233, LARP_MEMORY_SAVER).' }
     @{ Key = 'grow_counts_copies'; Title = 'Doku belleği taşmasını önle'; Text = 'Doku belleği büyürken o karede yapılan kopyalar da hesaba katılır; ikisi aynı boş yeri alıp ekran kartı belleğini sınırın üstüne çıkarmaz (vodka-rdna #249, LARP_GROW_COUNTS_COPIES).' }
     @{ Key = 'trim_list_buffers'; Title = 'Boştaki çizim tamponlarını bırak'; Text = 'Ekran kartı belleği dolduğunda 5 sn''dir kullanılmayan çizim tamponları serbest bırakılır, 16''şar 16''şar (vodka-rdna #260, LARP_TRIM_LIST_BUFFERS). 8 GB ve altı kartlarda işe yarar.' }
@@ -848,6 +851,8 @@ function Test-OptValue([string]$Key, [string]$Value) {
         'copy_slab_reuse' { return $Value -in '0', '1' }
         'rt_compact' { return $Value -in '0', '1' }
         'visual_fixes' { return $Value -in '0', '1' }
+        'neural_rendering' { return $Value -in '0', '1' }
+        'neural_rendering_scale' { return $Value -cin '1', '0.75', '0.5', '0.25' }
         'grow_counts_copies' { return $Value -in '0', '1' }
         'trim_list_buffers' { return $Value -in '0', '1' }
         'fps_cap_keep' { return $Value -in '0', '1' }
@@ -1818,7 +1823,7 @@ function Get-HealthChecks([string]$Root, $Sys, $History, [string]$LogText, $Hags
             if ($d.Name -match 'optiscaler|reshade|plugins|scripts') { $foreign += ($d.Name + '\') }
         }
     }
-    if ($uplift) { & $add 'ok' 'DLSS 5 Uplift (ReShade) kurulu: oyunda Home tuşu > GITC Uplift.' 'Kaldırmak için mod klasöründeki Uninstall.bat''ın sildiği dosyalar: bin\dxgi.dll, *.addon64, gitc-uplift-helper64.exe, nvngx_latewarp.dll, GITC-Uplift\, reshade-shaders\, ReShade.ini.' $null }
+    if ($uplift) { & $add 'ok' 'DLSS 5 Uplift (ReShade) kurulu: oyunda F3 tuşu > GITC Uplift.' 'Kaldırmak için mod klasöründeki Uninstall.bat''ın sildiği dosyalar: bin\dxgi.dll, *.addon64, gitc-uplift-helper64.exe, nvngx_latewarp.dll, GITC-Uplift\, reshade-shaders\, ReShade.ini.' $null }
     if ($foreign.Count) {
         & $add 'err' ("bin klasöründe pakette olmayan dosyalar: {0}" -f ($foreign -join ', ')) 'Bunlar oyuna araya giriyor (örneğin OptiScaler, dxgi.dll); çökme ve FPS düşüşü yapabilir. Başka bir klasöre taşı. Kare üretimi paketin kendi FSR''ıyla zaten çalışıyor.' $null
     } else { & $add 'ok' 'bin klasöründe yabancı DLL yok.' '' $null }

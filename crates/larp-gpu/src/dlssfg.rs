@@ -524,6 +524,10 @@ struct Inputs {
     vectors_at_output: bool,
     camera: Option<Camera>,
     consumed: crate::framewarp::ConsumedInput,
+    /// Which dispatch they are of, counted while neural rendering runs (0: not counted).
+    serial: u64,
+    /// The neural rendering epoch they were copied in ([`crate::dlss::nr::epoch`]).
+    nr_epoch: u64,
 }
 
 /// A slot with no references outside the pool is safe to write again.
@@ -650,7 +654,11 @@ fn input_copies(depth: &ID3D12Resource, vectors: &ID3D12Resource) -> Option<Arc<
 /// `title_list`: the frame's depth and motion vectors are copied where the
 /// dispatch stands, and its camera is read.
 pub(crate) fn dispatched(list: &HostList, title_list: This, d: &Dispatched) {
-    if generated_each() == 0 && !crate::xefg::presents() && !crate::framewarp::wants_inputs() {
+    if generated_each() == 0
+        && !crate::xefg::presents()
+        && !crate::framewarp::wants_inputs()
+        && crate::dlss::nr::epoch() == 0
+    {
         return;
     }
     let _zone = larp_tracy::zone!("frame generation: copy the frame's inputs");
@@ -683,6 +691,10 @@ pub(crate) fn dispatched(list: &HostList, title_list: This, d: &Dispatched) {
     }
     list.hold(Box::new(copies.clone()));
     COPIED.fetch_add(1, Relaxed);
+    // COPIED resets at each report and cannot tell a frame.
+    static SERIAL: AtomicU64 = AtomicU64::new(0);
+    let nr_epoch = crate::dlss::nr::epoch();
+    let serial = if nr_epoch == 0 { 0 } else { SERIAL.fetch_add(1, Relaxed) + 1 };
     let inputs = Inputs {
         copies,
         render: d.render,
@@ -697,6 +709,8 @@ pub(crate) fn dispatched(list: &HostList, title_list: This, d: &Dispatched) {
         vectors_at_output: d.vectors_at_output,
         camera: CAMERA_SOURCE.get().and_then(|read| read()),
         consumed: crate::framewarp::snapshot_consumed(),
+        serial,
+        nr_epoch,
     };
     if crate::framewarp::active() {
         let view = inputs.camera.as_ref().filter(|_| !inputs.reset).and_then(|c| View::of(c, &inputs));
@@ -755,6 +769,57 @@ pub(crate) struct XefgInputs {
     pub(crate) vectors_jittered: bool,
     pub(crate) vectors_at_output: bool,
     pub(crate) camera: Option<([[f32; 4]; 4], [[f32; 4]; 4])>,
+}
+
+/// What neural rendering ([`crate::dlss::nr`]) reads of the frame the title presents next
+/// (VODKA's built-in DLSS 5).
+pub(crate) struct NrInputs {
+    pub(crate) depth: ID3D12Resource,
+    pub(crate) vectors: ID3D12Resource,
+    /// The part of the depth texture the frame uses.
+    pub(crate) render: [u32; 2],
+    /// The part of the motion vector texture the frame uses.
+    pub(crate) vectors_size: [u32; 2],
+    pub(crate) vectors_scale: [f32; 2],
+    pub(crate) reset: bool,
+    pub(crate) depth_inverted: bool,
+    /// Which dispatch they are of ([`Inputs::serial`]).
+    pub(crate) serial: u64,
+    /// The share of the copies: kept until the list that names them has run.
+    pub(crate) hold: Box<dyn std::any::Any + Send>,
+}
+
+/// The inputs of the last frame submitted, for neural rendering, which runs at the present
+/// before any generator or Frame Warp: left where they are for one that takes them at the same
+/// present, taken where none will (so a reset no present took is not counted twice).
+pub(crate) fn peek_for_nr(epoch: u64) -> Option<NrInputs> {
+    let taken_later = crate::xefg::presents() || generated_each() != 0 || crate::framewarp::active();
+    let mut submitted = held(&SUBMITTED);
+    let read = submitted.as_ref().filter(|i| i.nr_epoch == epoch).map(|i| NrInputs {
+        depth: i.copies.depth.clone(),
+        vectors: i.copies.vectors.clone(),
+        render: i.render,
+        vectors_size: i.vectors_size,
+        vectors_scale: i.vectors_scale,
+        reset: i.reset,
+        depth_inverted: i.depth_inverted,
+        serial: i.serial,
+        hold: Box::new(i.copies.clone()),
+    });
+    if !taken_later {
+        *submitted = None;
+    }
+    read
+}
+
+/// Neural rendering stopped: the copies no one holds go, and inputs no one else takes.
+pub(crate) fn release_nr_inputs() {
+    if generated_each() == 0 && !crate::xefg::presents() && !crate::framewarp::wants_inputs() {
+        *held(&SUBMITTED) = None;
+        held(&PENDING).clear();
+        PENDING_ANY.store(false, Relaxed);
+        held(&COPIES).retain(|copies| Arc::strong_count(copies) > 1);
+    }
 }
 
 /// The inputs of the last frame submitted, taken. Our copies rest in [`INPUT_REST`] between lists.

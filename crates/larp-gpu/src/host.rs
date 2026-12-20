@@ -10845,6 +10845,32 @@ impl Host {
         Ok(())
     }
 
+    /// The adapter selected for this device, never the title's emulated adapter
+    /// (VODKA's built-in DLSS 5, `crate::dlss::nr`).
+    pub(crate) fn nr_adapter(&self) -> Option<DXGI_ADAPTER_DESC1> {
+        // SAFETY: a live DXGI adapter, queried once when NR is requested.
+        unsafe { self.adapter.as_ref()?.GetDesc1() }.ok()
+    }
+
+    /// [`Host::run_own`] for a list of the layer's that reads the picture the title presents
+    /// and what the title's lists made for it (on either host queue), and writes only private
+    /// textures (`crate::dlss::nr`). The graphics queue goes behind every compute flight in
+    /// the air first, and the list is marked as a send of the layer's ([`Host::graphics_send`]).
+    /// Takes the submission lock: never call it with that lock held.
+    pub(crate) fn run_own_over_picture(
+        &self,
+        list: &ID3D12GraphicsCommandList,
+        fence: &ID3D12Fence,
+        value: u64,
+    ) -> windows::core::Result<()> {
+        let locking = crate::submitzones::within(crate::submitzones::Kind::Lock);
+        let _submitted = self.submitted.lock().unwrap_or_else(|e| e.into_inner());
+        drop(locking);
+        // (counted with the copies: this layer has no kind of its own for these passes)
+        self.graphics_send(crate::queues::SEND_COPIES, |_| false);
+        self.run_own(list, fence, value)
+    }
+
     /// Sends `list`, a closed list of ours (the present's copy), as a
     /// flight ([`late`]): not waited for, settled with the
     /// others. The caller keeps the list and does not reset it before the
@@ -15672,6 +15698,11 @@ impl Host {
                 }
             }
         }
+        // VODKA's built-in DLSS 5 (`crate::dlss::nr`, off unless asked): one scene for
+        // generation, warp, readbacks and the present. The title keeps its own picture and history.
+        let enhanced = crate::dlss::nr::present(self, shown, size, format);
+        let shown = enhanced.as_deref().unwrap_or(shown);
+        let texture = &shown.texture;
         // Frame generation shows the frame itself, behind the frames it
         // generates before it, unless the frame is read back at once.
         let read_now = crate::capture::wanted(frame) || crate::capture::listed(frame);

@@ -119,6 +119,9 @@ pub fn run(
         println!("not executing (pass --execute to start the title)");
         return Ok(());
     }
+    // VODKA's built-in DLSS 5: a session marker beside the title's temp folder, so a run that
+    // ended inside neural rendering (a GPU hang, say) does not start it again by itself.
+    larp_gpu::dlss::nr::begin_run(temp.with_file_name("nr-session.lock"), crate::BUILD_ID);
     // Issue #121 / #96: prevent Windows display sleep and screensavers while playing
     // (especially on gamepad / cutscenes where no mouse/keyboard events arrive).
     struct SleepInhibitGuard;

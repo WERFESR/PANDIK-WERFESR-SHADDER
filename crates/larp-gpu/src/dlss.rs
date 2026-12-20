@@ -52,6 +52,9 @@ use windows::core::Interface;
 use crate::console::Console;
 use crate::object::This;
 
+// WERFESR: VODKA's built-in DLSS 5 neural rendering (opt-in), without MFG Unlocker.
+pub mod nr;
+
 /// The title's upscaler is answered by DLSS or FSR where the host has one
 /// (checked when the title loads; with neither, the title keeps its own).
 /// `LARP_UPSCALER=off` leaves the title's own, unhooked.
@@ -599,6 +602,12 @@ impl Map {
 /// The core's functions and what init gave.
 pub(crate) struct Ngx {
     pub(crate) allocate: GetParams,
+    /// `NVSDK_NGX_D3D12_GetCapabilityParameters`: a map of the caller's own with the core's
+    /// capabilities in it ([`nr`] makes its feature with one).
+    pub(crate) capability: GetParams,
+    /// The model's folder and the other NGX search folders, apart ([`nr`] checks each).
+    model_dir: Option<String>,
+    extra_dirs: Vec<String>,
     pub(crate) destroy: DestroyParams,
     pub(crate) create: CreateFeature,
     pub(crate) evaluate: EvaluateFeature,
@@ -904,8 +913,16 @@ pub fn prepare() -> Result<String, String> {
     }
     let preset = preset();
     let negate_jitter = std::env::var("LARP_DLSS_JITTER").as_deref() == Ok("negate");
+    let extra_dirs: Vec<String> = search_dirs
+        .iter()
+        .filter(|d| !model.as_deref().is_some_and(|m| m.eq_ignore_ascii_case(d)))
+        .cloned()
+        .collect();
     let _ = NGX.set(Ngx {
         allocate,
+        capability: get_capability,
+        model_dir: model.clone(),
+        extra_dirs,
         destroy,
         create,
         evaluate,
