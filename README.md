@@ -6,7 +6,7 @@ Oyun dosyalarını kullanıcının kendisinin sağladığı bir Xbox Series uyum
 
 ## Neler var
 
-**Motor:** DLSS, FSR ve XeSS ile görüntü büyütme ve kare üretimi. Ekran kartı belleğine göre ayarlanan doku ve ray tracing bütçeleri, kalabalık ve trafik yoğunluğu, ekran efektleri ve birinci şahıs görüş açısı. Mavi tema ve logo.
+**Motor:** DLSS, FSR ve XeSS ile görüntü büyütme ve kare üretimi (XeSS kare üretimi NVIDIA ve AMD kartlarda da 3x/4x). Ekran kartı belleğine göre ayarlanan doku ve ray tracing bütçeleri, kalabalık ve trafik yoğunluğu, ekran efektleri ve birinci şahıs görüş açısı. Mavi tema ve logo.
 
 **PANDİK launcher** (`paket/bin/launcher.ps1`, `PANDIK-LAUNCHER.cmd`)
 - Bütün grafik ayarları, tuşlar ve paket ayarları tek yerde. Oyunun ayar listesi motorun kendisinden okunur.
@@ -19,6 +19,17 @@ Oyun dosyalarını kullanıcının kendisinin sağladığı bir Xbox Series uyum
 - **Kontroller:** 39 kontrolün hepsi Türkçe; launcher ile oyundaki F10 aynı tuş dosyasını (`bin\bindings.ini`) kullanır. Tuş resimleri sabit ya da son basılan cihaza göre anlık değişir.
 - **DLSS 5 ayarları:** MFG Unlocker'ın bütün DLSS 5 ayarları Türkçe, hazır görünümlerle.
 - **Performans ve takılma ayarları:** hepsi isteğe bağlı, kapalı gelir.
+- **DLSS 5 seçimi:** motorun içindeki yerleşik DLSS 5 (MFG Unlocker ve ReShade olmadan, model boyutu %100/75/50/25) ya da DLSS 5 Uplift; tek kartta, ikisi aynı anda açılmaz.
+- **Güncellemeler ve sürümler:** launcher açılışta GitHub'daki yeni sürümü haber verir ve tek tıkla günceller (zip'in SHA-256'sı kontrol edilir, değişen dosyalar yedeklenir; ayarlar, tuşlar, kayıtlar ve modlar korunur). **Sürümler** sayfasından istenen sürüme geçilir; `SURUM-DEGISTIR.cmd` aynısını konsoldan yapar.
+- **Discord:** isteğe bağlı "GTA VI oynuyor" durumu; altında oyundan okunan bilgi (karakter, araç, hız, aranma, saat, nakit).
+
+**v2.3'te neler var**
+- Yerleşik DLSS 5 (VODKA'nın neural rendering'i): RTX 50'de NVIDIA'nın imzalı dosyası, RTX 20/30/40'ta openNR 310.9.16 (SHA-256 sabit). RTX 3060'ta 1080p ölçüm: model %50'de DLSS 5 her karede 12 ms.
+- Görüntü düzeltmeleri (VODKA 0.8, isteğe bağlı): uzak sokak lambalarının ışığı geri geldi, güneşli zemindeki siyah 16x16 kareler düzeldi.
+- XeSS kare üretimi 3x/4x NVIDIA ve AMD'de.
+- Disk dolunca shader'lar artık düşmüyor: kaydedilemeyen çeviri o oturumda yine kullanılır.
+- Hata raporlarında aynı adresteki tekrar eden istisnalar sayılır, log şişmez.
+- Launcher: son 5 oturum ve toplam oynama süresi, güncelleme bildirimi, Sürümler sayfası, DLSS 5 seçim kartı.
 
 **F4 menüsü (MENU HUB, launcher'dan açılır)**
 - Silahlar ve araç spawn
@@ -84,6 +95,11 @@ GPL-3.0-or-later ([LICENSE](LICENSE)).
 - **F4 menu (MENU HUB):** an in-game menu that calls the game's own script natives: weapons, vehicle spawn, fly mode, teleport, god mode, wanted level, time, weather and traffic.
 - **PANDIK launcher:** one window for every engine setting, read from the engine itself (`GTA6.exe schema`), with VRAM-based tiers (6 GB / 8-12 GB / 16 GB+), presets, an FPS estimate, a game-files check and one-click log collection.
 - **Optional performance settings,** all off by default: pipeline wait limit, DirectStorage inflate cache, recording thread count, DLSS preset K/M.
+- **Built-in DLSS 5 (neural rendering, NGX Feature 18)** ported from VODKA: no MFG Unlocker or ReShade needed. RTX 50 uses NVIDIA's signed `nvngx_dlssnr.dll` through NGX (Authenticode signer checked); RTX 20/30/40 use the hash-pinned openNR 310.9.16 runtime through a direct route (driver 610.88+). The model can run at 100/75/50/25% of the output size.
+- **Shader recompiler fixes** (opt-in, per-program rules keyed by BLAKE3 hash, so only those programs are translated again): far streetlamp profiles sampled as cube arrays in the DXIL (`TextureCubeArray`, face + 8 x slice), point samples of the sun shadow min/max pyramid nudged as the RDNA2 sampler rounds (black 16x16 tiles on NVIDIA), sun tile flags packed whole.
+- **XeSS frame generation 3x/4x** on NVIDIA and AMD, with frame pacing.
+- **Self-updating launcher:** checks the GitHub releases of this repository at start, installs a release zip after checking its size and SHA-256 digest, backs up replaced files and keeps the player's settings, controls and saves; a Versions page switches to any release.
+- A full disk no longer drops shaders: a translation the cache cannot store is still used for the run.
 - A blue overlay theme and logo.
 
 ### Status
@@ -95,6 +111,8 @@ GPL-3.0-or-later ([LICENSE](LICENSE)).
 | Story mode: the open world loads and is drawn | ✅ |
 | Playable on foot and driving, keyboard/mouse and controller | ✅ |
 | Shader pipelines | ✅ First start compiles about 60,000 pipelines (20-30 min), later starts load them from the cache |
+| Built-in DLSS 5 (neural rendering) | ✅ Evaluated in game on RTX 3060 (openNR route) |
+| XeSS frame generation 3x | ✅ |
 | Performance | 🟡 See the measurements below |
 | Full story completion | 🟡 Not verified |
 
@@ -102,6 +120,7 @@ GPL-3.0-or-later ([LICENSE](LICENSE)).
 
 - GTA VI runs in the open world at 20-30 fps native on an RTX 3060 Ti 8 GB with a Ryzen 5 5600X (tester report), and about 50 fps with FSR 2x frame generation.
 - Our own run reached the open world with a 3840x2160 output at 11 fps before tuning; the launcher now sets the output resolution from the settings.
+- RTX 3060 12 GB, 1080p, DLSS upscaling with XeSS 3x frame generation (v2.3): 54-56 fps shown with no compile stalls in the world; built-in DLSS 5 costs 39 ms per frame at full model size and 12 ms at 50% (44 fps shown).
 - Keep the game and the shader cache on an SSD: with the cache on a hard disk, loading 90,000 cached pipelines took far longer than on an SSD.
 
 ### Build
@@ -110,6 +129,8 @@ GPL-3.0-or-later ([LICENSE](LICENSE)).
 cargo build --release -p larp
 cargo test --workspace
 ```
+
+Tests: `cargo test -p larp-gpu --lib` (623 tests passing) and `cargo test -p larp-shader` (175 unit tests passing, including the new per-program shader rules).
 
 The engine executable built under `target/release/` goes in the package as `bin\GTA6.exe`. Package scripts are in `paket/`.
 
