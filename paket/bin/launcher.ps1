@@ -11,7 +11,7 @@ param(
     [string]$PackageRoot
 )
 $ErrorActionPreference = 'Stop'
-$script:LauncherVersion = '2.2'
+$script:LauncherVersion = '2.3'
 
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Xaml
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
@@ -36,6 +36,10 @@ if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'oturum.ps1')) { . (Join-Pat
 # Çalışma dosyaları sayfası (MFG Unlocker, DLSS 5, Streamline): bin\calisma.ps1.
 $script:HasRuntimes = $false
 if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'calisma.ps1')) { . (Join-Path $PSScriptRoot 'calisma.ps1'); $script:HasRuntimes = $true }
+# Sürümler sayfası ve güncelleme bildirimi (GitHub: WERFESR/PANDIK-WERFESR-SHADDER): bin\surum.ps1.
+$script:HasVersions = $false
+if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'surum.ps1')) { . (Join-Path $PSScriptRoot 'surum.ps1'); $script:HasVersions = $true }
+$script:Releases = @(); $script:PandikUpdate = $null
 $script:HasTrainer = $false
 if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'trainer.ps1')) { . (Join-Path $PSScriptRoot 'trainer.ps1'); $script:HasTrainer = $true }
 
@@ -1968,6 +1972,15 @@ function Invoke-SelfTest {
         else { $script:T_fail++; Write-Host ("  FAIL  {0}  {1}" -f $name, $detail) -ForegroundColor Red }
     }
     Write-Host "== Paket: $script:Root"
+    if ($script:HasVersions) {
+        Assert ((ConvertTo-PandikVersion 'v2.3') -eq [version]'2.3.0') 'surum: v2.3 okunur'
+        Assert ((ConvertTo-PandikVersion 'v2.0') -lt (ConvertTo-PandikVersion 'v2.2.1')) 'surum: siralama'
+        $fake = @([pscustomobject]@{ Tag = 'v2.4'; Version = [version]'2.4.0'; Pre = $false }, [pscustomobject]@{ Tag = 'v2.3'; Version = [version]'2.3.0'; Pre = $false })
+        Assert ((Find-PandikUpdate $fake 'v2.3').Tag -eq 'v2.4') 'surum: yeni surum bulunur'
+        Assert ($null -eq (Find-PandikUpdate $fake 'v2.4')) 'surum: guncelken bildirim yok'
+        Assert ((Test-PandikEntryName 'bin/GTA6.exe') -and -not (Test-PandikEntryName '../x') -and -not (Test-PandikEntryName 'C:/x') -and -not (Test-PandikEntryName '/x')) 'surum: zip yolu paketin disina cikamaz'
+        Assert ($script:PandikKeep -contains 'bin/bindings.ini') 'surum: tus atamalari korunur'
+    }
     # --- calisma kopyasi: orijinal test paketine dokunma
     $work = Join-Path ([IO.Path]::GetTempPath()) ('werfesr-selftest-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
     [void](New-Item -ItemType Directory -Path $work)
@@ -3661,6 +3674,41 @@ $script:MainXaml = @'
               <StackPanel Grid.Column="0">
                 <Border Style="{StaticResource Card}">
                   <StackPanel>
+                    <TextBlock Text="DLSS 5: HANGİSİ AÇIK OLSUN?" Style="{StaticResource Sec}" Margin="0,0,0,6"/>
+                    <TextBlock Style="{StaticResource Dim}" TextWrapping="Wrap" Text="DLSS 5'in iki yolu var. İkisi aynı anda çalışmaz: birini açınca diğeri kapanır."/>
+                    <Grid Margin="0,14,0,0">
+                      <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                      <StackPanel>
+                        <TextBlock Text="Yerleşik DLSS 5 (motorun içinde)" FontWeight="SemiBold"/>
+                        <Border x:Name="NrPill" CornerRadius="11" Padding="11,3" BorderThickness="1" BorderBrush="#71717A" HorizontalAlignment="Left" Margin="0,6,0,0"><TextBlock x:Name="NrPillText" FontWeight="SemiBold" Foreground="#A1A1AA"/></Border>
+                      </StackPanel>
+                      <CheckBox x:Name="NrOn" Grid.Column="1" Style="{StaticResource Toggle}" VerticalAlignment="Center"/>
+                    </Grid>
+                    <TextBlock x:Name="NrNote" Style="{StaticResource Dim}" Margin="0,8,0,0" TextWrapping="Wrap"/>
+                    <Grid Margin="0,10,0,0">
+                      <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                      <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                        <TextBlock Text="Model boyutu" FontWeight="SemiBold"/>
+                        <TextBlock Style="{StaticResource Dim}" TextWrapping="Wrap" Text="Küçüldükçe çok hızlanır. Oyunda F10 > DLSS 5 model size ile de değişir."/>
+                      </StackPanel>
+                      <ComboBox x:Name="NrScale" Grid.Column="1" Width="120" VerticalAlignment="Center"/>
+                    </Grid>
+                    <Grid Margin="0,18,0,0">
+                      <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                      <StackPanel>
+                        <TextBlock Text="DLSS 5 Uplift (ReShade eklentisi, menüsü F3)" FontWeight="SemiBold"/>
+                        <Border x:Name="UpPill" CornerRadius="11" Padding="11,3" BorderThickness="1" BorderBrush="#71717A" HorizontalAlignment="Left" Margin="0,6,0,0"><TextBlock x:Name="UpPillText" FontWeight="SemiBold" Foreground="#A1A1AA"/></Border>
+                      </StackPanel>
+                      <CheckBox x:Name="UpOn" Grid.Column="1" Style="{StaticResource Toggle}" VerticalAlignment="Center"/>
+                    </Grid>
+                    <TextBlock x:Name="UpNote" Style="{StaticResource Dim}" Margin="0,8,0,0" TextWrapping="Wrap"/>
+                    <Border Background="#1F3DDC84" BorderBrush="#663DDC84" BorderThickness="1" CornerRadius="8" Padding="12,9" Margin="0,12,0,0">
+                      <TextBlock Style="{StaticResource Dim}" Foreground="#BFF5D6" TextWrapping="Wrap" Text="Ölçüm (RTX 3060, 1080p, XeSS 3x kare üretimi, 20 Aralık 2026 logları): Uplift ekranda 56 FPS. Yerleşik %50: 44 FPS (DLSS 5 her karede 12 ms). Yerleşik %100: 30 FPS (39 ms). Uplift'in yanındaki FrameWarp eklentisi açıksa oyun 2 FPS'e düşüyordu: o kapalı kalsın. 8 GB ve altı kartlarda yerleşikte %50 ya da %25 seç."/>
+                    </Border>
+                  </StackPanel>
+                </Border>
+                <Border Style="{StaticResource Card}">
+                  <StackPanel>
                     <Grid>
                       <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                       <StackPanel>
@@ -3711,7 +3759,7 @@ $script:MainXaml = @'
                     <Grid>
                       <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                       <StackPanel>
-                        <TextBlock Text="DLSS 5 (NEURAL RENDERING)" Style="{StaticResource Sec}" Margin="0,0,0,6"/>
+                        <TextBlock Text="DLSS 5 DOSYASI (MFG UNLOCKER YOLU İÇİN, YERLEŞİK DE KULLANIR)" Style="{StaticResource Sec}" Margin="0,0,0,6"/>
                         <Border x:Name="Dlss5Pill" CornerRadius="11" Padding="11,3" BorderThickness="1" BorderBrush="#71717A" HorizontalAlignment="Left"><TextBlock x:Name="Dlss5PillText" FontWeight="SemiBold" Foreground="#A1A1AA"/></Border>
                       </StackPanel>
                       <CheckBox x:Name="Dlss5On" Grid.Column="1" Style="{StaticResource Toggle}" VerticalAlignment="Center"/>
@@ -3852,6 +3900,42 @@ $script:MainXaml = @'
             <TextBox x:Name="LogView" Grid.Row="1" Style="{StaticResource LogBox}" MinHeight="160"/>
           </Grid>
         </Grid>
+      </TabItem>
+
+      <!-- ============ 6. SURUMLER ============ -->
+      <TabItem>
+        <TabItem.Header>
+          <Grid>
+            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <Path Width="16" Height="16" Stretch="Uniform" Data="M 8 1 L 8 11 M 4 7 L 8 11 L 12 7 M 1 14 L 15 14" Stroke="{Binding Path=(TextElement.Foreground), RelativeSource={RelativeSource Self}}" StrokeThickness="1.6" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round" VerticalAlignment="Center"/>
+            <TextBlock Grid.Column="1" Text="Sürümler" Margin="14,0,0,0" VerticalAlignment="Center"/>
+            <Border x:Name="VerBadgeBox" Grid.Column="2" Background="#FF2D87" CornerRadius="9" MinWidth="18" Height="18" Padding="5,0" Margin="16,0,0,0" VerticalAlignment="Center" Visibility="Collapsed">
+              <TextBlock Text="1" FontSize="11" FontWeight="Bold" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+          </Grid>
+        </TabItem.Header>
+        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+          <StackPanel Margin="40,32,40,28">
+            <TextBlock Style="{StaticResource PageTitle}" Text="Sürümler"/>
+            <TextBlock Style="{StaticResource Dim}" Margin="0,6,0,22" TextWrapping="Wrap" Text="PANDİK'in GitHub sürümleri (github.com/WERFESR/PANDIK-WERFESR-SHADDER). Yeni sürüm çıkınca launcher açılışta haber verir; tek tıkla güncellenir. İstediğin sürüme de geçebilirsin. Ayarların (options.ini), tuşların (bin\bindings.ini), kayıtların, logların, önbellek ve modlar korunur; değişen dosyaların yedeği paketteki guncelleme klasörüne alınır. Launcher eski bir sürüme geçince bu sayfa olmayabilir: geri dönmek için paketteki SURUM-DEGISTIR.cmd'yi aç."/>
+            <Border Style="{StaticResource Card}">
+              <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                <StackPanel>
+                  <TextBlock Text="KURULU SÜRÜM" Style="{StaticResource Sec}" Margin="0,0,0,6"/>
+                  <TextBlock x:Name="VerInstalled" FontSize="20" FontWeight="Bold" Foreground="White"/>
+                  <TextBlock x:Name="VerStatus" Style="{StaticResource Dim}" Margin="0,6,0,0" TextWrapping="Wrap"/>
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                  <Button x:Name="BtnVerUpdate" Content="Güncelle" Style="{StaticResource PinkBtn}" Margin="0,0,8,0"/>
+                  <Button x:Name="BtnVerCheck" Content="Yenile" Style="{StaticResource CyanBtn}"/>
+                </StackPanel>
+              </Grid>
+            </Border>
+            <TextBlock Text="TÜM SÜRÜMLER" Style="{StaticResource Sec}" Margin="2,10,0,8"/>
+            <StackPanel x:Name="VerList"/>
+          </StackPanel>
+        </ScrollViewer>
       </TabItem>
     </TabControl>
 
@@ -5080,7 +5164,215 @@ function Update-RuntimeView {
         $u.RtSummary.Text = ("{0}/{1} tamam" -f $ok, $rows.Count)
         $u.RtSummary.Foreground = $script:Win.FindResource($(if ($ok -eq $rows.Count) { 'Green' } else { 'Orange' }))
     } finally { $script:Loading = $false }
+    Update-Dlss5ChoiceView
     Update-PlayFooter
+}
+
+# ---- DLSS 5: yerleşik (options.ini neural_rendering) ya da Uplift (ReShade dxgi.dll) ----------------------
+# Uplift kurulu sayılır: bin\GITC-Uplift\ ya da bin\gitc-uplift.addon64 varsa. Açık = bin\dxgi.dll; kapalı =
+# dxgi.dll.kapali* (silinmez). İkisi aynı anda açık olmaz.
+function Get-UpliftState([string]$Bin) {
+    $has = (Test-Path -LiteralPath (Join-Path $Bin 'GITC-Uplift')) -or (Test-Path -LiteralPath (Join-Path $Bin 'gitc-uplift.addon64'))
+    if (-not $has) { return 'none' }
+    if (Test-Path -LiteralPath (Join-Path $Bin 'dxgi.dll')) { return 'on' }
+    if (@(Get-ChildItem -LiteralPath $Bin -Filter 'dxgi.dll.kapali*' -File -ErrorAction SilentlyContinue).Count) { return 'off' }
+    return 'none'
+}
+
+function Switch-UpliftFiles([string]$Bin, [bool]$On) {
+    foreach ($n in 'dxgi.dll', 'dlss5-uplift.installed') {
+        $live = Join-Path $Bin $n
+        if ($On) {
+            if (Test-Path -LiteralPath $live) { continue }
+            $off = @(Get-ChildItem -LiteralPath $Bin -Filter ($n + '.kapali*') -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending) | Select-Object -First 1
+            if ($off) { Move-Item -LiteralPath $off.FullName -Destination $live }
+        } elseif (Test-Path -LiteralPath $live) {
+            Move-Item -LiteralPath $live -Destination ($live + '.kapali') -Force
+        }
+    }
+}
+
+# Where the built-in DLSS 5 gets its openNR file on RTX 20/30/40 (launch.ps1 copies it into bin\dlss-nr-compat).
+function Get-NrFileState([string]$Bin) {
+    if (Test-Path -LiteralPath (Join-Path $Bin 'dlss-nr-compat\nvngx_dlssnr.dll')) { return 'ready' }
+    foreach ($c in 'GITC-Uplift\nvngx_dlssnr.dll', 'mfg\nvngx_dlssnr.dll', 'mfg\nvngx_dlssnr.dll.kapali') {
+        if (Test-Path -LiteralPath (Join-Path $Bin $c)) { return 'source' }
+    }
+    return 'none'
+}
+
+function Update-Dlss5ChoiceView {
+    $u = $script:UI
+    if (-not $u.ContainsKey('NrOn')) { return }
+    $was = $script:Loading; $script:Loading = $true
+    try {
+        $nr = ([string]$script:St.OptCur['neural_rendering'] -eq '1')
+        $file = Get-NrFileState $script:BinDir
+        if ($nr) { Set-PillState $u.NrPill $u.NrPillText 'Açık' 'Green' } else { Set-PillState $u.NrPill $u.NrPillText 'Kapalı' 'TextDim' }
+        $u.NrNote.Text = switch ($file) {
+            'ready' { 'MFG Unlocker ve ReShade gerekmez; DLSS büyütme açık olmalı. Oyunda F10 > DLSS 5 (built-in) ile anında açılıp kapanır. RTX 20/30/40 dosyası hazır (bin\dlss-nr-compat).' }
+            'source' { 'MFG Unlocker ve ReShade gerekmez; DLSS büyütme açık olmalı. RTX 20/30/40 için gereken dosya oyun açılırken pakettekinden kendiliğinden kopyalanır.' }
+            default { 'MFG Unlocker ve ReShade gerekmez; DLSS büyütme açık olmalı. RTX 20/30/40 için nvngx_dlssnr.dll gerekir: aşağıdaki DLSS 5 kartından "İndir (GitHub)" ile al (RTX 50''de gerekmez).' }
+        }
+        $u.NrOn.IsChecked = $nr
+        if ($u.NrScale.Items.Count -eq 0) {
+            foreach ($p in @(@('1', '%100'), @('0.75', '%75'), @('0.5', '%50'), @('0.25', '%25'))) {
+                $i = New-Object Windows.Controls.ComboBoxItem; $i.Content = $p[1]; $i.Tag = $p[0]; [void]$u.NrScale.Items.Add($i)
+            }
+        }
+        $sc = [string]$script:St.OptCur['neural_rendering_scale']; if (-not $sc) { $sc = '0.5' }
+        [void](Select-ComboValue $u.NrScale $sc)
+        $up = Get-UpliftState $script:BinDir
+        switch ($up) {
+            'on' { Set-PillState $u.UpPill $u.UpPillText 'Açık' 'Green'; $u.UpNote.Text = 'bin\dxgi.dll (ReShade) yerinde: oyunda F3 > GITC Uplift.' }
+            'off' { Set-PillState $u.UpPill $u.UpPillText 'Kurulu, kapalı' 'Orange'; $u.UpNote.Text = 'Dosyası bin\dxgi.dll.kapali olarak duruyor; açınca geri gelir.' }
+            default { Set-PillState $u.UpPill $u.UpPillText 'Kurulu değil' 'TextDim'; $u.UpNote.Text = 'Uplift bir mod: kendi Install.bat''ıyla bin klasörüne kurulur (dxgi.dll, gitc-uplift.addon64, GITC-Uplift\). Kurulunca buradan açıp kapatırsın.' }
+        }
+        $u.UpOn.IsChecked = ($up -eq 'on')
+        $u.UpOn.IsEnabled = ($up -ne 'none')
+    } finally { $script:Loading = $was }
+}
+
+function Set-NrEnabled([bool]$On) {
+    if (Test-RuntimeBusy) { Update-Dlss5ChoiceView; return }
+    Set-OptNow 'neural_rendering' $(if ($On) { '1' } else { '0' })
+    $msg = if ($On) { 'Yerleşik DLSS 5 açık (oyunun bir sonraki açılışında).' } else { 'Yerleşik DLSS 5 kapalı.' }
+    if ($On -and (Get-UpliftState $script:BinDir) -eq 'on') { Switch-UpliftFiles $script:BinDir $false; $msg += ' Uplift kapatıldı.' }
+    Update-Dlss5ChoiceView
+    Set-Status $msg 'ok'
+}
+
+function Set-UpliftEnabled([bool]$On) {
+    if (Test-RuntimeBusy) { Update-Dlss5ChoiceView; return }
+    Switch-UpliftFiles $script:BinDir $On
+    $msg = if ($On) { 'DLSS 5 Uplift açık: oyunda F3.' } else { 'DLSS 5 Uplift kapalı (dosyası .kapali oldu).' }
+    if ($On -and [string]$script:St.OptCur['neural_rendering'] -eq '1') { Set-OptNow 'neural_rendering' '0'; $msg += ' Yerleşik DLSS 5 kapatıldı.' }
+    Update-Dlss5ChoiceView
+    Set-Status $msg 'ok'
+}
+
+# ---- Sürümler (bin\surum.ps1) -------------------------------------------------------------------------
+function Get-InstalledTag { if ($script:HasVersions) { return (Get-PandikInstalled $script:Root $script:LauncherVersion) } else { return ('v' + $script:LauncherVersion) } }
+
+function Update-VersionView {
+    $u = $script:UI
+    if (-not $u.ContainsKey('VerList')) { return }
+    $have = Get-InstalledTag
+    $u.VerInstalled.Text = "PANDİK $have"
+    $up = $script:PandikUpdate
+    $u.VerBadgeBox.Visibility = if ($up) { 'Visible' } else { 'Collapsed' }
+    $u.BtnVerUpdate.Visibility = if ($up) { 'Visible' } else { 'Collapsed' }
+    if ($up) {
+        $u.BtnVerUpdate.Content = "Güncelle: $($up.Tag)"
+        $u.VerStatus.Text = ("Yeni sürüm var: {0} ({1:dd.MM.yyyy}, {2:N0} MB). Güncelle'ye basınca indirilir, SHA-256'sı kontrol edilir ve kurulur." -f $up.Tag, $up.Date, ($up.Size / 1MB))
+        $u.SideSub.Text = "Güncelleme var: $($up.Tag)"
+        $u.SideSub.Foreground = $script:Win.FindResource('Pink')
+    } elseif (@($script:Releases).Count) {
+        $u.VerStatus.Text = 'Güncelsin.'
+    } elseif (-not $u.VerStatus.Text) {
+        $u.VerStatus.Text = 'Sürümler GitHub''dan okunuyor...'
+    }
+    $u.VerList.Children.Clear()
+    foreach ($r in @($script:Releases)) {
+        $card = New-Object Windows.Controls.Border
+        $card.Style = $script:Win.FindResource('Card')
+        $g = New-Object Windows.Controls.Grid
+        foreach ($w in '*', 'Auto') { $cd = New-Object Windows.Controls.ColumnDefinition; $cd.Width = $w; [void]$g.ColumnDefinitions.Add($cd) }
+        $sp = New-Object Windows.Controls.StackPanel
+        $t = New-Object Windows.Controls.TextBlock
+        $t.Text = $(if ($r.Name) { $r.Name } else { $r.Tag }); $t.FontSize = 15; $t.FontWeight = 'Bold'; $t.Foreground = $script:Win.FindResource('TextMain')
+        [void]$sp.Children.Add($t)
+        $d = New-Object Windows.Controls.TextBlock
+        $tags = @(); if ($r.Tag -eq $have) { $tags += 'kurulu' }; if ($up -and $r.Tag -eq $up.Tag) { $tags += 'yeni' }; if ($r.Pre) { $tags += 'ön sürüm' }
+        $d.Text = ("{0}  ·  {1:dd.MM.yyyy}  ·  {2:N0} MB{3}" -f $r.Tag, $r.Date, ($r.Size / 1MB), $(if ($tags.Count) { '  ·  ' + ($tags -join ', ') } else { '' }))
+        $d.FontSize = 12; $d.Margin = '0,3,0,0'; $d.Foreground = $script:Win.FindResource($(if ($r.Tag -eq $have) { 'Green' } else { 'TextMuted' }))
+        [void]$sp.Children.Add($d)
+        $lines = @(([string]$r.Notes) -split "`r?`n" | Where-Object { $_ -match '\S' -and $_ -notmatch '^\s*(#|<|!\[|\||---)' } | Select-Object -First 4)
+        if ($lines.Count) {
+            $n = New-Object Windows.Controls.TextBlock
+            $n.Text = (($lines | ForEach-Object { ($_ -replace '\*\*', '' -replace '^\s*[-*]\s*', '• ').Trim() }) -join "`n")
+            $n.FontSize = 12; $n.TextWrapping = 'Wrap'; $n.Margin = '0,8,0,0'; $n.Foreground = $script:Win.FindResource('TextDim')
+            [void]$sp.Children.Add($n)
+        }
+        [void]$g.Children.Add($sp)
+        $b = New-Object Windows.Controls.Button
+        $b.Style = $script:Win.FindResource($(if ($up -and $r.Tag -eq $up.Tag) { 'PinkBtn' } else { 'CyanBtn' }))
+        $b.Content = $(if ($r.Tag -eq $have) { 'Yeniden kur' } elseif ($r.Version -and (ConvertTo-PandikVersion $have) -and $r.Version -gt (ConvertTo-PandikVersion $have)) { 'Bu sürüme güncelle' } else { 'Bu sürüme geç' })
+        $b.VerticalAlignment = 'Top'; $b.Margin = '16,0,0,0'; $b.Tag = $r
+        $b.Add_Click({ param($snd, $ea) Invoke-Guard { Start-VersionInstall $snd.Tag } })
+        [Windows.Controls.Grid]::SetColumn($b, 1)
+        [void]$g.Children.Add($b)
+        $card.Child = $g
+        [void]$u.VerList.Children.Add($card)
+    }
+}
+
+# GitHub's releases in a runspace of their own (the runtime jobs keep theirs); at start a newer stable release
+# is announced with a dialog.
+function Start-VersionCheck([switch]$Manual) {
+    if (-not $script:HasVersions -or $script:VerBusy) { return }
+    $script:VerBusy = $true; $script:VerManual = [bool]$Manual
+    if ($Manual) { $script:UI.VerStatus.Text = 'GitHub''a bakılıyor...' }
+    $ps = [powershell]::Create()
+    [void]$ps.AddScript("`$ErrorActionPreference = 'Stop'`n. '" + (Join-Path $script:BinDir 'surum.ps1').Replace("'", "''") + "'`nGet-PandikReleases")
+    $script:VerPS = $ps; $script:VerAsync = $ps.BeginInvoke()
+    $t = New-Object Windows.Threading.DispatcherTimer
+    $t.Interval = [TimeSpan]::FromMilliseconds(400)
+    $t.Add_Tick({
+        if (-not $script:VerAsync.IsCompleted) { return }
+        $script:VerTimer.Stop()
+        $rels = @(); $err = $null
+        try { $rels = @($script:VerPS.EndInvoke($script:VerAsync)); if ($script:VerPS.HadErrors -and $script:VerPS.Streams.Error.Count) { $err = [string]$script:VerPS.Streams.Error[0] } }
+        catch { $err = $_.Exception.InnerException.Message; if (-not $err) { $err = $_.Exception.Message } }
+        try { $script:VerPS.Dispose() } catch { }
+        $script:VerBusy = $false
+        Invoke-Guard {
+            if ($err -and -not $rels.Count) {
+                Write-Log "surum kontrolu: $err"
+                $script:UI.VerStatus.Text = "GitHub'a ulaşılamadı: $err"
+                return
+            }
+            $script:Releases = $rels
+            $script:PandikUpdate = Find-PandikUpdate $rels (Get-InstalledTag)
+            Update-VersionView
+            $up = $script:PandikUpdate
+            if ($up -and -not $script:VerManual -and -not $script:VerAsked) {
+                $script:VerAsked = $true
+                $notes = @(([string]$up.Notes) -split "`r?`n" | Where-Object { $_ -match '\S' -and $_ -notmatch '^\s*(#|<|!\[|\||---)' } | Select-Object -First 8 | ForEach-Object { ($_ -replace '\*\*', '' -replace '^\s*[-*]\s*', '• ').Trim() })
+                $msg = ("PANDİK {0} çıktı (sende {1}). Tek tıkla güncellenir: ayarların, tuşların ve kayıtların korunur.`n`n{2}" -f $up.Tag, (Get-InstalledTag), ($notes -join "`n"))
+                $r = Show-Dialog 'Yeni sürüm var' $msg @() @('Şimdi güncelle', 'Sonra')
+                if ($r -eq 0) { Start-VersionInstall $up }
+                else { Set-Status ("Yeni sürüm: {0}. Sürümler sayfasından güncelleyebilirsin." -f $up.Tag) 'warn' }
+            } elseif ($script:VerManual) {
+                Set-Status $(if ($up) { "Yeni sürüm var: $($up.Tag)." } else { 'PANDİK güncel.' }) $(if ($up) { 'warn' } else { 'ok' })
+            }
+        }
+    })
+    $script:VerTimer = $t
+    $t.Start()
+}
+
+function Start-VersionInstall($Rel) {
+    if (-not $Rel) { return }
+    if (Test-RuntimeBusy) { return }
+    $have = Get-InstalledTag
+    $hv = ConvertTo-PandikVersion $have
+    $what = if ($Rel.Tag -eq $have) { 'yeniden kurulacak' } elseif ($hv -and $Rel.Version -and $Rel.Version -lt $hv) { 'eski bir sürüm: geçilecek' } else { 'kurulacak' }
+    $own = if (Test-Path -LiteralPath (Join-Path $script:Root 'ozel-paket.txt')) { "`n`nDikkat: bu paket GitHub sürümünden farklı derlenmiş özel bir paket; GitHub sürümü kurulunca program GitHub'daki olur." } else { '' }
+    $msg = ("PANDİK {0} {1} ({2:N0} MB indirilir). Değişen dosyaların yedeği guncelleme klasörüne alınır; ayarların, tuşların, kayıtların ve modların olduğu gibi kalır. Bittiğinde launcher yeniden açılır.{3}" -f $Rel.Tag, $what, ($Rel.Size / 1MB), $own)
+    if ((Show-Dialog ("PANDİK " + $Rel.Tag) $msg @() @('Devam', 'Vazgeç')) -ne 0) { return }
+    $p = [long[]]@(0, 0)
+    $script:VerInstalling = $Rel
+    Set-Status ("PANDİK {0} indiriliyor..." -f $Rel.Tag) 'info'
+    Start-RuntimeJob (". '" + (Join-Path $script:BinDir 'surum.ps1').Replace("'", "''") + "'`nInstall-PandikRelease `$args[0] `$args[1] `$args[2] `$args[3]") @($script:Root, $Rel, $p, $have) {
+        param($res, $err)
+        if ($err) { Set-Status ("Güncelleme olmadı: {0}" -f $err) 'err'; Write-Log "surum kur: $err"; return }
+        Write-Log "surum kur: $res"
+        [void](Show-Dialog 'Tamam' ("PANDİK {0} kuruldu. Launcher yeniden açılıyor." -f $script:VerInstalling.Tag) @() @('Tamam'))
+        $cmd = Join-Path $script:Root 'PANDIK-LAUNCHER.cmd'
+        if (Test-Path -LiteralPath $cmd) { Start-Process -FilePath $cmd -WorkingDirectory $script:Root -WindowStyle Hidden }
+        $script:Win.Close()
+    } $p ("PANDİK {0} indiriliyor" -f $Rel.Tag)
 }
 
 function Test-RuntimeBusy {
@@ -5385,6 +5677,14 @@ function Build-MainWindow {
     $ui.QcMfg.Add_Click({ param($snd, $ea) Invoke-Guard { Set-MfgEnabled ([bool]$snd.IsChecked) } })
     $ui.MfgOn.Add_Click({ param($snd, $ea) Invoke-Guard { Set-MfgEnabled ([bool]$snd.IsChecked) } })
     $ui.Int8On.Add_Click({ param($snd, $ea) Invoke-Guard { Set-Int8Enabled ([bool]$snd.IsChecked) } })
+    $ui.NrOn.Add_Click({ param($snd, $ea) Invoke-Guard { Set-NrEnabled ([bool]$snd.IsChecked) } })
+    $ui.UpOn.Add_Click({ param($snd, $ea) Invoke-Guard { Set-UpliftEnabled ([bool]$snd.IsChecked) } })
+    $ui.NrScale.Add_SelectionChanged({ param($snd, $ea) if ($script:Loading -or -not $snd.SelectedItem) { return }
+        Invoke-Guard { Set-OptNow 'neural_rendering_scale' ([string]$snd.SelectedItem.Tag); Set-Status ("Yerleşik DLSS 5 model boyutu: {0}" -f $snd.SelectedItem.Content) 'ok' } })
+    $ui.BtnVerCheck.Add_Click({ param($snd, $ea) Invoke-Guard { Start-VersionCheck -Manual } })
+    $ui.SideSub.Cursor = 'Hand'
+    $ui.SideSub.Add_MouseLeftButtonUp({ param($snd, $ea) if ($script:PandikUpdate) { $script:UI.Tabs.SelectedIndex = 5 } })
+    $ui.BtnVerUpdate.Add_Click({ param($snd, $ea) Invoke-Guard { Start-VersionInstall $script:PandikUpdate } })
     $ui.BtnInt8Get.Add_Click({ param($snd, $ea) Invoke-Guard {
         if (Test-RuntimeBusy) { return }
         $r = Show-Dialog 'DLSS INT8 indir' 'GitHub''dan sdli1995/dlssg_for_sm86 0.4.3-bugfix2 paketi indirilecek. Zip''in ve içinden çıkan 9 dosyanın SHA-256''sı (VODKA''nın doğruladığı değerler) kontrol edilir, bin\dlss-int8 içine konur. Hiçbir şey çalıştırılmaz.' @() @('İndir', 'Vazgeç')
@@ -5649,13 +5949,13 @@ function Invoke-RenderPng([string]$OutDir) {
     # bazi satirlari "degismis" gostermek icin
     $script:St.F10Cur['upscaler'] = 'dlss'; Update-F10Row 'upscaler'; Update-Dirty
     Set-Status 'Değişti: Görüntü yükseltici -> dlss (Kaydet''e basınca yazılır)' 'info'
-    $pages = @(@(0, -1, 'oyna'), @(1, -1, 'pc-kurulumu'), @(2, 0, 'ayarlar-grafik'), @(2, 1, 'ayarlar-gelismis'), @(2, 2, 'ayarlar-kontroller'), @(2, 3, 'ayarlar-paket'), @(3, -1, 'calisma'), @(4, -1, 'konsol'))
+    $pages = @(@(0, -1, 'oyna'), @(1, -1, 'pc-kurulumu'), @(2, 0, 'ayarlar-grafik'), @(2, 1, 'ayarlar-gelismis'), @(2, 2, 'ayarlar-kontroller'), @(2, 3, 'ayarlar-paket'), @(3, -1, 'calisma'), @(4, -1, 'konsol'), @(5, -1, 'surumler'))
     $n = 0
     foreach ($pg in $pages) {
         $n++
         $script:UI.Tabs.SelectedIndex = $pg[0]
         if ($pg[1] -ge 0) { $script:UI.SetTabs.SelectedIndex = $pg[1] }
-        if ($pg[0] -eq 3) { Update-RuntimeView } elseif ($pg[0] -eq 4) { Update-LogView }
+        if ($pg[0] -eq 3) { Update-RuntimeView } elseif ($pg[0] -eq 4) { Update-LogView } elseif ($pg[0] -eq 5) { if ($script:HasVersions) { try { $script:Releases = @(Get-PandikReleases); $script:PandikUpdate = Find-PandikUpdate $script:Releases (Get-InstalledTag) } catch { } }; Update-VersionView }
         $p = Join-Path $OutDir ("{0}-{1}.png" -f $n, $pg[2]); Save-Png $root $p $W $H; Write-Host "  $p"
     }
     foreach ($pg in @(@(0, -1, 'oyna-uzun'), @(1, -1, 'pc-kurulumu-uzun'), @(2, 3, 'ayarlar-paket-uzun'), @(3, -1, 'calisma-uzun'))) {
@@ -5706,6 +6006,7 @@ try {
 } catch { }
 $script:Win.Add_ContentRendered({ Invoke-Guard { if (-not $script:AnaBusy -and -not $script:Sys) { Start-Analysis } } })
 $script:Win.Add_ContentRendered({ Invoke-Guard { Start-StartupCheck } })
+$script:Win.Add_ContentRendered({ Invoke-Guard { Update-VersionView; Start-VersionCheck } })
 $gameTimer = New-Object Windows.Threading.DispatcherTimer
 $gameTimer.Interval = [TimeSpan]::FromSeconds(3)
 $gameTimer.Add_Tick({ Invoke-Guard { Update-GameState } })
