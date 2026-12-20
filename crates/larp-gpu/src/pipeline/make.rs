@@ -269,11 +269,36 @@ fn preload_allowed_for(tier: u8) -> bool {
     let Some(floor) = preload_floor_for(preload_no_depth_mode(), tier) else {
         return false;
     };
-    let allowed = CHECKS.allows(tier, floor, avail_memory_headroom);
+    let relaxed = if tier == TIER_DRAWN { drawn_phys_floor() } else { None };
+    let allowed = match relaxed {
+        Some(phys_floor) => CHECKS.allows(tier, floor, || relaxed_headroom(avail_memory_headroom(), floor, phys_floor)),
+        None => CHECKS.allows(tier, floor, avail_memory_headroom),
+    };
     if !allowed {
         PRELOAD_RAM_SKIPPED.fetch_add(1, Ordering::Relaxed);
     }
     allowed
+}
+
+/// WERFESR (opt-in, `LARP_PRELOAD_DRAWN_PHYS_MB`): the free physical memory the pipelines earlier runs
+/// drew need to be preloaded, in place of [`PRELOAD_DRAWN_FLOOR_BYTES`]. The world creates those
+/// pipelines anyway, so skipping them at start saves no memory and moves each creation into a frame
+/// (2026-12-20: 946 MB free at start, 64 of 4,171 kept, 229 compile stalls). The commit floor stays.
+fn drawn_phys_floor() -> Option<u64> {
+    static FLOOR: OnceLock<Option<u64>> = OnceLock::new();
+    *FLOOR.get_or_init(|| {
+        let mb = std::env::var("LARP_PRELOAD_DRAWN_PHYS_MB").ok()?.trim().parse::<u64>().ok()?;
+        // 0: no physical floor at all (only the commit floor): near a full RAM Windows keeps the free
+        // physical memory near 200 MB by paging other programs out, so any floor stops the preload.
+        let bytes = mb.min(2048) << 20;
+        tracing::info!(phys_floor_mb = bytes >> 20, "pipelines: drawn pipelines preload while this much physical memory is free (LARP_PRELOAD_DRAWN_PHYS_MB)");
+        Some(bytes)
+    })
+}
+
+/// `headroom` with its physical part read against `phys_floor` instead of `floor`.
+fn relaxed_headroom(headroom: Option<(u64, u64)>, floor: u64, phys_floor: u64) -> Option<(u64, u64)> {
+    headroom.map(|(commit, phys)| (commit, if phys >= phys_floor { phys.max(floor) } else { phys }))
 }
 
 /// What a host pipeline is made from, and the host pipeline once made.
@@ -3001,6 +3026,13 @@ mod tests {
         assert!(!checks.allows(TIER_NO_DEPTH_OTHER, floor, || Some((floor, floor - 1))));
         assert!(!checks.allows(TIER_NO_DEPTH_SHADOW, floor, || panic!("group already stopped")));
         assert!(checks.allows(TIER_DRAWN, PRELOAD_DRAWN_FLOOR_BYTES, || None));
+        // The relaxed physical floor: 946 MB free passes a 256 MB floor, the commit floor still holds.
+        let f = PRELOAD_DRAWN_FLOOR_BYTES;
+        assert!(headroom_allows_preload(relaxed_headroom(Some((50 << 30, 946 << 20)), f, 256 << 20), f));
+        assert!(!headroom_allows_preload(relaxed_headroom(Some((50 << 30, 200 << 20)), f, 256 << 20), f));
+        assert!(!headroom_allows_preload(relaxed_headroom(Some((1 << 30, 946 << 20)), f, 256 << 20), f));
+        assert!(headroom_allows_preload(relaxed_headroom(Some((50 << 30, 38 << 20)), f, 0), f));
+        assert!(!headroom_allows_preload(relaxed_headroom(Some((1 << 30, 38 << 20)), f, 0), f));
     }
 
     #[test]
