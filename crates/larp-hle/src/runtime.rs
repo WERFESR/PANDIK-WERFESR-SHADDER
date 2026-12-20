@@ -192,6 +192,100 @@ pub fn title() -> Title {
 }
 
 /// Gives the process the console's millisecond timers and opts it out of
+/// WERFESR (opt-in, `LARP_WORKING_SET_MIN_MB`, launcher `ram_protect`): a hard floor under this
+/// process's working set, so that when RAM runs short Windows pages the idle programs out first and
+/// not the game. 2026-12-20, 16 GB with a browser and Discord open: 485 MB free, the game's resident
+/// memory trimmed from 7.7 to 6.3 GB and frames of 0.5-11 s whose own parts were all short (hard
+/// page faults on the title's memory). `auto`: 45% of the physical memory, 2 to 8 GB; or a number
+/// of MB. Nothing is allocated: pages already in use stay resident, the rest as they come.
+pub fn protect_working_set() {
+    let Ok(asked) = std::env::var("LARP_WORKING_SET_MIN_MB") else { return };
+    let asked = asked.trim().to_ascii_lowercase();
+    if asked.is_empty() || asked == "0" || asked == "off" {
+        return;
+    }
+    #[repr(C)]
+    struct MemoryStatus {
+        length: u32,
+        load: u32,
+        total_phys: u64,
+        avail_phys: u64,
+        total_page: u64,
+        avail_page: u64,
+        total_virtual: u64,
+        avail_virtual: u64,
+        avail_extended: u64,
+    }
+    #[repr(C)]
+    struct Luid {
+        low: u32,
+        high: i32,
+    }
+    #[repr(C)]
+    struct TokenPrivileges {
+        count: u32,
+        luid: Luid,
+        attributes: u32,
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GlobalMemoryStatusEx(status: *mut MemoryStatus) -> i32;
+        fn GetCurrentProcess() -> isize;
+        fn SetProcessWorkingSetSizeEx(process: isize, min: usize, max: usize, flags: u32) -> i32;
+        fn GetLastError() -> u32;
+        fn CloseHandle(handle: isize) -> i32;
+    }
+    #[link(name = "advapi32")]
+    unsafe extern "system" {
+        fn OpenProcessToken(process: isize, access: u32, token: *mut isize) -> i32;
+        fn LookupPrivilegeValueW(system: *const u16, name: *const u16, luid: *mut Luid) -> i32;
+        fn AdjustTokenPrivileges(token: isize, disable_all: i32, new: *const TokenPrivileges, len: u32, prev: *mut c_void, ret: *mut u32) -> i32;
+    }
+    use std::ffi::c_void;
+    const QUOTA_LIMITS_HARDWS_MIN_ENABLE: u32 = 0x1;
+    const QUOTA_LIMITS_HARDWS_MAX_DISABLE: u32 = 0x8;
+    const TOKEN_ADJUST_PRIVILEGES: u32 = 0x20;
+    const TOKEN_QUERY: u32 = 0x8;
+    const SE_PRIVILEGE_ENABLED: u32 = 0x2;
+    let mut status = MemoryStatus { length: size_of::<MemoryStatus>() as u32, load: 0, total_phys: 0, avail_phys: 0, total_page: 0, avail_page: 0, total_virtual: 0, avail_virtual: 0, avail_extended: 0 };
+    // SAFETY: a struct of the layout the call fills, with its length set.
+    let total = if unsafe { GlobalMemoryStatusEx(&mut status) } != 0 { status.total_phys } else { 0 };
+    let min_mb = match asked.parse::<u64>() {
+        Ok(mb) => mb.clamp(512, (total >> 20).saturating_mul(6) / 10),
+        Err(_) => ((total >> 20) * 45 / 100).clamp(2048, 8192),
+    };
+    if total == 0 || min_mb == 0 {
+        tracing::warn!("RAM protection: the physical memory could not be read; off");
+        return;
+    }
+    // SAFETY: the process's own token, a terminated privilege name and a one-entry list; the
+    // token handle is closed again.
+    unsafe {
+        let mut token = 0isize;
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &mut token) != 0 {
+            let name: Vec<u16> = "SeIncreaseWorkingSetPrivilege\0".encode_utf16().collect();
+            let mut luid = Luid { low: 0, high: 0 };
+            if LookupPrivilegeValueW(std::ptr::null(), name.as_ptr(), &mut luid) != 0 {
+                let new = TokenPrivileges { count: 1, luid, attributes: SE_PRIVILEGE_ENABLED };
+                AdjustTokenPrivileges(token, 0, &new, size_of::<TokenPrivileges>() as u32, std::ptr::null_mut(), std::ptr::null_mut());
+            }
+            CloseHandle(token);
+        }
+    }
+    let min = (min_mb << 20) as usize;
+    // The maximum is not enforced (MAX_DISABLE); it only has to be above the minimum.
+    let max = min.saturating_add(1 << 30);
+    // SAFETY: our own process; plain quota limits.
+    let ok = unsafe { SetProcessWorkingSetSizeEx(GetCurrentProcess(), min, max, QUOTA_LIMITS_HARDWS_MIN_ENABLE | QUOTA_LIMITS_HARDWS_MAX_DISABLE) } != 0;
+    if ok {
+        tracing::info!(min_mb, total_mb = total >> 20, "RAM protection: the game's working set keeps at least this much resident; idle programs are paged out first (LARP_WORKING_SET_MIN_MB)");
+    } else {
+        // SAFETY: the error of the call just made, on this thread.
+        let error = unsafe { GetLastError() };
+        tracing::warn!(min_mb, error, "RAM protection: Windows refused the working set floor; off");
+    }
+}
+
 /// Windows background power throttling (EcoQoS). Titles pace themselves with
 /// short waits (the title's audio mixer sleeps about 4 ms per 5.3 ms block)
 /// and cannot tune the timer on the console; a desktop process waits in
