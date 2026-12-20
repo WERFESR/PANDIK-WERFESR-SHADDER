@@ -433,6 +433,8 @@ struct Translate<F> {
     id: &'static str,
     translate: F,
     ran: AtomicBool,
+    /// The translation `convert` made, for a run whose cache cannot keep it ([`cached`]).
+    made: std::sync::Mutex<Option<HostShader>>,
 }
 
 impl<F: Fn(&[u8]) -> Result<HostShader, String> + Send + Sync> Converter for Translate<F> {
@@ -447,7 +449,11 @@ impl<F: Fn(&[u8]) -> Result<HostShader, String> + Send + Sync> Converter for Tra
         self.ran.store(true, Ordering::Relaxed);
         let shader = (self.translate)(&input[KEYED..]).map_err(anyhow::Error::msg)?;
         let _zone = larp_tracy::zone!("shader cache: encode");
-        Ok(encode(&shader))
+        let bytes = encode(&shader);
+        if let Ok(mut made) = self.made.lock() {
+            *made = Some(shader);
+        }
+        Ok(bytes)
     }
 }
 
@@ -477,11 +483,29 @@ fn cached(
         id,
         translate,
         ran: AtomicBool::new(false),
+        made: std::sync::Mutex::new(None),
     };
     for _ in 0..2 {
-        let path = cache
-            .get_or_convert(&converter, &input)
-            .map_err(|e| format!("{e:#}"))?;
+        let path = match cache.get_or_convert(&converter, &input) {
+            Ok(path) => path,
+            Err(e) => {
+                // Translated but not kept (a full disk, say): the translation is still this
+                // run's. Only an error of the translation itself leaves the program undrawn.
+                if let Some(shader) = converter.made.lock().ok().and_then(|mut m| m.take()) {
+                    static TOLD: AtomicBool = AtomicBool::new(false);
+                    if !TOLD.swap(true, Ordering::Relaxed) {
+                        tracing::warn!(
+                            error = %format!("{e:#}"),
+                            "shader cache: a translation could not be stored (is the cache's drive full?); \
+                             translations are used without being kept this run"
+                        );
+                    }
+                    MISSES.fetch_add(1, Ordering::Relaxed);
+                    return Ok(shader);
+                }
+                return Err(format!("{e:#}"));
+            }
+        };
         let read = {
             let _zone = larp_tracy::zone!("shader cache: read");
             std::fs::read(&path).ok().and_then(|b| decode(&b))
@@ -741,6 +765,43 @@ mod tests {
         }
         // And of the rules too.
         assert_ne!(postfx_key([8; 32], Strips { vignette: true, ..none }), keys[0]);
+    }
+
+    /// A shader with nothing in it: the format's lists all empty.
+    fn empty_shader() -> HostShader {
+        HostShader {
+            stage: HwStage::Ps,
+            dxil: vec![1, 2, 3],
+            user_data: Vec::new(),
+            samplers: Vec::new(),
+            static_samplers: Vec::new(),
+            root_cbvs: Vec::new(),
+            root_srvs: Vec::new(),
+            root_uavs: Vec::new(),
+            root_indexed_views: Vec::new(),
+            half_views: Vec::new(),
+            half_accesses: 0,
+            lds_meetings: [0, 0],
+            constant_reads: Vec::new(),
+            slot_views: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_translation_the_cache_cannot_keep_is_still_used() {
+        let root = std::env::temp_dir().join(format!("werfesr-full-cache-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let cache = Cache::open(&root).unwrap();
+        // The cache's folder made a file: nothing can be stored under it, as on a full disk.
+        std::fs::remove_dir_all(&root).unwrap();
+        std::fs::write(&root, b"not a folder").unwrap();
+        let shader = empty_shader();
+        let made = cached(&cache, "test-full", &[1; 32], false, false, &[0; 32], b"container", |_| Ok(shader.clone()));
+        assert_eq!(made, Ok(shader));
+        // An error of the translation itself is still an error.
+        let failed = cached(&cache, "test-full", &[2; 32], false, false, &[0; 32], b"container", |_| Err("no".to_owned()));
+        assert!(failed.is_err());
+        let _ = std::fs::remove_file(&root);
     }
 
     #[test]
