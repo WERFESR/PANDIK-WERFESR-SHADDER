@@ -81,8 +81,15 @@ unsafe extern "C" fn set_url(call: *mut c_void, method: *const c_char, url: *con
     if achievements || LOGGED.fetch_add(1, Relaxed) < 40 {
         tracing::info!(method = %m, url = %shown(&u), achievements, "achievements: the title makes an HTTP call");
     }
-    if achievements {
-        CALLS.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(call as usize, shown(&u));
+    {
+        let mut calls = CALLS.lock().unwrap_or_else(|e| e.into_inner());
+        let calls = calls.get_or_insert_with(HashMap::new);
+        if achievements {
+            calls.insert(call as usize, shown(&u));
+        } else {
+            // A freed call's address used again for another one: its body is not an achievement's.
+            calls.remove(&(call as usize));
+        }
     }
     let real = SET_URL.load(Relaxed);
     // SAFETY: the real export, called as the title called ours.
@@ -144,7 +151,26 @@ pub(crate) fn progress(body: &str) -> Vec<(String, u32)> {
     out
 }
 
+/// Hands the record to a thread of ours: the title reports on its own thread, and opening and
+/// writing the file there took 20 ms on average, up to 51 ms, on a busy hard disk (2026-12-21).
 fn record(id: &str, percent: u32) {
+    use std::sync::{OnceLock, mpsc};
+    static KEEPER: OnceLock<Option<mpsc::Sender<(String, u32)>>> = OnceLock::new();
+    let keeper = KEEPER.get_or_init(|| {
+        let (send, records) = mpsc::channel::<(String, u32)>();
+        std::thread::Builder::new()
+            .name("werfesr-basarim".into())
+            .spawn(move || records.into_iter().for_each(|(id, percent)| keep(&id, percent)))
+            .ok()?;
+        Some(send)
+    });
+    let sent = keeper.as_ref().is_some_and(|k| k.send((id.to_owned(), percent)).is_ok());
+    if !sent {
+        keep(id, percent);
+    }
+}
+
+fn keep(id: &str, percent: u32) {
     let storage = crate::runtime::title().storage;
     let Some(dir) = storage.parent() else { return };
     let path = dir.join("basarimlar.txt");

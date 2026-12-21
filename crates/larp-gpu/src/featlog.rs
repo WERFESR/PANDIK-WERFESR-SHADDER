@@ -5,11 +5,16 @@
 //! [`tick`] (from the host's once-a-second maintenance) writes each enabled feature's summary every
 //! 10 seconds, plus `vram.log`: the card's use against its budget. Without the variable nothing is
 //! written. Files are opened once and appended to; a write that fails is dropped.
+//!
+//! The lines are written by a thread of their own: some features log under the host's submission
+//! lock, and a write to a busy hard disk there would hold a frame. Lines still queued when the
+//! process ends are lost.
 
 use std::collections::HashMap;
 use std::io::Write;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-use std::sync::{Mutex, OnceLock};
+use std::sync::OnceLock;
+use std::sync::mpsc::Sender;
 use std::time::Instant;
 
 /// The log directory, if the launch asked for feature logs.
@@ -28,15 +33,38 @@ fn start() -> Instant {
     *START.get_or_init(Instant::now)
 }
 
-static FILES: Mutex<Option<HashMap<&'static str, std::fs::File>>> = Mutex::new(None);
+type Line = (&'static str, String);
 
-/// Writes `text` as one line of `feature`'s log (`<dir>\<feature>.log`).
+/// The writer thread's queue; `None` where the thread could not be started (nothing is written).
+fn writer() -> Option<&'static Sender<Line>> {
+    static WRITER: OnceLock<Option<Sender<Line>>> = OnceLock::new();
+    WRITER
+        .get_or_init(|| {
+            let dir = dir()?;
+            let (send, lines) = std::sync::mpsc::channel::<Line>();
+            std::thread::Builder::new()
+                .name("werfesr-featlog".into())
+                .spawn(move || {
+                    let mut files = HashMap::new();
+                    for (feature, text) in lines {
+                        write(dir, &mut files, feature, &text);
+                    }
+                })
+                .ok()?;
+            Some(send)
+        })
+        .as_ref()
+}
+
+/// Queues `text` as one line of `feature`'s log (`<dir>\<feature>.log`).
 pub(crate) fn line(feature: &'static str, text: std::fmt::Arguments<'_>) {
-    let Some(dir) = dir() else { return };
+    let Some(writer) = writer() else { return };
     let t = start().elapsed().as_secs_f64();
     let frame = crate::frame::current();
-    let mut files = FILES.lock().unwrap_or_else(|e| e.into_inner());
-    let files = files.get_or_insert_with(HashMap::new);
+    let _ = writer.send((feature, format!("[{t:9.2} s | frame {frame:7}] {text}")));
+}
+
+fn write(dir: &std::path::Path, files: &mut HashMap<&'static str, std::fs::File>, feature: &'static str, text: &str) {
     if !files.contains_key(feature) {
         let path = dir.join(format!("{feature}.log"));
         let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(&path) else { return };
@@ -49,7 +77,7 @@ pub(crate) fn line(feature: &'static str, text: std::fmt::Arguments<'_>) {
         files.insert(feature, file);
     }
     if let Some(file) = files.get_mut(feature) {
-        let _ = writeln!(file, "[{t:9.2} s | frame {frame:7}] {text}");
+        let _ = writeln!(file, "{text}");
     }
 }
 

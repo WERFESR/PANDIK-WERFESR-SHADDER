@@ -17,7 +17,7 @@ $bin = $PSScriptRoot
 $here = Split-Path -Parent $bin
 
 $gameFile = Join-Path $here 'game-dir.txt'
-$gameDir = if (Test-Path $gameFile) { (Get-Content $gameFile -TotalCount 1).Trim() } else { '' }
+$gameDir = if (Test-Path $gameFile) { ([string](Get-Content -LiteralPath $gameFile -TotalCount 1 -Encoding UTF8)).Trim() } else { '' }
 # The title's own files beside its exe: without them the folder is not the game's (the exe alone copied
 # somewhere) and the title closes within seconds (identity 00000000, its DLLs unbound).
 $companions = @('MicrosoftGame.Config', 'XboxBvhBuilder.dll', 'Bink2Scarlett.dll', 'libHttpClient.GDK.dll', 'amd_fidelityfx_loader_xbox.dll')
@@ -41,12 +41,16 @@ $ini = Join-Path $here 'options.ini'
 # options.varsayilan.ini when it is not there yet.
 $iniDefault = Join-Path $here 'options.varsayilan.ini'
 if (-not (Test-Path $ini) -and (Test-Path $iniDefault)) { Copy-Item -LiteralPath $iniDefault -Destination $ini }
-$opt = @{ frame_rate = '60'; stream_budget = 'tier'; mouse_keyboard = '0'; mouse_sensitivity = 'default'; mouse_invert_y = '0'; tr_patch_update = '1'; werfesr_menu = '1'; cache_dir = 'default'; fullscreen = '1'; button_prompts = 'auto'; rt_sun_shadow_floor = '1'; range_allocator_fix = '1'; title_watchdog = '1'; mip_bias = 'off'; coop = 'off'; mfg_unlocker = '0'; console = 's'; anisotropy16 = '0'; ray_reconstruction = '0'; fg_low_latency = '0'; fast_inflate = '0'; cold_skip = '0'; short_pipeline_wait = '0'; dlss_preset = 'default'; recording_threads = 'default'; skip_intro = '0'; keep_world_load = '0'; quad_prewarm = '0'; pipeline_frame_wait = '0'; audio_lock = '0'; fast_first_compile = '0'; cvv = '0'; no_tearing = '0'; dxcache_warm = '0'; dlss_int8 = '0'; vram_pack = '0'; copy_slab_reuse = '0'; rt_compact = '0'; visual_fixes = '0'; neural_rendering = '0'; neural_rendering_scale = '0.5'; drawn_preload_low_ram = '0'; ram_protect = '0'; achievements = '0'; detailed_logs = '0'; stability_guards = '0'; ram_v115 = '0'; memory_saver = '0'; grow_counts_copies = '0'; trim_list_buffers = '0'; fps_cap_keep = '0'; discord = '0'; discord_app_id = ''; inflate_cache = '0'; dstorage_staging = 'default'; shadder_tier = 'auto'; card_budget = 'tier'; kept_mips_mb = 'tier'; arena_keep_mb = 'tier'; anisotropy = 'tier'; rt_minimize_memory = 'tier'; rt_positions_mb = 'tier'; rt_fast_trace = 'tier'; dstorage_cache_gb = 'default'; fma_split = '1'; hair_tile_shadows = '1'; weather_fix = '1'; lazy_pipelines = '0'; parachute_guard = '1'; async_compute = '1'; perf_overlay_start = '0'; hide_pipeline_banner = '0'; gpu_crash_diag = '0'; above_normal_priority = '1'; vsync = '0'; fg_fps_cap = 'off'; ultrawide = 'auto' }
+$opt = @{ frame_rate = '60'; stream_budget = 'tier'; mouse_keyboard = '1'; mouse_sensitivity = 'default'; mouse_invert_y = '0'; tr_patch_update = '1'; werfesr_menu = '1'; cache_dir = 'default'; fullscreen = '1'; button_prompts = 'auto'; rt_sun_shadow_floor = '1'; range_allocator_fix = '1'; title_watchdog = '1'; mip_bias = 'off'; coop = 'off'; mfg_unlocker = '0'; console = 's'; anisotropy16 = '0'; ray_reconstruction = '0'; fg_low_latency = '0'; fast_inflate = '0'; cold_skip = '0'; short_pipeline_wait = '0'; dlss_preset = 'default'; recording_threads = 'default'; skip_intro = '0'; keep_world_load = '0'; quad_prewarm = '0'; pipeline_frame_wait = '0'; audio_lock = '0'; fast_first_compile = '0'; cvv = '0'; no_tearing = '0'; dxcache_warm = '0'; dlss_int8 = '0'; vram_pack = '0'; copy_slab_reuse = '0'; rt_compact = '0'; visual_fixes = '0'; neural_rendering = '0'; neural_rendering_scale = '0.5'; drawn_preload_low_ram = '0'; ram_protect = '0'; achievements = '0'; detailed_logs = '0'; stability_guards = '0'; ram_v115 = '0'; xess_free_base = '0'; memory_saver = '0'; grow_counts_copies = '0'; trim_list_buffers = '0'; fps_cap_keep = '0'; discord = '0'; discord_app_id = ''; inflate_cache = '0'; dstorage_staging = 'default'; shadder_tier = 'auto'; card_budget = 'tier'; kept_mips_mb = 'tier'; arena_keep_mb = 'tier'; anisotropy = 'tier'; rt_minimize_memory = 'tier'; rt_positions_mb = 'tier'; rt_fast_trace = 'tier'; dstorage_cache_gb = 'default'; fma_split = '1'; hair_tile_shadows = '1'; weather_fix = '1'; lazy_pipelines = '0'; parachute_guard = '1'; async_compute = '1'; perf_overlay_start = '0'; hide_pipeline_banner = '0'; gpu_crash_diag = '0'; above_normal_priority = '1'; vsync = '0'; fg_fps_cap = 'off'; ultrawide = 'auto' }
 if (Test-Path $ini) {
-    foreach ($line in Get-Content $ini) {
-        $t = ($line -replace '[;#].*$', '').Trim()
+    # UTF-8 (the launcher writes it so, without a BOM): a cache folder with Turkish letters keeps its name.
+    foreach ($line in Get-Content -LiteralPath $ini -Encoding UTF8) {
+        # A comment starts the line or follows a space: a folder such as D:\C#\cache is not cut.
+        $t = ($line -replace '(^|\s)[;#].*$', '').Trim()
         if (-not $t) { continue }
-        $k, $v = $t -split '=', 2 | ForEach-Object { $_.Trim().ToLowerInvariant() }
+        $k, $v = $t -split '=', 2 | ForEach-Object { $_.Trim() }
+        $k = $k.ToLowerInvariant()
+        if ($null -ne $v -and $k -ne 'cache_dir') { $v = $v.ToLowerInvariant() }
         if ($null -eq $v -or -not $opt.ContainsKey($k)) { throw "${ini}: not an option: $line" }
         $opt[$k] = $v
     }
@@ -79,7 +83,7 @@ if ($opt['coop'] -notmatch '^(off|echo|host(:[0-9]{1,5})?|join:[A-Za-z0-9][A-Za-
 }
 # console: the launcher's Play button (series-s.cmd / series-x.cmd decide what the game sees); only checked here.
 if ($opt['console'] -notin 's', 'x') { throw "${ini}: console is s or x, not $($opt['console'])" }
-foreach ($k in 'skip_intro', 'keep_world_load', 'quad_prewarm', 'pipeline_frame_wait', 'audio_lock', 'fast_first_compile', 'cvv', 'no_tearing', 'inflate_cache', 'dxcache_warm', 'memory_saver', 'grow_counts_copies', 'trim_list_buffers', 'fps_cap_keep', 'vram_pack', 'copy_slab_reuse', 'rt_compact', 'visual_fixes', 'neural_rendering', 'drawn_preload_low_ram', 'ram_protect', 'achievements', 'detailed_logs', 'stability_guards', 'ram_v115', 'dlss_int8', 'discord') { if ($opt[$k] -notin '0', '1') { throw "${ini}: $k is 0 or 1, not $($opt[$k])" } }
+foreach ($k in 'skip_intro', 'keep_world_load', 'quad_prewarm', 'pipeline_frame_wait', 'audio_lock', 'fast_first_compile', 'cvv', 'no_tearing', 'inflate_cache', 'dxcache_warm', 'memory_saver', 'grow_counts_copies', 'trim_list_buffers', 'fps_cap_keep', 'vram_pack', 'copy_slab_reuse', 'rt_compact', 'visual_fixes', 'neural_rendering', 'drawn_preload_low_ram', 'ram_protect', 'achievements', 'detailed_logs', 'stability_guards', 'ram_v115', 'xess_free_base', 'dlss_int8', 'discord') { if ($opt[$k] -notin '0', '1') { throw "${ini}: $k is 0 or 1, not $($opt[$k])" } }
 if ($opt['neural_rendering_scale'] -notin '1', '0.75', '0.5', '0.25') { throw "${ini}: neural_rendering_scale is 1, 0.75, 0.5 or 0.25, not $($opt['neural_rendering_scale'])" }
 if ($opt['dstorage_staging'] -notin 'default', '64', '128', '256') { throw "${ini}: dstorage_staging is default, 64, 128 or 256, not $($opt['dstorage_staging'])" }
 if ($opt['recording_threads'] -notin 'default', 'auto', '6', '7', '8') { throw "${ini}: recording_threads is default, auto, 6, 7 or 8, not $($opt['recording_threads'])" }
@@ -130,7 +134,7 @@ elseif ($opt['button_prompts'] -ne 'auto') { $env:LARP_PROMPTS = $opt['button_pr
 # mip_bias: sharper textures while DLSS/FSR upscales (upstream larp PR #2018, LARP_MIP_BIAS): auto is the
 # DLSS guide's bias (log2(render/output) - 1), auto-soft the milder log2(render/output); off: the title's own.
 if ($opt['mip_bias'] -ne 'off') { $env:LARP_MIP_BIAS = $opt['mip_bias'] }
-# dlss_preset: DLSS Super Resolution's model (LARP_DLSS_PRESET). larp 1.3.1 asks M everywhere; upstream v1.4 (#6611)
+# dlss_preset: DLSS Super Resolution's model (LARP_DLSS_PRESET). default: this engine picks E on RTX 20/30, K on the others; upstream v1.4 (#6611)
 # asks K on RTX 20/30, whose cards have no FP8 for M: faster there, and a less smoothed picture. default: larp's.
 if ($opt['dlss_preset'] -ne 'default') { $env:LARP_DLSS_PRESET = $opt['dlss_preset'] }
 # recording_threads: the title's command recording threads (LARP_SUBRENDER_WORKERS; larp adds up to 8 to its 5).
@@ -177,10 +181,12 @@ if ($opt['discord'] -eq '1') {
     if ($opt['discord_app_id']) { $env:LARP_DISCORD = '1'; $env:LARP_DISCORD_APP_ID = $opt['discord_app_id'] }
     else { Write-Host "discord: acik ama discord_app_id bos; Discord durumu gosterilmeyecek" }
 }
-if ($opt['no_tearing'] -eq '1') { $env:LARP_NO_TEARING = '1' }
 # inflate_cache: VODKA 0.6.2's RAM working set of decoded zlib blocks (programs from 2026-12-14 on); auto sizes it by
 # the PC's RAM (192 MB at 16 GB, none under 15 GB).
 if ($opt['inflate_cache'] -eq '1') { $env:LARP_INFLATE_CACHE_MB = 'auto' }
+# xess_free_base: XeSS frame generation waits three quarters of an even slot between its pictures, not all of
+# it: those waits hold the title's own thread (xepacing.rs), so the real frame rate goes up where the card is not the limit.
+if ($opt['xess_free_base'] -eq '1') { $env:LARP_XESS_FG_SLOT_PERCENT = '75' }
 # ram_v115 (SHADDER v11.5): the title's 6.1 GiB physical-page sections committed page by page as they are
 # mapped (LARP_XMEM_LAZY_COMMIT=1), and the decoded zlib working set at 48 MB unless inflate_cache asks for more.
 if ($opt['ram_v115'] -eq '1') {
@@ -327,7 +333,7 @@ if ($opt['parachute_guard'] -eq '0') { $env:LARP_PARACHUTE_GUARD = '0' }
 if ($opt['gpu_crash_diag'] -eq '1') { $env:LARP_D3D12_DRED = '1' }
 if ($opt['vsync'] -eq '1') { $env:LARP_VSYNC = '1' }
 if ($opt['fg_fps_cap'] -ne 'off') { $env:LARP_FG_FPS_CAP = $opt['fg_fps_cap'] }
-# The base launcher has no tearing by default.
+# The base launcher has no tearing by default: always on here, `no_tearing` in options.ini changes nothing.
 $env:LARP_NO_TEARING = '1'
 $uw = $opt['ultrawide']
 if ($uw -eq 'auto') {
@@ -450,11 +456,11 @@ if ($opt['detailed_logs'] -eq '1' -and (Test-Path (Join-Path $bin 'izle.ps1'))) 
     } catch { Write-Host "ayrintili loglar baslatilamadi: $($_.Exception.Message)" }
 }
 $p.WaitForExit()
-Get-Content "$log.err" | Add-Content $log
-Remove-Item -LiteralPath "$log.err"
+# The engine's lines after launch.ps1's own in play.log, as bytes (oturum.ps1); a play.log another program
+# holds open leaves them in play.log.err, which every reader of the log knows.
 # The session's summary into logs\oturumlar.csv (oturum.ps1): the launcher's play time and frame-rate
 # estimate. Never in the way of the exit code.
-try { . (Join-Path $bin 'oturum.ps1'); Update-SessionHistory $here ([string]$p.ExitCode) (Get-MainHardware) }
+try { . (Join-Path $bin 'oturum.ps1'); [void](Complete-PlayLog $here); Update-SessionHistory $here ([string]$p.ExitCode) (Get-MainHardware) }
 catch { Write-Host "oturum kaydi yazilamadi: $($_.Exception.Message)" }
 Write-Host "exit $($p.ExitCode)"
 exit $p.ExitCode

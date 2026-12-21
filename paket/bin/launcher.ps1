@@ -558,9 +558,9 @@ function Split-Keys([string]$s) {
 function Join-Keys($arr) { return (@($arr) -join ', ') }
 
 $script:OptDefaults = [ordered]@{
-    frame_rate = '30'; stream_budget = 'tier'; mouse_keyboard = '1'; mouse_sensitivity = 'default'
+    frame_rate = '60'; stream_budget = 'tier'; mouse_keyboard = '1'; mouse_sensitivity = 'default'
     mouse_invert_y = '0'; tr_patch_update = '1'; werfesr_menu = '1'; cache_dir = 'default'; fullscreen = '1'
-    button_prompts = 'auto'; rt_sun_shadow_floor = '1'; range_allocator_fix = '1'; title_watchdog = '1'; mip_bias = 'off'; coop = 'off'; mfg_unlocker = '0'; console = 's'; anisotropy16 = '0'; ray_reconstruction = '0'; fg_low_latency = '0'; fast_inflate = '0'; cold_skip = '0'; short_pipeline_wait = '0'; dlss_preset = 'default'; recording_threads = 'default'; skip_intro = '0'; keep_world_load = '0'; quad_prewarm = '0'; pipeline_frame_wait = '0'; audio_lock = '0'; fast_first_compile = '0'; cvv = '0'; no_tearing = '0'; dxcache_warm = '0'; dlss_int8 = '0'; vram_pack = '0'; copy_slab_reuse = '0'; rt_compact = '0'; visual_fixes = '0'; neural_rendering = '0'; neural_rendering_scale = '0.5'; drawn_preload_low_ram = '0'; ram_protect = '0'; achievements = '0'; memory_saver = '0'; grow_counts_copies = '0'; trim_list_buffers = '0'; fps_cap_keep = '0'; discord = '0'; discord_app_id = ''; inflate_cache = '0'; dstorage_staging = 'default'
+    button_prompts = 'auto'; rt_sun_shadow_floor = '1'; range_allocator_fix = '1'; title_watchdog = '1'; mip_bias = 'off'; coop = 'off'; mfg_unlocker = '0'; console = 's'; anisotropy16 = '0'; ray_reconstruction = '0'; fg_low_latency = '0'; fast_inflate = '0'; cold_skip = '0'; short_pipeline_wait = '0'; dlss_preset = 'default'; recording_threads = 'default'; skip_intro = '0'; keep_world_load = '0'; quad_prewarm = '0'; pipeline_frame_wait = '0'; audio_lock = '0'; fast_first_compile = '0'; cvv = '0'; no_tearing = '0'; dxcache_warm = '0'; dlss_int8 = '0'; vram_pack = '0'; copy_slab_reuse = '0'; rt_compact = '0'; visual_fixes = '0'; neural_rendering = '0'; neural_rendering_scale = '0.5'; drawn_preload_low_ram = '0'; ram_protect = '0'; achievements = '0'; detailed_logs = '0'; stability_guards = '0'; ram_v115 = '0'; xess_free_base = '0'; memory_saver = '0'; grow_counts_copies = '0'; trim_list_buffers = '0'; fps_cap_keep = '0'; discord = '0'; discord_app_id = ''; inflate_cache = '0'; dstorage_staging = 'default'
     shadder_tier = 'auto'; card_budget = 'tier'; kept_mips_mb = 'tier'; arena_keep_mb = 'tier'; anisotropy = 'tier'; rt_minimize_memory = 'tier'; rt_positions_mb = 'tier'; rt_fast_trace = 'tier'; dstorage_cache_gb = 'default'; fma_split = '1'; hair_tile_shadows = '1'; weather_fix = '1'; lazy_pipelines = '0'; parachute_guard = '1'; async_compute = '1'; perf_overlay_start = '0'; hide_pipeline_banner = '0'; gpu_crash_diag = '0'; above_normal_priority = '1'; vsync = '0'; fg_fps_cap = 'off'; ultrawide = 'auto'
 }
 
@@ -584,7 +584,7 @@ function Format-CtlSens([double]$v) { return $v.ToString('0.0##', $script:Inv) }
 $script:CtlMode = 'controls'
 # WERFESR: bu motorun hic okumadigi eski larp anahtarlari (launch.ps1'in yazdigi ortam degiskenleri motorun
 # kodunda yok). Motor bindings.ini kullaniyorsa (sema) bu ayarlar launcher'da gosterilmez; options.ini'de durur.
-$script:DeadOnEngine = @('skip_intro', 'keep_world_load', 'quad_prewarm', 'pipeline_frame_wait', 'audio_lock', 'fast_first_compile', 'cvv', 'dstorage_staging', 'short_pipeline_wait', 'rt_sun_shadow_floor', 'range_allocator_fix', 'title_watchdog')
+$script:DeadOnEngine = @('skip_intro', 'keep_world_load', 'quad_prewarm', 'pipeline_frame_wait', 'audio_lock', 'fast_first_compile', 'cvv', 'dstorage_staging', 'short_pipeline_wait', 'rt_sun_shadow_floor', 'range_allocator_fix', 'title_watchdog', 'no_tearing')
 function Test-DeadOnEngine([string]$Key) { return ($script:CtlMode -eq 'bindings' -and $script:DeadOnEngine -contains $Key) }
 $script:BindSetMap = [ordered]@{ sensitivity = 'AimSensitivity'; invert_y = 'InvertY'; vehicle_auto_center = 'VehicleAutoCenter'; keyboard_driving = 'KeyboardDriving' }
 $script:AimBase = 0.0015
@@ -694,8 +694,9 @@ function Read-OptValues {
     $ini = Read-IniFile $script:OptPath
     $m = [ordered]@{}
     foreach ($k in $script:OptDefaults.Keys) {
-        $v = Get-IniValue $ini $k ''
-        $m[$k] = if ($null -eq $v -or $v -eq '') { $script:OptDefaults[$k] } else { $v }
+        # Elle yazılmış satır sonu açıklaması değerin parçası değil (launch.ps1 de böyle okur).
+        $v = ([string](Get-IniValue $ini $k '') -replace '(^|\s)[;#].*$', '').Trim()
+        $m[$k] = if ($v -eq '') { $script:OptDefaults[$k] } else { $v }
     }
     return $m
 }
@@ -814,6 +815,7 @@ $script:PerfOptDefs = @(
     @{ Key = 'visual_fixes'; Title = 'Görüntü düzeltmeleri (VODKA 0.8)'; Text = 'Uzaktaki sokak lambaları yeniden ışık verir (ışık profilleri küp dizisi olarak okunur); güneşli zeminde çıkan siyah 16x16 kareler düzelir (güneş gölgesi örnekleri konsoldaki gibi yuvarlanır, karo bayrakları tam paketlenir). Sadece ilgili birkaç shader yeniden çevrilir (LARP_CUBE_ARRAYS, LARP_ROUNDED_POINT_SAMPLES, LARP_SUN_TILE_PACK).' }
     @{ Key = 'neural_rendering'; Title = 'DLSS 5 yerleşik (VODKA, MFG ve ReShade olmadan)'; Text = 'DLSS 5 doğrudan motorun içinden çalışır: MFG Unlocker ve ReShade (Uplift) gerekmez, oyunda F10 > Picture > DLSS 5 (built-in) ile açılıp kapanır. DLSS büyütme açık olmalı. RTX 20/30/40 kartlar için bin\dlss-nr-compat\nvngx_dlssnr.dll gerekir (openNR 310.9.16; DLSS 5 indirmesiyle veya Uplift ile gelen dosya, oyun açılırken kendiliğinden kopyalanır). Uplift ile aynı anda açma (LARP_NEURAL_RENDERING). Deneysel.' }
     @{ Key = 'stability_guards'; Title = 'Çökme ve donma korumaları (SHADDER v11.5)'; Text = 'Oyunun kodunda 7 koruma: kalabalık NPC sahnesinde dolan kayıt havuzları, araç havuzu sonsuz döngüsü ve yarışı, silinmiş nesneye erişim, uzun oyunda kayıt taşması, takılı kalan iş parçacıkları. Her yer yazılmadan önce baytlarıyla kontrol edilir (LARP_STABILITY_GUARDS).' }
+    @{ Key = 'xess_free_base'; Title = 'XeSS: oyunu daha az beklet (deneysel)'; Text = 'XeSS kare üretimi ürettiği kareleri eşit aralıkla göstermek için oyunu bekletiyor. Açıkken bu bekleme %25 kısalır: gerçek FPS artar, tuşlar daha çabuk tepki verir; kare aralıkları biraz daha az eşit olur. Ekran kartı %100 doluysa kazancı olmaz (LARP_XESS_FG_SLOT_PERCENT).' }
     @{ Key = 'ram_v115'; Title = 'RAM tasarrufu (SHADDER v11.5)'; Text = 'Oyunun 6 GB''lık bellek blokları peşin değil kullanıldıkça ayrılır (Windows''un bellek yetmedi hatasını önler) ve açılmış veri tamponu 192 MB yerine 48 MB olur. 16 GB RAM için (LARP_XMEM_LAZY_COMMIT).' }
     @{ Key = 'detailed_logs'; Title = 'Ayrıntılı loglar (takılma avı)'; Text = 'Oyun açıkken saniyede bir boş RAM, diskten geri okunan bellek, disk, işlemci, ekran kartı ve en çok kaynak kullanan programları ayrı dosyalara yazar (logs\izleme). Oyundan sonra her takılmayı o saniyede PC''nin ne yaptığıyla eşleştirip rapor.txt yazar. Düşük öncelikte çalışır.' }
     @{ Key = 'achievements'; Title = 'Başarımları kaydet'; Text = 'Oyun bir başarım kazandığında Xbox''a gönderdiği kaydı yakalar ve Başarımlar sayfasına yazar (data\7952987A\basarimlar.txt). Oyunun gönderdiği hiçbir şey değiştirilmez (LARP_ACHIEVEMENTS).' }
@@ -874,6 +876,7 @@ function Test-OptValue([string]$Key, [string]$Value) {
         'detailed_logs' { return $Value -in '0', '1' }
         'stability_guards' { return $Value -in '0', '1' }
         'ram_v115' { return $Value -in '0', '1' }
+        'xess_free_base' { return $Value -in '0', '1' }
         'neural_rendering_scale' { return $Value -cin '1', '0.75', '0.5', '0.25' }
         'grow_counts_copies' { return $Value -in '0', '1' }
         'trim_list_buffers' { return $Value -in '0', '1' }
@@ -2150,6 +2153,10 @@ function Invoke-SelfTest {
         Assert (-not @($fx2 | Where-Object { $_.Id -eq 'lowram' }).Count) 'log analizi: acik ayar tekrar onerilmez'
         Assert ((Get-LogFindings '' (Get-LogMetrics '') @{} @{} $null '').Count -eq 0) 'log analizi: bos logda oneri yok'
         Assert (Test-OptValue 'drawn_preload_low_ram' '1') 'log analizi: onerdigi ayar gecerli'
+        $slow = @('2026-12-21T19:47:51.121249Z INFO larp_gpu::nvprofile: NVIDIA driver profile: the shader heap setting is set', '2026-12-21T19:51:54.121249Z INFO larp_gpu::host: host device: selected hardware adapter') -join "`n"
+        $sm = Get-LogMetrics $slow
+        Assert ([int]$sm.DeviceSec -eq 243 -and @((Get-LogFindings '' $sm @{} @{} $null $slow) | Where-Object { $_.Id -eq 'dxcache' }).Count -eq 1) 'log analizi: gec acilan ekran karti surucusu bulunur'
+        Assert ((Get-LogMetrics ($slow -replace '19:51:54', '19:47:53')).DeviceSec -lt 20) 'log analizi: hizli acilan surucude uyari yok'
     }
     # --- calisma kopyasi: orijinal test paketine dokunma
     $work = Join-Path ([IO.Path]::GetTempPath()) ('werfesr-selftest-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
@@ -2228,6 +2235,11 @@ function Invoke-SelfTest {
         Write-IniFile $ini
         Assert (([IO.File]::ReadAllText($tmp)) -ceq "; x`nframe_rate = 60`n`n; son`ncache_dir = default`nnewkey = 1`n") 'bolumsuz dosyada eksik anahtar sona eklenir'
 
+        $realOpt = $script:OptPath; $script:OptPath = Join-Path $work 'unit4.ini'
+        [IO.File]::WriteAllText($script:OptPath, "frame_rate = 40 ; elle yazilmis not`nram_v115 = 1`ncache_dir = D:\C#\cache`n")
+        $ov = Read-OptValues; $script:OptPath = $realOpt
+        Assert ($ov['frame_rate'] -ceq '40' -and $ov['ram_v115'] -ceq '1' -and $ov['cache_dir'] -ceq 'D:\C#\cache') 'options: satir sonu aciklamasi degere karismaz, yeni ayar okunur'
+        Assert (@('detailed_logs', 'stability_guards', 'ram_v115', 'xess_free_base' | Where-Object { -not $script:OptDefaults.Contains($_) }).Count -eq 0) 'options: yeni ayarlar launcher tarafindan okunur'
         if ($script:Schema.Keyboard.Count -ge 24 -and $script:Schema.ByKey.ContainsKey('language')) {
         Write-Host '== Gercek dosyalarla degisim (diff)'
         Initialize-State
@@ -3429,7 +3441,7 @@ $script:MainXaml = @'
                     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                     <StackPanel VerticalAlignment="Center" Margin="0,0,20,0">
                       <TextBlock Text="DLSS modeli" FontSize="14" FontWeight="SemiBold"/>
-                      <TextBlock Style="{StaticResource Dim}" Text="K: RTX 20/30 kartlarda daha hızlı, daha az yumuşatılmış, daha 'ham' görüntü (larp v1.4'ün bu kartlardaki varsayılanı). M: en yeni model (larp 1.3.1'in varsayılanı). DLSS açıkken geçerli; oyunun bir sonraki açılışında."/>
+                      <TextBlock Style="{StaticResource Dim}" Text="K: RTX 20/30 kartlarda daha hızlı, daha az yumuşatılmış, daha 'ham' görüntü (larp v1.4'ün bu kartlardaki varsayılanı). M: en yeni model. Varsayılan: RTX 20/30'da E (en hızlısı), diğer kartlarda K. DLSS açıkken geçerli; oyunun bir sonraki açılışında."/>
                     </StackPanel>
                     <ComboBox x:Name="OptDlssPreset" Grid.Column="1" Width="220" VerticalAlignment="Center"/>
                   </Grid>
@@ -4726,13 +4738,13 @@ function Sync-Options {
         }
         [void](Select-ComboValue $u.OptMipBias ([string]$o['mip_bias']))
         if ($u.OptDlssPreset.Items.Count -eq 0) {
-            foreach ($p in @(@('default', 'Varsayılan (M)'), @('K', 'K (RTX 20/30 için)'), @('M', 'M (en yeni)'))) {
+            foreach ($p in @(@('default', 'Varsayılan (kartına göre)'), @('K', 'K (RTX 20/30 için)'), @('M', 'M (en yeni)'))) {
                 $i = New-Object Windows.Controls.ComboBoxItem; $i.Content = $p[1]; $i.Tag = $p[0]; [void]$u.OptDlssPreset.Items.Add($i)
             }
         }
         [void](Select-ComboValue $u.OptDlssPreset ([string]$o['dlss_preset']))
         if ($u.OptRecThreads.Items.Count -eq 0) {
-            foreach ($p in @(@('default', 'Varsayılan (8)'), @('auto', ('Otomatik ({0})' -f [Math]::Min(8, [Math]::Max(6, [int][Math]::Floor([Environment]::ProcessorCount / 2))))), @('6', '6'), @('7', '7'), @('8', '8'))) {
+            foreach ($p in @(@('default', ('Varsayılan ({0})' -f [Math]::Min(8, [Math]::Max(5, [int][Math]::Floor([Environment]::ProcessorCount / 2))))), @('auto', ('Otomatik ({0})' -f [Math]::Min(8, [Math]::Max(6, [int][Math]::Floor([Environment]::ProcessorCount / 2))))), @('6', '6'), @('7', '7'), @('8', '8'))) {
                 $i = New-Object Windows.Controls.ComboBoxItem; $i.Content = $p[1]; $i.Tag = $p[0]; [void]$u.OptRecThreads.Items.Add($i)
             }
         }
@@ -4772,6 +4784,8 @@ function Sync-Options {
         if (-not $u.BudgetText.IsKeyboardFocused) { $u.BudgetText.Text = [string]$o['stream_budget'] }
         $u.BudgetText.BorderBrush = $script:Win.FindResource('FieldBorder')
         $u.BudgetMsg.Text = ''
+        # Kutu geçerli değere döndü: yazılmış geçersiz değer kaydetmeyi artık engellemez.
+        if (-not $u.BudgetText.IsKeyboardFocused) { $script:St.Invalid.Remove('stream_budget') }
     } finally { $script:Loading = $false }
 }
 
@@ -5126,6 +5140,7 @@ function Undo-All {
 # ---- Oyunu baslat -------------------------------------------------------------------------------------------------------
 function Start-Game([string]$Variant) {
     if (Get-GameRunning) { Update-GameState; Set-Status 'Oyun zaten açık. Ayarlar oyunun bir sonraki açılışında geçerli olur.' 'warn'; return }
+    if (Test-JobWriting 'Yine de başlat') { Set-Status 'Oyun başlatılmadı: önce kurulumun bitmesini bekle.' 'warn'; return }
     $cmd = Join-Path $script:Root ("series-{0}.cmd" -f $Variant)
     if (-not (Test-Path -LiteralPath $cmd)) {
         [void](Show-Dialog 'Başlatılamadı' ("Şu dosya yok:`n{0}`nPaketi eksiksiz çıkardığından emin ol." -f $cmd) @() @('Tamam'))
@@ -5595,11 +5610,15 @@ function Set-MfgEnabled([bool]$On) {
     if ($On -and $m.State -ne 'on') { Set-Status 'Önce MFG Unlocker''ı indir (Çalışma dosyaları).' 'warn'; Update-RuntimeView; return }
     if ($On -and @($m.Legacy).Count) { Move-MfgLegacy $script:BinDir @($m.Legacy) }
     Set-OptNow 'mfg_unlocker' $(if ($On) { '1' } else { '0' })
+    # İkisi aynı anda çalışamaz: DLSS INT8 açık kalırsa launch.ps1 MFG Unlocker'ı yüklemez.
+    $int8Off = $On -and [string]$script:St.OptCur['dlss_int8'] -eq '1'
+    if ($int8Off) { Set-OptNow 'dlss_int8' '0' }
     if ($On) {
         $cfg = Get-MfgConfig $script:BinDir
         if (-not $cfg -or ($cfg.Mode -eq 'fixed' -and $cfg.Multiplier -le 1)) { Reset-MfgConfig $script:BinDir }
     }
     $msg = if ($On) { 'MFG Unlocker açık: oyunda Backspace ile menüsü açılır.' } else { 'MFG Unlocker kapalı.' }
+    if ($int8Off) { $msg += ' DLSS INT8 kapatıldı.' }
     if ($script:Schema.Settings | Where-Object { $_.key -eq 'frame_generator' }) {
         $fg = [string]$script:St.F10Cur['frame_generator']
         if ($On -and $fg -ne 'dlss') { $script:St.F10Cur['frame_generator'] = 'dlss'; Update-F10Row 'frame_generator'; $msg += ' F10 kare üreticisi DLSS yapıldı (Kaydet).' }
@@ -5633,6 +5652,7 @@ function Set-Int8Enabled([bool]$On) {
 function Start-RuntimeJob([string]$Script, [object[]]$Arguments, [scriptblock]$OnDone, [long[]]$Progress = $null, [string]$ProgressText = '') {
     if ($script:RtBusy) { Set-Status 'Bir indirme sürüyor, bitmesini bekle.' 'warn'; return }
     $script:RtBusy = $true
+    $script:RtWrites = $Script -match '(Install|Remove)-'
     $ps = [powershell]::Create()
     [void]$ps.AddScript("`$ErrorActionPreference = 'Stop'`n. '" + (Join-Path $script:BinDir 'calisma.ps1').Replace("'", "''") + "'`n" + $Script)
     foreach ($a in $Arguments) { [void]$ps.AddArgument($a) }
@@ -5657,6 +5677,13 @@ function Start-RuntimeJob([string]$Script, [object[]]$Arguments, [scriptblock]$O
     })
     $script:RtTimer = $t
     $t.Start()
+}
+
+# Paketin dosyalarını değiştiren bir iş sürüyor mu (kurulum, silme; yalnız sürüme bakmak sayılmaz). Sürüyorsa
+# oyuncuya sorar; $true: vazgeçildi, beklenecek.
+function Test-JobWriting([string]$Anyway) {
+    if (-not ($script:RtBusy -and $script:RtWrites)) { return $false }
+    return (Show-Dialog 'Kurulum sürüyor' 'Arka planda bir indirme ya da kurulum sürüyor. Yarıda kesilirse paketin bir kısmı yeni, bir kısmı eski kalabilir. Bitmesini beklemen iyi olur.' @() @('Bekle', $Anyway)) -ne 1
 }
 
 # Looks for a newer MFG Unlocker; with -Install (and the game closed) puts it in place.
@@ -6120,6 +6147,7 @@ function Build-MainWindow {
             $ea.Handled = $true; Invoke-Guard { [void](Save-All) } } })
     $w.Add_Closing({ param($snd, $ea)
         if ($script:ClosingForGame) { return }
+        if (Test-JobWriting 'Yine de kapat') { $ea.Cancel = $true; return }
         $ch = Get-Changes
         if ($ch.Count -gt 0) {
             $r = Show-Dialog 'Kaydedilmemiş değişiklikler' ("{0} değişiklik kaydedilmedi. Ne yapalım?" -f $ch.Count) @() @('Kaydet ve çık', 'Kaydetmeden çık', 'Vazgeç')

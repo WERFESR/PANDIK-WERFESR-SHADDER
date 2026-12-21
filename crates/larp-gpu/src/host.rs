@@ -2009,7 +2009,10 @@ fn checked_device(
     // SAFETY: a hardware adapter and feature buffers of the indicated sizes.
     unsafe {
         let mut device: Option<ID3D12Device> = None;
-        D3D12CreateDevice(adapter, D3D_FEATURE_LEVEL_12_0, &mut device)?;
+        let watch = (vendor == 0x10de).then(crate::drivercache::watch_device);
+        let made = D3D12CreateDevice(adapter, D3D_FEATURE_LEVEL_12_0, &mut device);
+        drop(watch);
+        made?;
         let device = device.ok_or_else(windows::core::Error::empty)?;
         let mut sm = D3D12_FEATURE_DATA_SHADER_MODEL { HighestShaderModel: D3D_SHADER_MODEL_6_6 };
         device.CheckFeatureSupport(D3D12_FEATURE_SHADER_MODEL, (&raw mut sm).cast(), size_of_val(&sm) as u32)?;

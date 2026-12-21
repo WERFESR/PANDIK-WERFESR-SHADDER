@@ -171,6 +171,29 @@ fn enabled() -> bool {
     })
 }
 
+/// WERFESR (opt-in, `LARP_XESS_FG_SLOT_PERCENT`, launcher `xess_free_base`): how much of an even time slot
+/// each generated frame waits for, 50 to 100 (default) percent.
+///
+/// The burst is presented on the title's own present thread, so its waits are part of the title's frame:
+/// 2026-12-21, XeSS 3x held `Present` 37-48 ms of a 67-77 ms frame, two thirds of it (DLSS: 0.2 ms). A frame
+/// of `r` ms of the title's own work then settles at `r / (1 - waited share)`: `3r` at 3x with even slots
+/// although nothing else asks for it. Shorter slots let the title start its next frame earlier; the last
+/// picture of each burst then stays on screen longer than the others. Nothing is gained where the card is
+/// the limit.
+fn slot_percent() -> i64 {
+    static PERCENT: OnceLock<i64> = OnceLock::new();
+    *PERCENT.get_or_init(|| parse_slot_percent(std::env::var("LARP_XESS_FG_SLOT_PERCENT").ok().as_deref()))
+}
+
+fn parse_slot_percent(raw: Option<&str>) -> i64 {
+    raw.and_then(|v| v.trim().parse::<i64>().ok()).map_or(100, |p| p.clamp(50, 100))
+}
+
+/// One generated frame's slot: `period_ns` shared by the burst's pictures, `percent` of it.
+fn slot_ns(period_ns: i64, pictures: i64, percent: i64) -> i64 {
+    if pictures <= 0 { 0 } else { period_ns / pictures * percent / 100 }
+}
+
 /// What the frames actually did, as opposed to what the pacing asked them to
 /// do. Shared by both pacing paths so the numbers stay comparable.
 unsafe fn record_gap(s: &mut State, end_qpc: i64) {
@@ -274,7 +297,7 @@ unsafe fn note_frame(s: &mut State, index: u64, count: u64, now_qpc: i64) {
     s.last_burst_qpc = now_qpc;
     s.paced_bursts += 1;
     if s.period_ns > 0 && s.freq > 0 {
-        s.interval_qpc = qpc_from_ns(s.freq, s.period_ns / (count as i64 + 1));
+        s.interval_qpc = qpc_from_ns(s.freq, slot_ns(s.period_ns, count as i64 + 1, slot_percent()));
     }
 }
 
@@ -500,7 +523,7 @@ unsafe extern "system" fn ts_detour(
     }
 
     let median = unsafe { read_unaligned((timing as *const u8).add(8).cast::<i64>()) };
-    let unit = median / i64::from(count_plus1);
+    let unit = slot_ns(median, i64::from(count_plus1), slot_percent());
     if unit <= 0 {
         return result;
     }
@@ -756,6 +779,9 @@ pub(crate) fn install(module: *mut c_void) -> bool {
             );
         }
 
+        if slot_percent() < 100 {
+            tracing::info!(percent = slot_percent(), "XeFG pacing: shorter slots, the title's next frame starts earlier (LARP_XESS_FG_SLOT_PERCENT)");
+        }
         s.enabled = true;
         true
     }
@@ -840,6 +866,27 @@ mod tests {
         replacement[6..14].copy_from_slice(&0x1122_3344_5566_7788u64.to_le_bytes());
         assert_eq!(&replacement[..6], &[0xFF, 0x25, 0, 0, 0, 0]);
         assert_eq!(replacement[14], 0xCC);
+    }
+
+    #[test]
+    fn the_slot_share_is_bounded_and_even_by_default() {
+        assert_eq!(parse_slot_percent(None), 100);
+        assert_eq!(parse_slot_percent(Some("x")), 100);
+        assert_eq!(parse_slot_percent(Some(" 75 ")), 75);
+        assert_eq!(parse_slot_percent(Some("10")), 50);
+        assert_eq!(parse_slot_percent(Some("400")), 100);
+        assert_eq!(slot_ns(60_000_000, 3, 100), 20_000_000);
+        assert_eq!(slot_ns(60_000_000, 3, 75), 15_000_000);
+        assert_eq!(slot_ns(60_000_000, 0, 75), 0);
+    }
+
+    /// The waits are part of the frame they are computed from: 20 ms of work settles at 60 ms with even
+    /// slots at 3x, at 40 ms with three quarters of them.
+    #[test]
+    fn shorter_slots_settle_at_a_shorter_frame() {
+        let settle = |percent| (0..200).fold(50_000_000i64, |p, _| 20_000_000 + 2 * slot_ns(p, 3, percent));
+        assert!((settle(100) - 60_000_000).abs() < 100_000);
+        assert!((settle(75) - 40_000_000).abs() < 100_000);
     }
 
     #[test]

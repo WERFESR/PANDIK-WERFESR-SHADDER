@@ -132,20 +132,50 @@ function Install-PandikRelease([string]$Root, $Rel, [long[]]$Progress, [string]$
                 Copy-Item -LiteralPath $dest -Destination $b -Force
             }
         }
+        $new = New-Object System.Collections.Generic.List[string]
+        try {
         foreach ($e in $files) {
             $key = ($e.FullName -replace '\\', '/').ToLowerInvariant()
             $dest = Join-Path $Root ($e.FullName -replace '/', '\')
             if ($script:PandikKeep -contains $key -and (Test-Path -LiteralPath $dest)) { $kept++; continue }
             [void](New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dest))
             $tmp = $dest + '.yeni'
+            if (-not (Test-Path -LiteralPath $dest)) { $new.Add($dest) }
             [IO.Compression.ZipFileExtensions]::ExtractToFile($e, $tmp, $true)
             Move-Item -LiteralPath $tmp -Destination $dest -Force
             $written++
+        }
+        } catch {
+            # Half written (a locked file, a full disk): the package goes back to what it was.
+            $why = $_.Exception.Message.Trim()
+            $left = @(Restore-PandikBackup $Root $backup $new)
+            if ($left.Count) { throw "$why; geri alinamayan dosyalar: $($left -join ', ') (yedek: $backup)" }
+            throw "$why; paket eski haline getirildi"
         }
     } finally { $za.Dispose() }
     [IO.File]::WriteAllText((Join-Path $Root 'SURUM.txt'), ("{0}`r`n{1}`r`nzip sha256 {2}`r`n{3}`r`n" -f $Rel.Tag, (Get-Date -Format 'yyyy-MM-dd HH:mm'), $Rel.Sha256, $Rel.Url))
     Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue
     return ('{0}: {1} files written, {2} kept, backup {3}' -f $Rel.Tag, $written, $kept, $backup)
+}
+
+# Undoes a half-written install: every file of the backup back in its place, the files that were not there
+# before gone. Gives back the files that could not be restored.
+function Restore-PandikBackup([string]$Root, [string]$Backup, [string[]]$New) {
+    foreach ($n in $New) { foreach ($p in $n, ($n + '.yeni')) { if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue } } }
+    if (-not (Test-Path -LiteralPath $Backup)) { return }
+    $base = (Get-Item -LiteralPath $Backup).FullName.TrimEnd('\') + '\'
+    foreach ($f in Get-ChildItem -LiteralPath $Backup -Recurse -File) {
+        $rel = $f.FullName.Substring($base.Length)
+        $dest = Join-Path $Root $rel
+        try {
+            Remove-Item -LiteralPath ($dest + '.yeni') -Force -ErrorAction SilentlyContinue
+            Copy-Item -LiteralPath $f.FullName -Destination $dest -Force -ErrorAction Stop
+        } catch {
+            # Locked but never replaced: it is the old file still.
+            $same = $false; try { $same = (Get-FileHash -LiteralPath $dest).Hash -eq (Get-FileHash -LiteralPath $f.FullName).Hash } catch { }
+            if (-not $same) { $rel }
+        }
+    }
 }
 
 # Console picker for SURUM-DEGISTIR.cmd.

@@ -15,12 +15,12 @@ function Get-LogMetrics([string]$Text) {
     $m = [ordered]@{
         Entry = $null; WorldSec = 0.0; Stalls = 0; StallMs = 0.0; Hitches = 0; BigHitches = 0; Fps = @(); FpsMedian = 0.0
         Floor1Phys = $null; Kept = $null; Int8 = $false; Mfg = $false; Generator = ''; Multiplier = 0
-        Disk112 = $false; NrUs = $null; NrOn = $false; NrInterrupted = $false; Lines = 0; Sys = @()
+        Disk112 = $false; NrUs = $null; NrOn = $false; NrInterrupted = $false; Lines = 0; Sys = @(); DeviceSec = 0.0
     }
     if (-not $Text) { return [pscustomobject]$m }
     $lines = $Text -split "`r?`n"
     $m.Lines = $lines.Count
-    $last = $null
+    $last = $null; $devFrom = $null
     $tsRe = [regex]'^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?)Z'
     foreach ($ln in $lines) {
         $tm = $tsRe.Match($ln)
@@ -28,6 +28,11 @@ function Get-LogMetrics([string]$Text) {
         if ($null -eq $m.Entry -and $last) {
             if ($ln -match 'stall on draw/dispatch') { $m.Entry = $last }
             elseif ($ln -match 'larp_gpu::host: [\d.]+ fps.*?, (\d+) draws/frame' -and [int]$Matches[1] -gt 3000) { $m.Entry = $last }
+        }
+        # Ekran kartı sürücüsünün açılması: iki satırın arasında yalnız sürücü çalışır.
+        if (-not $m.DeviceSec) {
+            if ($ln -match 'NVIDIA driver profile') { $devFrom = $last }
+            elseif ($devFrom -and $last -and $ln -match 'selected hardware adapter') { $m.DeviceSec = ($last - $devFrom).TotalSeconds; $devFrom = $null }
         }
         if ($ln -match 'memory floor reached.*tier=1 .*avail_phys_mb=(\d+)' -and $null -eq $m.Floor1Phys) { $m.Floor1Phys = [int]$Matches[1] }
         if ($ln -match 'startup queue drained.*kept_preloaded=(\d+)') { $m.Kept = [int]$Matches[1] }
@@ -82,6 +87,15 @@ function Get-LogFindings([string]$Bin, $M, [hashtable]$Opt, [hashtable]$F10, $Sy
     $perMin = if ($M.WorldSec -ge 30) { $M.Hitches / ($M.WorldSec / 60) } else { 0 }
     $ramGB = if ($Sys -and $Sys.Ram) { [double]$Sys.Ram.TotalGB } else { 0 }
 
+    # 0. Ekran kartı sürücüsü geç açıldı (iyi bir açılışta 1-6 sn): NVIDIA'nın kendi shader önbelleği şişmiş.
+    if ($M.DeviceSec -ge 20) {
+        $dx = 0.0; $dxDir = Join-Path $env:LOCALAPPDATA 'NVIDIA\DXCache'; $moved = ''
+        # Klasör bir bağlantıyla başka diske taşınmış olabilir (HDD'deyse okuma dakikalar sürer).
+        try { $li = Get-Item -LiteralPath $dxDir -ErrorAction Stop; if ($li.LinkType) { $moved = " Klasör şu an bir bağlantıyla {0} yoluna yönlendirilmiş; orası HDD ise okuma çok uzun sürer." -f (@($li.Target)[0]) } } catch { }
+        try { $dx = [double](Get-ChildItem -LiteralPath $dxDir -File -ErrorAction Stop | Measure-Object Length -Sum).Sum / 1GB } catch { }
+        $size = if ($dx -ge 1) { " (şu an {0:0.#} GB)" -f $dx } else { '' }
+        & $add 'dxcache' 'warn' 'Ekran kartı sürücüsü çok geç açıldı' ("Oyun açılırken NVIDIA sürücüsü {0:0} saniye bekletti (normali birkaç saniye). Sürücü büyük ihtimalle kendi shader önbelleğini{1} baştan sona okudu; bu sırada RAM doluyor ve motor daha az boş RAM ile başlıyor.{2} Çözüm: oyun kapalıyken %LOCALAPPDATA%\NVIDIA\DXCache klasörünün içini boşalt. Sürücü onu yeniden oluşturur; sonraki ilk açılışta shader'lar bir kez yeniden hazırlanabilir. (Bu otomatik yapılmaz.)" -f $M.DeviceSec, $size, $moved) @()
+    }
     # 1. Boş RAM azken dünyada çizilen pipeline'lar önceden hazırlanmadı: oyun içinde shader takılması.
     if ($null -ne $M.Floor1Phys -and (& $o 'drawn_preload_low_ram') -ne '1' -and ($M.Stalls -ge 15 -or ($null -ne $M.Kept -and $M.Kept -lt 1000))) {
         $why = "Oyun açılırken sadece {0} MB boş RAM vardı. Motor, dünyada çizilecek pipeline'ları önceden hazırlamak için en az 2048 MB boş RAM istiyor; şart tutmayınca bu adımı atladı" -f $M.Floor1Phys

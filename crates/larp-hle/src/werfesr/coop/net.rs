@@ -270,6 +270,11 @@ fn read_loop(socket: &UdpSocket, shared: &Shared, host: bool) {
             match *peer {
                 // The host takes the first player who says Hello; others are not answered.
                 None if host && d.message == Message::Hello => *peer = Some(from),
+                // Heard again after a silence: its game may have been started anew, with its numbers from 1.
+                Some(p) if p == from && quiet => {
+                    *shared.latest.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                    shared.history.lock().unwrap_or_else(|e| e.into_inner()).clear();
+                }
                 Some(p) if p == from => {}
                 // The guest gone quiet (its game closed without Bye): a player saying Hello is the new one.
                 Some(_) if host && quiet && d.message == Message::Hello => {
@@ -525,6 +530,25 @@ mod tests {
         assert!(!host.connected());
         host.close();
         stranger.close();
+    }
+
+    #[test]
+    fn a_side_started_anew_is_heard_although_its_numbers_begin_again() {
+        let port = 48_000 + (std::process::id() % 1000) as u16;
+        let host = Link::open(Mode::Host { port }).expect("host");
+        let guest = Link::open(Mode::Join { host: "127.0.0.1".into(), port }).expect("guest");
+        guest.send(state(1.0));
+        wait_for(&host, |r| r.state.position[0] == 1.0);
+        // The numbers of a long game, then a crash: no Bye, and the same port again with numbers from 1.
+        host.seq.store(100_000, Ordering::Relaxed);
+        host.send(state(5.0));
+        wait_for(&guest, |r| r.state.position[0] == 5.0);
+        std::thread::sleep(PEER_TIMEOUT + Duration::from_millis(300));
+        host.seq.store(0, Ordering::Relaxed);
+        host.send(state(6.0));
+        wait_for(&guest, |r| r.state.position[0] == 6.0);
+        host.close();
+        guest.close();
     }
 
     /// The echo mode hands this player's own state back a second later, to the side.

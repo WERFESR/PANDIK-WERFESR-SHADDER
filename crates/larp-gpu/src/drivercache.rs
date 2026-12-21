@@ -20,9 +20,11 @@ fn switch() -> Option<(u64, bool)> {
 }
 
 /// Whether a mapped file is the driver's shader cache, by its path as the
-/// system gives it (`\Device\HarddiskVolumeN\...\NVIDIA\DXCache\x.nvph`).
+/// system gives it (`\Device\HarddiskVolumeN\...\NVIDIA\DXCache\x.nvph`). By the driver's own file type
+/// too: a folder moved to another drive behind a link comes under the name it has there.
 fn is_driver_cache(path: &str) -> bool {
-    path.to_ascii_lowercase().contains("\\nvidia\\dxcache\\")
+    let path = path.to_ascii_lowercase();
+    path.contains("\\nvidia\\dxcache\\") || path.ends_with(".nvph")
 }
 
 /// Called from periodic host maintenance. Scans and trims on its own worker.
@@ -115,6 +117,66 @@ fn warm_soon() {
     if let Err(error) = spawned {
         tracing::warn!(%error, "could not start the driver cache warm-map");
     }
+}
+
+// ---- WERFESR: the driver's cache while the device is made ----------------------------------------
+// 2026-12-21: `D3D12CreateDevice` took 4 minutes twice. The driver read gigabytes of a mapped file page by
+// page meanwhile, all of it stayed in the game's working set, and the engine then started with 3 GB of free
+// RAM instead of 10. The trimmer above starts only once the title draws, so it never saw that.
+
+/// How long the device may take before the watch does anything.
+const DEVICE_SLOW: Duration = Duration::from_secs(5);
+
+/// Watches the making of the device until dropped; a device made in time costs one sleeping thread.
+pub(crate) struct DeviceWatch(Option<std::sync::mpsc::Sender<()>>);
+
+impl Drop for DeviceWatch {
+    fn drop(&mut self) {
+        // Closing the channel ends the watch, which then says what it saw.
+        self.0.take();
+    }
+}
+
+/// Past [`DEVICE_SLOW`], takes what the driver has read of its cache out of the working set every 2 s (not
+/// with `LARP_DRIVER_CACHE_TRIM` off or `report`), and says at the end how long the device took and which
+/// mapped file was the largest: its name only, never its folder (a log may be shared).
+pub(crate) fn watch_device() -> DeviceWatch {
+    let (send, done) = std::sync::mpsc::channel::<()>();
+    let spawned = std::thread::Builder::new().name("larp-device-watch".into()).spawn(move || {
+        use std::sync::mpsc::RecvTimeoutError::Timeout;
+        let started = Instant::now();
+        let trim = switch().is_some_and(|(_, trim)| trim);
+        let mut wait = DEVICE_SLOW;
+        let mut largest: Option<(String, usize)> = None;
+        while done.recv_timeout(wait) == Err(Timeout) {
+            wait = Duration::from_secs(2);
+            for view in file_views(|_| true) {
+                if trim && is_driver_cache(&view.path) {
+                    take_out(&view);
+                }
+                if largest.as_ref().is_none_or(|(_, len)| view.len > *len) {
+                    largest = Some((file_name(&view.path).to_owned(), view.len));
+                }
+            }
+        }
+        let took = started.elapsed();
+        if took < DEVICE_SLOW {
+            return;
+        }
+        let (file, len) = largest.unwrap_or_default();
+        tracing::warn!(
+            seconds = took.as_secs(),
+            largest_mapped_file = %file,
+            mapped_mb = len >> 20,
+            trimmed = trim,
+            "driver shader cache: the graphics driver took long to make the device"
+        );
+    });
+    DeviceWatch(spawned.is_ok().then_some(send))
+}
+
+fn file_name(path: &str) -> &str {
+    path.rsplit('\\').next().unwrap_or(path)
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -352,6 +414,11 @@ fn scan_region(at: usize) -> Option<(usize, bool)> {
 
 /// The views of the driver's shader cache in the process.
 fn find() -> Vec<CacheView> {
+    file_views(is_driver_cache)
+}
+
+/// The mapped data files of 4 MiB or more in the process whose path is `wanted`.
+fn file_views(wanted: impl Fn(&str) -> bool) -> Vec<CacheView> {
     const MIN_CACHE_REGION: usize = 4 << 20;
     let mut views = Vec::new();
     let mut at = 0usize;
@@ -362,7 +429,7 @@ fn find() -> Vec<CacheView> {
         }
         let len = end - at;
         if file && len >= MIN_CACHE_REGION
-            && let Some(path) = mapped_path(at).filter(|p| is_driver_cache(p))
+            && let Some(path) = mapped_path(at).filter(|p| wanted(p))
         {
             views.push(CacheView { base: at, len, path });
         }
@@ -484,6 +551,19 @@ fn take_out(view: &CacheView) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_log_names_a_mapped_file_without_its_folder() {
+        assert_eq!(file_name(r"\Device\HarddiskVolume3\Users\someone\NVIDIA\DXCache\ab.nvph"), "ab.nvph");
+        assert_eq!(file_name("ab.nvph"), "ab.nvph");
+    }
+
+    #[test]
+    fn a_device_made_in_time_ends_the_watch_at_once() {
+        let started = Instant::now();
+        drop(watch_device());
+        assert!(started.elapsed() < DEVICE_SLOW);
+    }
 
     #[test]
     fn skips_a_partly_committed_reservation_without_crossing_its_end() {
@@ -649,6 +729,7 @@ mod tests {
         assert!(is_driver_cache(
             r"\Device\HarddiskVolume3\Users\x\AppData\Local\NVIDIA\DxCache\0002a91c.nvph"
         ));
+        assert!(is_driver_cache(r"\Device\HarddiskVolume1\NVIDIA-DXCache\ab.nvph"), "a moved folder");
         assert!(!is_driver_cache(
             r"\Device\HarddiskVolume3\Users\x\AppData\Local\D3DSCache\31ef\a.dxcache-shm"
         ));

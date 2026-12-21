@@ -105,13 +105,15 @@ function Invoke-Curl([string]$Url, [string]$OutFile, [int]$MaxTime) {
 }
 
 function Get-SiteJson([string]$Url) {
-    for ($i = 1; $i -le 3; $i++) {
-        try { return Invoke-RestMethod -Uri $Url -TimeoutSec 20 -UseBasicParsing -UserAgent $ua -Headers @{ Accept = 'application/json' } }
-        catch { $script:NetError = $_.Exception.Message; if ($i -lt 3) { Start-Sleep -Seconds 2 } }
+    # The patch is here already: only a look for a newer one, which must not hold the game's start.
+    $tries = if ($installed) { 1 } else { 3 }; $wait = if ($installed) { 6 } else { 20 }
+    for ($i = 1; $i -le $tries; $i++) {
+        try { return Invoke-RestMethod -Uri $Url -TimeoutSec $wait -UseBasicParsing -UserAgent $ua -Headers @{ Accept = 'application/json' } }
+        catch { $script:NetError = $_.Exception.Message; if ($i -lt $tries) { Start-Sleep -Seconds 2 } }
     }
     $tmp = Join-Path $env:TEMP "turkceoyna-api-$PID.json"
     try {
-        if (Invoke-Curl $Url $tmp 60) { return (Get-Content -LiteralPath $tmp -Raw | ConvertFrom-Json) }
+        if (Invoke-Curl $Url $tmp $(if ($installed) { 6 } else { 60 })) { return (Get-Content -LiteralPath $tmp -Raw | ConvertFrom-Json) }
     } catch { $script:NetError = $_.Exception.Message }
     finally { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
     $null

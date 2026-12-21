@@ -2,7 +2,7 @@
 //!
 //! Discord shows "Playing <the application's name>" with two lines under it, written from what the title's
 //! thread last read (`super::actions::status`: in a vehicle or on foot, on a bike, the speed, the character,
-//! the clock; the wanted level; the cash). It talks only to the Discord client on this computer, over its
+//! the clock; the wanted level). It talks only to the Discord client on this computer, over its
 //! local pipe (`\\.\pipe\discord-ipc-N`, the client's documented RPC framing: op and length as two
 //! little-endian u32, then JSON); nothing goes to the network from here. The application ID is the user's
 //! own (made on Discord's developer site, its name being what "Playing" shows). Without Discord running it
@@ -167,9 +167,8 @@ fn lines() -> (String, String) {
     if st.hour >= 0 && st.minute >= 0 {
         parts.push(format!("Saat {:02}:{:02}", st.hour, st.minute));
     }
-    if let Some(cash) = super::money::cash() {
-        parts.push(format!("${}", thousands(cash)));
-    }
+    // Not the cash: finding it meant reading all of the title's writable memory (19 GB, part of it
+    // uncached card memory) on a thread of ours, from the first moment in the world on (2026-12-21).
     let state = if parts.is_empty() { "PANDİK port".into() } else { parts.join(" · ") };
     (details, state)
 }
@@ -193,18 +192,6 @@ fn character(model: u64) -> Option<&'static str> {
         v
     });
     keys.iter().find(|(k, _)| *k == model).map(|(_, who)| *who)
-}
-
-fn thousands(n: u32) -> String {
-    let s = n.to_string();
-    let mut out = String::new();
-    for (i, c) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i) % 3 == 0 {
-            out.push('.');
-        }
-        out.push(c);
-    }
-    out
 }
 
 fn activity_json(details: &str, state: &str, started: u64) -> String {
@@ -242,13 +229,6 @@ fn esc(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn thousands_uses_dots() {
-        assert_eq!(thousands(6070), "6.070");
-        assert_eq!(thousands(475), "475");
-        assert_eq!(thousands(1_234_567), "1.234.567");
-    }
 
     #[test]
     fn json_is_escaped_and_lines_clipped() {
