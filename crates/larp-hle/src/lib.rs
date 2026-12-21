@@ -11,7 +11,9 @@
 //! Resolution order for every import: an implementation in [`modules`],
 //! then the host if [`HostPolicy`] allows that DLL, then `Missing`.
 
+pub mod crashguard;
 pub mod firstperson;
+pub mod joinwake;
 mod host;
 pub mod modules;
 pub mod mouselook;
@@ -19,6 +21,7 @@ pub mod native_actions;
 pub mod population;
 mod registry;
 pub mod rainrange;
+pub mod recguard;
 pub mod runtime;
 pub mod settings;
 // Ported from larpcity/larp v1.3.0 (#3179): rescues the title's spatial audio setup when the

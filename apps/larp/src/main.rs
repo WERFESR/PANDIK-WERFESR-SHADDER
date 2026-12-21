@@ -15,11 +15,15 @@ mod inspect;
 mod mips;
 mod mods;
 mod pieces;
+mod poolfix;
+mod poolfull;
 mod run;
 mod shader;
 mod subrender;
 mod subrender_order;
 mod translate;
+mod vehfree;
+mod vehlock;
 mod weather;
 
 use std::path::PathBuf;

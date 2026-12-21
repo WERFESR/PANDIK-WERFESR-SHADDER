@@ -324,6 +324,28 @@ pub fn run(
     crate::hooks::rain_height_range(&hash, image.base());
     crate::weather::install(&hash, image.base());
     let img_size = larp_hle::runtime::image_size(image.base());
+    // SHADDER v11.5's stability and hang guards, byte-verified before anything is written
+    // (LARP_STABILITY_GUARDS=1, launcher `stability_guards`; off by default here). Each keeps its own
+    // switch for turning one off: LARP_RECORD_POOL, LARP_VEH_LOCK, LARP_CHILD_GUARD, LARP_RECSET_GUARD,
+    // LARP_JOIN_WAKE (each =0).
+    // - poolfix: 48B/32B GPU record pools 2x (dense-NPC 0xC0000005 at +0x4F3FC13)
+    // - poolfull: the full-pool int3 trap (+0xC32642) becomes an empty return
+    // - vehfree + vehlock: vehicle GPU pool free-list loops and races
+    // - crashguard: deleted child entities with a null vtable (+0xdab0ee/+0xdab157)
+    // - recguard: 16-bit record-set wraparound in long sessions
+    // - joinwake: stranded sleeping job workers at main-thread task-graph joins
+    if std::env::var("LARP_STABILITY_GUARDS").is_ok_and(|v| v.trim() == "1") {
+        crate::poolfix::install(&hash, image.base());
+        crate::poolfull::install(&hash, image.base());
+        crate::vehfree::install(&hash, image.base(), img_size);
+        // SAFETY: mapped image before any title thread runs; every site is byte-verified.
+        unsafe { larp_hle::crashguard::install(&hash, image.base()) };
+        let known_build = larp_game::identify(&hash).is_some();
+        // SAFETY: mapped image before any title thread runs; every site is byte-verified.
+        unsafe { larp_hle::recguard::install(image.base(), img_size, known_build) };
+        // SAFETY: mapped image before any title thread runs; all 8 sites are byte-verified.
+        unsafe { larp_hle::joinwake::install(&hash, image.base(), None) };
+    }
     crate::hair::install(image.base(), img_size);
     // SAFETY: image is mapped, `.data` writable, and no title thread runs yet.
     unsafe { crate::gi_ultra::install(image.base(), img_size) };

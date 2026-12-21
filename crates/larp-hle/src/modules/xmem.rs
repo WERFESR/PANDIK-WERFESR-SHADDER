@@ -686,6 +686,11 @@ fn physical() -> MutexGuard<'static, Physical> {
     PHYSICAL.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+fn lazy_commit_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("LARP_XMEM_LAZY_COMMIT").is_ok_and(|v| v.trim() == "1"))
+}
+
 /// `count` is in and out (pages wanted, pages given); all or nothing here.
 pub extern "system" fn XMemAllocatePhysicalPages(
     flags: u64,
@@ -720,9 +725,19 @@ pub extern "system" fn XMemAllocatePhysicalPages(
         }
     };
     let pool = n == ALIAS_POOL_PAGES.load(std::sync::atomic::Ordering::Relaxed);
-    let mut handle = if pool { make(SEC_RESERVE) } else { make(SEC_COMMIT) };
-    let whole = !pool && !handle.is_null();
-    if !whole && !pool {
+    // LARP_XMEM_LAZY_COMMIT=1 (SHADDER v11.5; launcher `xmem_lazy_commit`): every section reserved
+    // and committed page by page as it is mapped, so the commit charge follows what the title uses
+    // instead of whole 6.1 GiB blocks. Off by default here.
+    let lazy = !pool && lazy_commit_on();
+    if lazy {
+        static LOG_POLICY: std::sync::Once = std::sync::Once::new();
+        LOG_POLICY.call_once(|| {
+            tracing::info!("xmem: physical sections use lazy commit-on-map (LARP_XMEM_LAZY_COMMIT=1)");
+        });
+    }
+    let mut handle = if pool || lazy { make(SEC_RESERVE) } else { make(SEC_COMMIT) };
+    let whole = !pool && !lazy && !handle.is_null();
+    if !whole && !pool && !lazy {
         let error = std::io::Error::last_os_error();
         tracing::warn!(
             n,

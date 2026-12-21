@@ -1275,6 +1275,9 @@ pub struct Hooks {
     /// The aim and speed vignette's two blocks (`apps/larp` `hooks.rs` `aim_vignette`).
     pub aim_vignette: Option<AimVignette>,
     pub population: Option<Population>,
+    pub record_pools: Option<RecordPools>,
+    pub pool_full: Option<PoolFull>,
+    pub veh_free_list: Option<VehFreeList>,
 }
 
 const HOOKS: &[Hooks] = &[Hooks {
@@ -2170,7 +2173,107 @@ const HOOKS: &[Hooks] = &[Hooks {
             rip_relative: &[4],
         },
     }),
+    record_pools: Some(RecordPools {
+        // `push r15, r14, rsi, rdi, rbx; sub rsp, 40h` (0x5C5FF00).
+        gpu_slabs_init: Function {
+            rva: 0x5C5_FF00,
+            entry: &[0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x40],
+            rip_relative: &[],
+        },
+        r3_slab_size: 0xA94_3918,
+        r4_slab_size: 0xA94_3920,
+        // `push r15, r14, r13, r12, rsi, rdi, rbp, rbx` (0x0CC8170).
+        frameheap_layout_init: Function {
+            rva: 0x0CC_8170,
+            entry: &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53],
+            rip_relative: &[],
+        },
+        record48_count_offset: 0x18,
+        // `mov rax, [rip + 0x5AEFFD9]` (`g_gameconfig_pools`, 0x50CEF10).
+        gpupool_count_lookup: Function {
+            rva: 0x50C_EF10,
+            entry: &[0x48, 0x8B, 0x05, 0xD9, 0xFF, 0xAE, 0x05],
+            rip_relative: &[3],
+        },
+        record32_pool_index: 9,
+    }),
+    pool_full: Some(PoolFull {
+        take: Function {
+            rva: 0xC3_2580,
+            entry: &[0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x55, 0x53],
+            rip_relative: &[],
+        },
+        trap: Load {
+            rva: 0xC3_263B,
+            old: &[0x31, 0xFF, 0xE9, 0xA6, 0x00, 0x00, 0x00, 0xCC, 0x31, 0xFF],
+            new: &[0x31, 0xFF, 0xE9, 0xA6, 0x00, 0x00, 0x00, 0xEB, 0xF7, 0xCC],
+        },
+        pool: 0xA9E_C960,
+        storage_at: 0x0,
+        count_at: 0xC,
+        in_use_at: 0x10,
+        head_at: 0x20,
+        empty: 0x1_FFFE,
+    }),
+    veh_free_list: Some(VehFreeList {
+        first_fit: Function { rva: 0x262_6830, entry: &[0x56, 0x48, 0x83, 0xEC, 0x20], rip_relative: &[] },
+        last_fit: Function { rva: 0x262_6930, entry: &[0x56, 0x48, 0x83, 0xEC, 0x20], rip_relative: &[] },
+        free: Function { rva: 0xAD_5100, entry: &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55], rip_relative: &[] },
+        count: 0x908_F01C,
+        table: 0x908_F020,
+        first_free: 0x908_F02E,
+        head: 0x908_F030,
+        sentinel: 0x908_F032,
+        header: 0x908_F018,
+        header_len: 0x30,
+        records: 0x908_EFF0,
+        record_count: 0x908_F040,
+    }),
 }];
+
+/// Boot-time expansion of the title's 48-byte render record pool and 32-byte GPU record pool
+/// (`apps/larp/src/poolfix.rs`).
+#[derive(Debug, Clone, Copy)]
+pub struct RecordPools {
+    pub gpu_slabs_init: Function,
+    pub r3_slab_size: usize,
+    pub r4_slab_size: usize,
+    pub frameheap_layout_init: Function,
+    pub record48_count_offset: usize,
+    pub gpupool_count_lookup: Function,
+    pub record32_pool_index: u32,
+}
+
+/// A title pool whose take traps (`int3`) when its free list is empty or unbacked
+/// (`apps/larp/src/poolfull.rs`).
+#[derive(Debug, Clone, Copy)]
+pub struct PoolFull {
+    pub take: Function,
+    pub trap: Load,
+    pub pool: usize,
+    pub storage_at: usize,
+    pub count_at: usize,
+    pub in_use_at: usize,
+    pub head_at: usize,
+    pub empty: u32,
+}
+
+/// The vehicles' GPU buffer pool's free list, guarded against loops (`apps/larp/src/vehfree.rs`).
+#[derive(Debug, Clone, Copy)]
+pub struct VehFreeList {
+    pub first_fit: Function,
+    pub last_fit: Function,
+    pub free: Function,
+    pub count: usize,
+    pub table: usize,
+    pub first_free: usize,
+    pub head: usize,
+    pub sentinel: usize,
+    pub header: usize,
+    pub header_len: usize,
+    pub records: usize,
+    pub record_count: usize,
+}
 
 /// The title's first-person view, which no control of its reaches
 /// (`larp_hle::firstperson`). Seen working in this build on foot and in a
