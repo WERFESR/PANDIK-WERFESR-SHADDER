@@ -41,7 +41,7 @@ $ini = Join-Path $here 'options.ini'
 # options.varsayilan.ini when it is not there yet.
 $iniDefault = Join-Path $here 'options.varsayilan.ini'
 if (-not (Test-Path $ini) -and (Test-Path $iniDefault)) { Copy-Item -LiteralPath $iniDefault -Destination $ini }
-$opt = @{ frame_rate = '60'; stream_budget = 'tier'; mouse_keyboard = '0'; mouse_sensitivity = 'default'; mouse_invert_y = '0'; tr_patch_update = '1'; werfesr_menu = '1'; cache_dir = 'default'; fullscreen = '1'; button_prompts = 'auto'; rt_sun_shadow_floor = '1'; range_allocator_fix = '1'; title_watchdog = '1'; mip_bias = 'off'; coop = 'off'; mfg_unlocker = '0'; console = 's'; anisotropy16 = '0'; ray_reconstruction = '0'; fg_low_latency = '0'; fast_inflate = '0'; cold_skip = '0'; short_pipeline_wait = '0'; dlss_preset = 'default'; recording_threads = 'default'; skip_intro = '0'; keep_world_load = '0'; quad_prewarm = '0'; pipeline_frame_wait = '0'; audio_lock = '0'; fast_first_compile = '0'; cvv = '0'; no_tearing = '0'; dxcache_warm = '0'; dlss_int8 = '0'; vram_pack = '0'; copy_slab_reuse = '0'; rt_compact = '0'; visual_fixes = '0'; neural_rendering = '0'; neural_rendering_scale = '0.5'; drawn_preload_low_ram = '0'; ram_protect = '0'; achievements = '0'; memory_saver = '0'; grow_counts_copies = '0'; trim_list_buffers = '0'; fps_cap_keep = '0'; discord = '0'; discord_app_id = ''; inflate_cache = '0'; dstorage_staging = 'default'; shadder_tier = 'auto'; card_budget = 'tier'; kept_mips_mb = 'tier'; arena_keep_mb = 'tier'; anisotropy = 'tier'; rt_minimize_memory = 'tier'; rt_positions_mb = 'tier'; rt_fast_trace = 'tier'; dstorage_cache_gb = 'default'; fma_split = '1'; hair_tile_shadows = '1'; weather_fix = '1'; lazy_pipelines = '0'; parachute_guard = '1'; async_compute = '1'; perf_overlay_start = '0'; hide_pipeline_banner = '0'; gpu_crash_diag = '0'; above_normal_priority = '1'; vsync = '0'; fg_fps_cap = 'off'; ultrawide = 'auto' }
+$opt = @{ frame_rate = '60'; stream_budget = 'tier'; mouse_keyboard = '0'; mouse_sensitivity = 'default'; mouse_invert_y = '0'; tr_patch_update = '1'; werfesr_menu = '1'; cache_dir = 'default'; fullscreen = '1'; button_prompts = 'auto'; rt_sun_shadow_floor = '1'; range_allocator_fix = '1'; title_watchdog = '1'; mip_bias = 'off'; coop = 'off'; mfg_unlocker = '0'; console = 's'; anisotropy16 = '0'; ray_reconstruction = '0'; fg_low_latency = '0'; fast_inflate = '0'; cold_skip = '0'; short_pipeline_wait = '0'; dlss_preset = 'default'; recording_threads = 'default'; skip_intro = '0'; keep_world_load = '0'; quad_prewarm = '0'; pipeline_frame_wait = '0'; audio_lock = '0'; fast_first_compile = '0'; cvv = '0'; no_tearing = '0'; dxcache_warm = '0'; dlss_int8 = '0'; vram_pack = '0'; copy_slab_reuse = '0'; rt_compact = '0'; visual_fixes = '0'; neural_rendering = '0'; neural_rendering_scale = '0.5'; drawn_preload_low_ram = '0'; ram_protect = '0'; achievements = '0'; detailed_logs = '0'; memory_saver = '0'; grow_counts_copies = '0'; trim_list_buffers = '0'; fps_cap_keep = '0'; discord = '0'; discord_app_id = ''; inflate_cache = '0'; dstorage_staging = 'default'; shadder_tier = 'auto'; card_budget = 'tier'; kept_mips_mb = 'tier'; arena_keep_mb = 'tier'; anisotropy = 'tier'; rt_minimize_memory = 'tier'; rt_positions_mb = 'tier'; rt_fast_trace = 'tier'; dstorage_cache_gb = 'default'; fma_split = '1'; hair_tile_shadows = '1'; weather_fix = '1'; lazy_pipelines = '0'; parachute_guard = '1'; async_compute = '1'; perf_overlay_start = '0'; hide_pipeline_banner = '0'; gpu_crash_diag = '0'; above_normal_priority = '1'; vsync = '0'; fg_fps_cap = 'off'; ultrawide = 'auto' }
 if (Test-Path $ini) {
     foreach ($line in Get-Content $ini) {
         $t = ($line -replace '[;#].*$', '').Trim()
@@ -79,7 +79,7 @@ if ($opt['coop'] -notmatch '^(off|echo|host(:[0-9]{1,5})?|join:[A-Za-z0-9][A-Za-
 }
 # console: the launcher's Play button (series-s.cmd / series-x.cmd decide what the game sees); only checked here.
 if ($opt['console'] -notin 's', 'x') { throw "${ini}: console is s or x, not $($opt['console'])" }
-foreach ($k in 'skip_intro', 'keep_world_load', 'quad_prewarm', 'pipeline_frame_wait', 'audio_lock', 'fast_first_compile', 'cvv', 'no_tearing', 'inflate_cache', 'dxcache_warm', 'memory_saver', 'grow_counts_copies', 'trim_list_buffers', 'fps_cap_keep', 'vram_pack', 'copy_slab_reuse', 'rt_compact', 'visual_fixes', 'neural_rendering', 'drawn_preload_low_ram', 'ram_protect', 'achievements', 'dlss_int8', 'discord') { if ($opt[$k] -notin '0', '1') { throw "${ini}: $k is 0 or 1, not $($opt[$k])" } }
+foreach ($k in 'skip_intro', 'keep_world_load', 'quad_prewarm', 'pipeline_frame_wait', 'audio_lock', 'fast_first_compile', 'cvv', 'no_tearing', 'inflate_cache', 'dxcache_warm', 'memory_saver', 'grow_counts_copies', 'trim_list_buffers', 'fps_cap_keep', 'vram_pack', 'copy_slab_reuse', 'rt_compact', 'visual_fixes', 'neural_rendering', 'drawn_preload_low_ram', 'ram_protect', 'achievements', 'detailed_logs', 'dlss_int8', 'discord') { if ($opt[$k] -notin '0', '1') { throw "${ini}: $k is 0 or 1, not $($opt[$k])" } }
 if ($opt['neural_rendering_scale'] -notin '1', '0.75', '0.5', '0.25') { throw "${ini}: neural_rendering_scale is 1, 0.75, 0.5 or 0.25, not $($opt['neural_rendering_scale'])" }
 if ($opt['dstorage_staging'] -notin 'default', '64', '128', '256') { throw "${ini}: dstorage_staging is default, 64, 128 or 256, not $($opt['dstorage_staging'])" }
 if ($opt['recording_threads'] -notin 'default', 'auto', '6', '7', '8') { throw "${ini}: recording_threads is default, auto, 6, 7 or 8, not $($opt['recording_threads'])" }
@@ -429,6 +429,15 @@ if ((Test-Path -LiteralPath $trainerIni) -and (Select-String -LiteralPath $train
             ('"' + (Join-Path $bin 'trainer-calistir.ps1') + '"'), '-PackageRoot', ('"' + $here + '"'), '-GamePid', $p.Id) | Out-Null
         Write-Host 'trainer: acik; enjektor oyun acildiktan sonra baslatilacak (logs\trainer.log)'
     } catch { Write-Host "trainer baslatilamadi: $($_.Exception.Message)" }
+}
+# detailed_logs: a hidden, idle-priority watcher writes one log per subject (logs\izleme\<time>\, izle.ps1)
+# and after the exit lines up every hitch with what the PC was doing that second.
+if ($opt['detailed_logs'] -eq '1' -and (Test-Path (Join-Path $bin 'izle.ps1'))) {
+    try {
+        Start-Process -FilePath 'powershell.exe' -WindowStyle Hidden -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
+            ('"' + (Join-Path $bin 'izle.ps1') + '"'), '-PackageRoot', ('"' + $here + '"'), '-GamePid', $p.Id) | Out-Null
+        Write-Host 'ayrintili loglar: acik (logs\izleme)'
+    } catch { Write-Host "ayrintili loglar baslatilamadi: $($_.Exception.Message)" }
 }
 $p.WaitForExit()
 Get-Content "$log.err" | Add-Content $log
