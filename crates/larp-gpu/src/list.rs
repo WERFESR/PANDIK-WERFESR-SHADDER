@@ -1319,6 +1319,26 @@ pub(crate) struct CopyLocation {
     footprint: crate::resource::PlacedFootprint,
 }
 
+/// The bytes a copy into a hair colour table has now, if that is what this copy is (`crate::hairtables`): the
+/// title may write next frame's rows over them before the list is translated or submitted. None for every other
+/// copy, and for one it cannot take (which is then filled at the submission, as all are).
+fn hair_snapshot(dst: &CopyLocation, src: &CopyLocation) -> Option<Box<[u8]>> {
+    const FOOTPRINT: u32 = 1;
+    /// The tables are a few KB; anything far larger is not one.
+    const MOST: u64 = 16 << 20;
+    if src.kind != FOOTPRINT || !crate::hairtables::read_at_recording(dst.kind == FOOTPRINT, dst.resource as usize) {
+        return None;
+    }
+    let bytes = src.footprint.bytes().filter(|&b| b > 0 && b <= MOST)?;
+    let data = buffer_range(src.resource, src.footprint.offset, bytes)?;
+    if crate::regions::owned(data as usize, bytes as usize) {
+        return None;
+    }
+    let mut taken = vec![0u8; bytes as usize].into_boxed_slice();
+    crate::host::fill_at_recording(taken.as_mut_ptr(), data, taken.len());
+    Some(taken)
+}
+
 /// Texture to texture on the GPU; buffer to texture through an upload
 /// buffer filled at submission. Texture to buffer (read back) is not done
 /// yet.
@@ -1330,6 +1350,20 @@ extern "system" fn copy_texture_region(
     z: u32,
     src: *const CopyLocation,
     source_box: *const [u32; 6],
+) {
+    // SAFETY: the title passes both locations (null is tolerated).
+    let snapshot = unsafe { dst.as_ref().zip(src.as_ref()) }.and_then(|(dst, src)| hair_snapshot(dst, src));
+    copy_texture_region_with(this, dst, [x, y, z], src, source_box, snapshot.as_deref());
+}
+
+/// [`copy_texture_region`] with the source's bytes as they were when the title recorded it, if they were taken.
+fn copy_texture_region_with(
+    this: This,
+    dst: *const CopyLocation,
+    [x, y, z]: [u32; 3],
+    src: *const CopyLocation,
+    source_box: *const [u32; 6],
+    snapshot: Option<&[u8]>,
 ) {
     let _zone = larp_tracy::zone_fine!("list: copy texture region");
     use windows::Win32::Graphics::Direct3D12::{D3D12_BOX, D3D12_TEXTURE_COPY_LOCATION};
@@ -1400,7 +1434,12 @@ extern "system" fn copy_texture_region(
             };
             // The list owns this mapped D3D12 upload buffer. Wine can report
             // its address as MEM_FREE, so use the host-upload path.
-            list.defer_fill(staging, data, bytes as usize, crate::host::StepFrom::FillFootprint);
+            if let Some(taken) = snapshot.filter(|t| t.len() as u64 == bytes) {
+                // SAFETY: `staging` is `bytes` bytes of the list's own upload memory.
+                unsafe { std::ptr::copy_nonoverlapping(taken.as_ptr(), staging, taken.len()) };
+            } else {
+                list.defer_fill(staging, data, bytes as usize, crate::host::StepFrom::FillFootprint);
+            }
             (buffer, 0)
         };
         from.resource = buffer.as_raw().cast_const().cast();

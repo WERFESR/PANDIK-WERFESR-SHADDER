@@ -233,6 +233,8 @@ impl Front {
             if op == UPLOAD {
                 // SAFETY: allocate_upload records each owned box exactly once.
                 unsafe { drop(Box::from_raw(args[0] as *mut Upload)) };
+            } else if op == COPY_TEXTURE_SNAPSHOT {
+                drop(taken_snapshot(args));
             }
         }
         self.words.clear();
@@ -1438,6 +1440,8 @@ const CLEAR_DSV: u64 = after(15);
 const COPY_TEXTURE: u64 = after(16);
 const TABLE: u64 = after(17);
 const ROOT_VIEW: u64 = after(18);
+/// `COPY_TEXTURE` behind the source's bytes as they were at the recording (`super::hair_snapshot`), owned.
+const COPY_TEXTURE_SNAPSHOT: u64 = after(22);
 // after(19) .. after(21): UAV clears and discards, recorded where the list has them (not in this line:
 // its list table leaves those methods unimplemented, so they are not written down).
 
@@ -1785,11 +1789,26 @@ extern "system" fn copy_texture_region(
         f.retain((*src).resource);
     }
     let boxed = !source_box.is_null();
-    f.put_with(
-        COPY_TEXTURE,
-        &[u64::from(x) | u64::from(y) << 32, u64::from(z) | u64::from(boxed) << 32],
-        &[bytes_of(dst, 1), bytes_of(src, 1), bytes_of(source_box, usize::from(boxed))],
-    );
+    let place = [u64::from(x) | u64::from(y) << 32, u64::from(z) | u64::from(boxed) << 32];
+    let blobs = [bytes_of(dst, 1), bytes_of(src, 1), bytes_of(source_box, usize::from(boxed))];
+    // (Only for a list that writes it down: the words own the bytes.)
+    let snapshot = (!f.closed && f.recording.is_some())
+        // SAFETY: checked non-null; the title passes copy locations.
+        .then(|| unsafe { super::hair_snapshot(&*dst, &*src) })
+        .flatten();
+    match snapshot {
+        Some(bytes) => {
+            let owned = Box::into_raw(Box::new(bytes)) as u64;
+            f.put_with(COPY_TEXTURE_SNAPSHOT, &[owned, place[0], place[1]], &blobs);
+        }
+        None => f.put_with(COPY_TEXTURE, &place, &blobs),
+    }
+}
+
+/// The bytes a `COPY_TEXTURE_SNAPSHOT` owns, taken out of its words: once.
+fn taken_snapshot(args: &[u64]) -> Box<Box<[u8]>> {
+    // SAFETY: `copy_texture_region` made it for these words, and each caller is done with them.
+    unsafe { Box::from_raw(args[0] as *mut Box<[u8]>) }
 }
 #[allow(clippy::too_many_arguments)] // the method's own arguments
 extern "system" fn copy_texture_region_x(
@@ -1843,6 +1862,9 @@ fn translate(list: This, stream: &[u64], abandoned: &AtomicBool) -> (u64, bool) 
             continue;
         }
         if skip && op != CLOSE && op != RESET {
+            if op == COPY_TEXTURE_SNAPSHOT {
+                drop(taken_snapshot(w));
+            }
             continue;
         }
         if run_plain(op, list, w) {
@@ -1927,6 +1949,19 @@ fn translate(list: This, stream: &[u64], abandoned: &AtomicBool) -> (u64, bool) 
                     (w[1] >> 32) as u8,
                     n as u32,
                     at(w, 3 + RECORD, n),
+                );
+            }
+            COPY_TEXTURE_SNAPSHOT => {
+                let snapshot = taken_snapshot(w);
+                let step = size_of::<CopyLocation>().div_ceil(8);
+                let boxed = (w[2] >> 32) as usize;
+                super::copy_texture_region_with(
+                    list,
+                    at_or(w, 3),
+                    [w[1] as u32, (w[1] >> 32) as u32, w[2] as u32],
+                    at_or(w, 3 + step),
+                    at(w, 3 + 2 * step, boxed),
+                    Some(&snapshot),
                 );
             }
             COPY_TEXTURE => {
@@ -2532,6 +2567,29 @@ mod upload_tests {
         record(&mut front);
         drop(front);
         assert_eq!(Arc::strong_count(&owners), 1);
+    }
+
+    #[test]
+    fn a_snapshot_keeps_its_bytes_in_the_words_and_goes_with_them() {
+        use super::{COPY_TEXTURE_SNAPSHOT, Front, commands};
+        let mut rows = vec![0x42u8; 256];
+        let mut taken = vec![0u8; rows.len()].into_boxed_slice();
+        crate::host::fill_at_recording(taken.as_mut_ptr(), rows.as_ptr(), rows.len());
+        let mut front = Front::default();
+        front.begin(0, std::ptr::null());
+        front.put_with(COPY_TEXTURE_SNAPSHOT, &[Box::into_raw(Box::new(taken)) as u64, 0, 0], &[&[1u8; 16]]);
+        // The title writes the next frame's rows before anything is translated.
+        rows.fill(0x99);
+        let args = commands(&front.words).find_map(|(op, w)| (op == COPY_TEXTURE_SNAPSHOT).then_some(w[0])).unwrap();
+        // SAFETY: the words own it until `leave`.
+        assert!(unsafe { &*(args as *const Box<[u8]>) }.iter().all(|&b| b == 0x42));
+        front.leave();
+        assert!(front.words.is_empty());
+        // Handed over and then abandoned: the translator lets it go.
+        let mut list = closed_list();
+        let words = [COPY_TEXTURE_SNAPSHOT | 3 << 16, Box::into_raw(Box::new(vec![7u8; 8].into_boxed_slice())) as u64, 0, 0];
+        let this: This = (&raw mut *list).cast_const().cast();
+        assert_eq!(super::translate(this, &words, &std::sync::atomic::AtomicBool::new(true)), (1, false));
     }
 
     #[test]

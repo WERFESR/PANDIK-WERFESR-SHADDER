@@ -847,6 +847,55 @@ pub(crate) struct HostPipeline {
     pub(crate) content: Option<Box<super::share::Content>>,
     /// Precomputed `(root_param, dword_index)` for `USER_GROUP_BASE` on compute pipelines.
     pub(crate) group_base: Option<(u32, u32)>,
+    /// `LARP_WINDOW_FENCE=1`: its indirect draws wait for the distant window culling ([`draws_window_mask`]).
+    pub(crate) window_mask: bool,
+    /// `LARP_HAIR_SNAPSHOT=1`: the hair resolve, whose tables `crate::hairtables` learns at its dispatches.
+    pub(crate) hair_resolve: bool,
+}
+
+/// `PS_DistantWindowEmissivesDeferred`: its indirect draws read arguments and instances that the distant window
+/// culling dispatch wrote (larp #3340).
+const WINDOW_MASK_PIXEL: &str = "a09dcf112c9345a7";
+
+/// Whether indirect draws by `stages` (stage, title hash) need `crate::barriers::Wait::WindowMask` ahead of them.
+/// The switch is asked only for the one program. From VODKA 0.9 (#4360 by @BUZZARDGTA, the barrier by @Obuk0).
+fn draws_window_mask<'a>(mut stages: impl Iterator<Item = (&'a str, &'a str)>, on: impl FnOnce() -> bool) -> bool {
+    stages.any(|(stage, hash)| stage == "pixel" && hash == WINDOW_MASK_PIXEL) && on()
+}
+
+/// [`draws_window_mask`] of a pipeline's stages, with `LARP_WINDOW_FENCE=1` (off unless asked).
+fn window_mask(stages: &[Stage]) -> bool {
+    draws_window_mask(stages.iter().map(|s| (s.shader.stage, s.shader.hash.as_str())), || {
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *ON.get_or_init(|| {
+            let on = std::env::var("LARP_WINDOW_FENCE").is_ok_and(|v| v.trim() == "1");
+            tracing::info!(on, "distant windows: barrier before their indirect draws (LARP_WINDOW_FENCE)");
+            on
+        })
+    })
+}
+
+#[cfg(test)]
+mod window_mask_tests {
+    use super::draws_window_mask;
+
+    #[test]
+    fn only_the_distant_window_pixel_shader_waits_and_only_when_asked() {
+        for geometry in ["vertex", "mesh"] {
+            let target = [(geometry, "1111111111111111"), ("pixel", "a09dcf112c9345a7")];
+            assert!(draws_window_mask(target.into_iter(), || true));
+            assert!(!draws_window_mask(target.into_iter(), || false));
+        }
+        let others: [&[(&str, &str)]; 4] = [
+            &[],
+            &[("compute", "a09dcf112c9345a7")],
+            &[("mesh", "a09dcf112c9345a7"), ("pixel", "0000000000000000")],
+            &[("vertex", "1111111111111111"), ("pixel", "a09dcf112c9345a6")],
+        ];
+        for stages in others {
+            assert!(!draws_window_mask(stages.iter().copied(), || panic!("switch asked for {stages:?}")));
+        }
+    }
 }
 
 /// Logs a pipeline that gets no host pipeline, once per reason.
@@ -1254,6 +1303,8 @@ impl HostPipeline {
                 root,
                 pso_unk,
                 root_unk,
+                window_mask: false,
+                hair_resolve: bound.first().is_some_and(|s| crate::hairtables::watches(&s.shader.hash)),
                 stages: bound,
                 name: format!("{shaders:?}").into(),
                 slots: 0,
@@ -1354,6 +1405,8 @@ impl HostPipeline {
                 root,
                 pso_unk,
                 root_unk,
+                window_mask: window_mask(&bound),
+                hair_resolve: false,
                 stages: bound,
                 name: format!("{shaders:?}").into(),
                 slots: 0,
@@ -1518,6 +1571,8 @@ impl HostPipeline {
             root,
             pso_unk,
             root_unk,
+            window_mask: window_mask(&bound),
+            hair_resolve: false,
             stages: bound,
             name: format!("{shaders:?}").into(),
             slots: if zero_gs_rect { 0 } else { g.slots() },
