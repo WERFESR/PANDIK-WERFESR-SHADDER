@@ -355,30 +355,37 @@ const FIRST_ITEM_ROW: usize = 3;
 /// The value's column on an item's row (`show`).
 const VALUE_COLUMN: u16 = 47;
 
-/// The mouse: the wheel moves the cursor, a left click picks an item (a second click on it does it, a
-/// click on an arrow of `< value >` steps the value), a right click goes back.
+/// The item at a point of the window, with the column there.
+fn item_at(m: &Menu, count: usize, at: [f32; 2]) -> Option<(usize, u16)> {
+    let (row, column) = overlay::grid_hit(at)?;
+    let slot = row.checked_sub(FIRST_ITEM_ROW).filter(|&s| s < VISIBLE)?;
+    Some((m.top + slot, column)).filter(|&(i, _)| i < count)
+}
+
+/// The mouse: the item under it is the selected one, the wheel scrolls, a left click does the item (on an
+/// arrow of `< value >` it steps the value), a right click goes back.
 fn mouse(m: &mut Menu) {
     let ms = crate::menumouse::take();
     if !m.open {
         return;
     }
-    for _ in 0..ms.wheel.unsigned_abs().min(10) {
-        act_on(m, if ms.wheel > 0 { UP } else { DOWN });
-    }
-    if let Some((row, column)) = ms.click
-        && let Some(slot) = row.checked_sub(FIRST_ITEM_ROW).filter(|&s| s < VISIBLE)
-    {
-        let i = m.top + slot;
+    if ms.wheel != 0 || ms.moved || ms.click.is_some() {
         let list = rows(m);
-        if let Some((_, value, _)) = list.get(i) {
-            let step = crate::menumouse::arrow(value, VALUE_COLUMN, column);
-            let was = m.cursor;
+        if ms.wheel != 0 {
+            (m.top, m.cursor) = crate::menumouse::scroll(ms.wheel, m.top, m.cursor, list.len(), VISIBLE);
+        }
+        if (ms.moved || ms.wheel != 0)
+            && let Some((i, _)) = ms.at.and_then(|at| item_at(m, list.len(), at))
+        {
             m.cursor = i;
-            if step != 0 {
-                act_on(m, if step < 0 { LEFT } else { RIGHT });
-            } else if was == i {
-                act_on(m, OK);
-            }
+        }
+        if let Some((i, column)) = ms.click.and_then(|at| item_at(m, list.len(), at)) {
+            m.cursor = i;
+            act_on(m, match crate::menumouse::arrow(&list[i].1, VALUE_COLUMN, column) {
+                -1 => LEFT,
+                1 => RIGHT,
+                _ => OK,
+            });
         }
     }
     if ms.right && m.open {
@@ -811,9 +818,9 @@ fn show(m: &Menu) {
     out.push(row(Band::Plain, vec![span(1, why, Tone::Fixed)]));
     out.push(row(Band::Plain, vec![span(1, m.note.clone(), Tone::Later)]));
     let hints = if m.page == Page::Main {
-        "Ok/tekerlek sec  Enter/A/tik ac  Esc/B/sag tik kapat  F4 gizle"
+        "Ok/fare sec  Enter/A/tik ac  Esc/B/sag tik kapat  F4 gizle"
     } else {
-        "Ok/tekerlek sec  Sol/Sag/< > deger  Enter/A/tik yap  Esc/B/sag tik geri"
+        "Ok/fare sec  Sol/Sag/< > deger  Enter/A/tik yap  Esc/B/sag tik geri"
     };
     out.push(row(Band::Plain, vec![span(1, hints, Tone::Dim)]));
     overlay::show(Panel { columns: COLUMNS, rows: out });

@@ -1,7 +1,8 @@
 //! The settings menu over the game: toggled with F10, driven by a pad's
 //! d-pad or left stick, A and B and the shoulders, or by the keyboard's
 //! arrows, Enter, Escape, Tab and the page keys (`crate::modules::gameinput`
-//! gives the buttons held at each of its polls). While it is open, and
+//! gives the buttons held at each of its polls), or by the mouse
+//! (`pointer`, `crate::menumouse`). While it is open, and
 //! until everything is let go after it closes, the title is given no pad
 //! or keyboard input. Drawn by `larp_gpu::overlay`.
 
@@ -127,6 +128,8 @@ pub(super) struct Menu {
     /// Tracks whether F5 / F6 were held on the previous poll inside F10.
     header_f5_held: bool,
     header_f6_held: bool,
+    /// The scroll bar is held by the mouse.
+    bar_held: bool,
     /// What was held at the last poll.
     held: u32,
     /// The direction repeating and when it repeats next.
@@ -192,6 +195,8 @@ pub fn input_with_keys(held: u32, anything: bool, raw_vks: &[u8]) -> bool {
     if s.menu.open
         && let Some(mut rb) = s.menu.rebind
     {
+        // The wheel and the clicks are the rebind's here (`mnk::take_rebind_mouse_vk`).
+        crate::menumouse::reset();
         if rb.wait_release {
             mnk::set_capturing_rebind(false);
             let _ = mnk::take_rebind_mouse_vk();
@@ -247,6 +252,7 @@ pub fn input_with_keys(held: u32, anything: bool, raw_vks: &[u8]) -> bool {
 
     if s.menu.open && s.menu.rebind_swallow {
         let _ = mnk::take_rebind_mouse_vk();
+        crate::menumouse::reset();
         if raw_vks.is_empty() && held == 0 {
             s.menu.rebind_swallow = false;
         }
@@ -270,6 +276,7 @@ pub fn input_with_keys(held: u32, anything: bool, raw_vks: &[u8]) -> bool {
         } else {
             s.menu.open = true;
             s.menu.swallow = false;
+            crate::menumouse::reset();
             show(s);
         }
         return true;
@@ -329,7 +336,132 @@ pub fn input_with_keys(held: u32, anything: bool, raw_vks: &[u8]) -> bool {
     } else if fov::mouse(s) {
         show(s);
     }
+    if s.menu.open && pointer(s, crate::menumouse::take()) && s.menu.open {
+        show(s);
+    }
     true
+}
+
+/// The entries of `page`.
+fn entry_count(s: &State, page: usize) -> usize {
+    if page == CONTROLS_PAGE { control_rows().len() } else { page_entries(s, page).len() }
+}
+
+/// Drops a value being chosen, unsaved.
+fn leave_edit(s: &mut State) {
+    if s.menu.edit.is_some() {
+        fov::cancel(s);
+        s.menu.edit = None;
+    }
+}
+
+/// The mouse's share of a poll: the row under it is the selected one, the wheel scrolls (or steps a value
+/// being chosen), a click does what is under it, a right click goes back. The slider's knob is `fov::mouse`'s.
+/// True if the panel is to be drawn again.
+fn pointer(s: &mut State, ms: crate::menumouse::Mouse) -> bool {
+    use overlay::MenuHit;
+    if fov::dragging(s) {
+        return false;
+    }
+    if ms.right {
+        act_on(s, BACK);
+        return true;
+    }
+    let mut changed = false;
+    s.menu.bar_held &= ms.down;
+    if let Some(at) = ms.click {
+        changed = true;
+        match overlay::menu_hit(at) {
+            Some(MenuHit::Page(page)) => {
+                leave_edit(s);
+                s.menu.page = page;
+                s.menu.note = None;
+            }
+            Some(MenuHit::Close) => {
+                close(s);
+                return true;
+            }
+            Some(MenuHit::Bar) => {
+                leave_edit(s);
+                s.menu.bar_held = true;
+            }
+            Some(MenuHit::Row(slot, part)) => row_clicked(s, slot, part),
+            None => leave_edit(s),
+        }
+    }
+    let page = s.menu.page;
+    let count = entry_count(s, page);
+    if s.menu.bar_held
+        && let Some(down) = ms.at.and_then(overlay::menu_bar_at)
+    {
+        let top = (down * count.saturating_sub(VISIBLE) as f32).round() as usize;
+        changed |= top != s.menu.top[page];
+        s.menu.top[page] = top;
+        s.menu.cursor[page] = s.menu.cursor[page].clamp(top, top + VISIBLE - 1).min(count.saturating_sub(1));
+    }
+    if ms.wheel != 0 {
+        changed = true;
+        if s.menu.edit.is_some() {
+            for _ in 0..ms.wheel.unsigned_abs().min(10) {
+                act_on(s, if ms.wheel > 0 { RIGHT } else { LEFT });
+            }
+        } else {
+            (s.menu.top[page], s.menu.cursor[page]) =
+                crate::menumouse::scroll(ms.wheel, s.menu.top[page], s.menu.cursor[page], count, VISIBLE);
+        }
+    }
+    if (ms.moved || ms.wheel != 0)
+        && s.menu.edit.is_none()
+        && s.menu.rebind.is_none()
+        && !s.menu.bar_held
+        && let Some(MenuHit::Row(slot, _)) = ms.at.and_then(overlay::menu_hit)
+    {
+        let at = s.menu.top[page] + slot;
+        if at < count && at != s.menu.cursor[page] {
+            s.menu.cursor[page] = at;
+            s.menu.note = None;
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// A click on row `slot` of those shown. An arrow steps the value and saves it at once; the rest of the row
+/// is Enter: it opens the value for choosing, or confirms the one being chosen.
+fn row_clicked(s: &mut State, slot: usize, part: overlay::MenuPart) {
+    use overlay::MenuPart::{Badge, Next, Previous};
+    let page = s.menu.page;
+    let at = s.menu.top[page] + slot;
+    if at >= entry_count(s, page) {
+        return;
+    }
+    if at != s.menu.cursor[page] {
+        leave_edit(s);
+        s.menu.cursor[page] = at;
+    }
+    if page != CONTROLS_PAGE
+        && let Some(PageEntry::Opt(o)) = page_entries(s, page).get(at).copied()
+        && s.opts[o].def.target == Target::FirstPersonFov
+    {
+        if part == Badge {
+            fov::reset(s, o);
+        }
+        return;
+    }
+    let step = match part {
+        Previous => LEFT,
+        Next => RIGHT,
+        _ => return act_on(s, CONFIRM),
+    };
+    if s.menu.edit.is_some() {
+        return act_on(s, step);
+    }
+    act_on(s, CONFIRM);
+    // (Not one fixed by the environment, nor a key to bind.)
+    if s.menu.edit.is_some() {
+        act_on(s, step);
+        act_on(s, CONFIRM);
+    }
 }
 
 fn close(s: &mut State) {
@@ -342,6 +474,7 @@ fn close(s: &mut State) {
     s.menu.rebind_swallow = false;
     s.menu.repeat = None;
     s.menu.note = None;
+    s.menu.bar_held = false;
     s.menu.swallow = true;
     overlay::hide();
 }
@@ -1158,6 +1291,68 @@ mod tests {
         }
         std::fs::remove_file(path).unwrap();
         std::fs::remove_dir(root).unwrap();
+    }
+
+    /// A picture page of `n` options with choices of their own, saved in a file of this test.
+    fn menu_of(name: &str, n: usize) -> (State, std::path::PathBuf) {
+        let path = std::env::temp_dir().join(format!("larp-{name}-{}.ini", std::process::id()));
+        let opts = larp_game::settings::SETTINGS
+            .iter()
+            .filter(|d| d.page == Page::Untested && d.target.in_block() && !d.at_launch() && !d.ini_only())
+            .filter(|d| d.choices.len() > 1)
+            .take(n)
+            .map(|def| crate::settings::Opt { def, wanted: None, running: None, queued: None, title: None, env: None })
+            .collect();
+        let menu = Menu { open: true, page: 1, ..Menu::default() };
+        (State { path: path.clone(), file: file::File::parse(""), opts, menu, manager: None, live: false, applied: false }, path)
+    }
+
+    #[test]
+    fn a_click_steps_opens_and_confirms_a_value() {
+        use overlay::MenuPart;
+        let (mut s, path) = menu_of("mouse-click", 3);
+        assert_eq!(s.opts.len(), 3);
+        // The arrows save at once, from the default on and back to it.
+        row_clicked(&mut s, 1, MenuPart::Next);
+        assert_eq!((s.menu.cursor[1], s.menu.edit, s.opts[1].wanted), (1, None, Some(0)));
+        assert!(std::fs::read_to_string(&path).unwrap().contains(s.opts[1].def.key));
+        row_clicked(&mut s, 1, MenuPart::Previous);
+        assert_eq!(s.opts[1].wanted, None);
+        // The value opens; its arrows only choose; a second click on it confirms.
+        row_clicked(&mut s, 2, MenuPart::Value);
+        assert_eq!((s.menu.cursor[1], s.menu.edit), (2, Some(0)));
+        row_clicked(&mut s, 2, MenuPart::Next);
+        assert_eq!((s.menu.edit, s.opts[2].wanted), (Some(1), None));
+        row_clicked(&mut s, 2, MenuPart::Value);
+        assert_eq!((s.menu.edit, s.opts[2].wanted), (None, Some(0)));
+        // A click on another row leaves an unconfirmed choice unsaved.
+        row_clicked(&mut s, 2, MenuPart::Value);
+        row_clicked(&mut s, 2, MenuPart::Next);
+        row_clicked(&mut s, 0, MenuPart::Next);
+        assert_eq!((s.opts[2].wanted, s.opts[0].wanted), (Some(0), Some(0)));
+        // Below the last option there is nothing.
+        row_clicked(&mut s, 3, MenuPart::Next);
+        assert_eq!(s.menu.cursor[1], 0);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn the_wheel_scrolls_and_a_right_click_goes_back() {
+        use crate::menumouse::Mouse;
+        let (mut s, path) = menu_of("mouse-wheel", usize::MAX);
+        let count = entry_count(&s, 1);
+        assert!(count > VISIBLE + 3, "{count}");
+        assert!(!pointer(&mut s, Mouse::default()));
+        assert!(pointer(&mut s, Mouse { wheel: -1, ..Mouse::default() }));
+        assert_eq!((s.menu.top[1], s.menu.cursor[1]), (3, 3));
+        act_on(&mut s, CONFIRM);
+        assert!(pointer(&mut s, Mouse { wheel: 1, ..Mouse::default() }));
+        assert_eq!((s.menu.top[1], s.menu.edit), (3, Some(1)), "a value being chosen steps instead");
+        pointer(&mut s, Mouse { right: true, ..Mouse::default() });
+        assert!(s.menu.edit.is_none() && s.menu.open);
+        pointer(&mut s, Mouse { right: true, ..Mouse::default() });
+        assert!(!s.menu.open);
+        assert!(!path.exists(), "nothing was saved");
     }
 
     /// The screen effects' help texts carry their warnings: each is shown whole in the

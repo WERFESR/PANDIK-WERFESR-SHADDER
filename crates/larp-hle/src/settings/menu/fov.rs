@@ -127,6 +127,17 @@ fn cursor() -> Option<[f32; 2]> {
     ])
 }
 
+/// Whether the slider's knob is held.
+pub(super) fn dragging(s: &State) -> bool {
+    s.menu.slider.as_ref().is_some_and(|slider| slider.dragging)
+}
+
+/// The game's own field of view again, saved (a click on "Reset").
+pub(super) fn reset(s: &mut State, o: usize) {
+    preview(s, o, 0);
+    adjust(s, o, 0, CONFIRM);
+}
+
 /// Checks whether the user freshly clicked the F10 Header Bar `Restart` or `Exit` button.
 pub(super) fn check_header_click(header_held: &mut bool) -> Option<overlay::HeaderAction> {
     if !mnk::enabled() {

@@ -10,7 +10,7 @@
 use std::ffi::c_void;
 use std::ptr::null_mut;
 
-use super::{Picture, Tone, blend};
+use super::{MenuHit, MenuPart, Picture, Tone, blend};
 
 /// Pre-resized 300x136 GTA VI sunset artwork embedded for the F10 Inspector header.
 const INSPECTOR_ART_W: usize = 300;
@@ -1020,6 +1020,67 @@ pub(super) struct MenuRenderResult {
     pub(super) slider_rect: Option<(u32, u32, u32, u32)>,
     pub(super) restart_rect: (u32, u32, u32, u32),
     pub(super) exit_rect: (u32, u32, u32, u32),
+    pub(super) layout: MenuLayout,
+}
+
+/// Left, top, right and bottom in the picture's pixels.
+type Area = [i32; 4];
+
+fn inside(area: Area, x: f32, y: f32) -> bool {
+    (area[0] as f32..area[2] as f32).contains(&x) && (area[1] as f32..area[3] as f32).contains(&y)
+}
+
+/// Where the F10 menu's parts are, for the mouse.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct MenuLayout {
+    tabs: [Area; 3],
+    side: [Area; 3],
+    close: Area,
+    /// All rows shown, each `row_h` high.
+    rows: Area,
+    row_h: i32,
+    /// The value with its arrows, from and to; an arrow's width; where the badge begins.
+    value: [i32; 2],
+    arrow: i32,
+    badge: i32,
+    /// The scroll bar, wider than drawn so that it is easy to take.
+    bar: Area,
+}
+
+impl MenuLayout {
+    pub(super) fn hit(&self, x: f32, y: f32) -> Option<MenuHit> {
+        if let Some(page) = self.tabs.iter().chain(&self.side).position(|&a| inside(a, x, y)) {
+            return Some(MenuHit::Page(page % self.tabs.len()));
+        }
+        if inside(self.close, x, y) {
+            return Some(MenuHit::Close);
+        }
+        if inside(self.bar, x, y) {
+            return Some(MenuHit::Bar);
+        }
+        if !inside(self.rows, x, y) {
+            return None;
+        }
+        let slot = (y as i32 - self.rows[1]) / self.row_h.max(1);
+        let x = x as i32;
+        let part = if x >= self.badge {
+            MenuPart::Badge
+        } else if x >= self.value[1] - self.arrow {
+            MenuPart::Next
+        } else if x >= self.value[0] + self.arrow {
+            MenuPart::Value
+        } else if x >= self.value[0] {
+            MenuPart::Previous
+        } else {
+            MenuPart::Label
+        };
+        Some(MenuHit::Row(slot as usize, part))
+    }
+
+    pub(super) fn bar_at(&self, y: f32) -> f32 {
+        let (top, bottom) = (self.bar[1] as f32, self.bar[3] as f32);
+        ((y - top) / (bottom - top).max(1.0)).clamp(0.0, 1.0)
+    }
 }
 
 /// Renders the F10 In-Game Settings Menu with sleek sizing, glassmorphism, real blended
@@ -1375,5 +1436,91 @@ pub(super) fn render_menu(menu: &MenuView, out_w: u32, out_h: u32) -> Option<(Pi
         let _ = draw_key(&mut cv, fx, "F10", s(42.0), "Hide", false);
     }
 
-    Some((cv.into_picture(), MenuRenderResult { slider_rect, restart_rect, exit_rect }))
+    let layout = MenuLayout {
+        tabs: std::array::from_fn(|i| [tabs_start + i as i32 * tab_w, 0, tabs_start + (i as i32 + 1) * tab_w, hdr_h]),
+        side: std::array::from_fn(|i| {
+            let y0 = body_y0 + s(20.0) + i as i32 * s(42.0);
+            [s(12.0), y0, side_x1 - s(12.0), y0 + s(35.0)]
+        }),
+        close: [exit_x1 + s(4.0), 0, w as i32, hdr_h],
+        rows: [list_x0 - s(7.0), rows_top, list_x1 - s(9.0), rows_top + menu.rows.len() as i32 * row_h],
+        row_h,
+        value: [val_x0 - s(4.0), val_x1 + s(4.0)],
+        arrow: s(24.0),
+        badge: badge_x0,
+        bar: [list_x1 - s(9.0), sb_y0, list_x1 + s(8.0), sb_y1],
+    };
+    Some((cv.into_picture(), MenuRenderResult { slider_rect, restart_rect, exit_rect, layout }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_mouse_finds_the_menu_parts_where_they_are_drawn() {
+        let row = MenuRowView {
+            label: "Label".into(),
+            value: "value".into(),
+            badge: "Now".into(),
+            badge_tone: Tone::Now,
+            selected: false,
+            editing: false,
+            is_action: false,
+            is_danger: false,
+            slider: None,
+        };
+        let view = MenuView {
+            page: 0,
+            section_title: String::new(),
+            section_subtitle: String::new(),
+            cursor_index: 0,
+            total_items: 40,
+            top_index: 0,
+            visible_count: 14,
+            rows: vec![row; 14],
+            detail_title: String::new(),
+            detail_about: String::new(),
+            detail_effect: String::new(),
+            detail_effect_tone: Tone::Now,
+            detail_status: String::new(),
+            editing_mode: false,
+            rebind_mode: false,
+            fov_edit_mode: false,
+        };
+        for (w, h) in [(1280, 720), (1920, 1080), (2560, 1440), (3440, 1440)] {
+            let (picture, made) = render_menu(&view, w, h).unwrap();
+            let l = made.layout;
+            let middle = |a: Area| ((a[0] + a[2]) as f32 / 2.0, (a[1] + a[3]) as f32 / 2.0);
+            for page in 0..3 {
+                for area in [l.tabs[page], l.side[page]] {
+                    let (x, y) = middle(area);
+                    assert_eq!(l.hit(x, y), Some(MenuHit::Page(page)));
+                }
+            }
+            let (x, y) = middle(l.close);
+            assert_eq!(l.hit(x, y), Some(MenuHit::Close));
+            let (x, y) = middle(l.bar);
+            assert_eq!(l.hit(x, y), Some(MenuHit::Bar));
+            assert_eq!((l.bar_at(0.0), l.bar_at(h as f32)), (0.0, 1.0));
+            // Restart and Exit are buttons of their own, never a close or a tab.
+            for r in [made.restart_rect, made.exit_rect] {
+                assert_eq!(l.hit((r.0 + r.2) as f32 / 2.0, (r.1 + r.3) as f32 / 2.0), None);
+            }
+            for slot in [0, 5, 13] {
+                let y = (l.rows[1] + slot as i32 * l.row_h + l.row_h / 2) as f32;
+                for (x, part) in [
+                    (l.rows[0] + 3, MenuPart::Label),
+                    (l.value[0] + l.arrow / 2, MenuPart::Previous),
+                    ((l.value[0] + l.value[1]) / 2, MenuPart::Value),
+                    (l.value[1] - l.arrow / 2, MenuPart::Next),
+                    (l.badge + 3, MenuPart::Badge),
+                ] {
+                    assert_eq!(l.hit(x as f32, y), Some(MenuHit::Row(slot, part)), "{w}x{h}");
+                }
+            }
+            assert!(l.rows[3] <= picture.height as i32 && l.bar[2] <= picture.width as i32);
+            assert_eq!(l.hit(picture.width as f32 - 5.0, picture.height as f32 / 2.0), None);
+        }
+    }
 }

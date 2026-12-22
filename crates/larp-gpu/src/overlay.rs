@@ -127,6 +127,93 @@ static MODERN_SLIDER: Mutex<Option<(u32, u32, u32, u32, u32, u32, u32, u32)>> = 
 static MODERN_HEADER_BTNS: Mutex<Option<(u32, u32, u32, u32, (u32, u32, u32, u32), (u32, u32, u32, u32))>> =
     Mutex::new(None);
 
+/// The modern menu as last drawn, for the mouse: the output's size, the picture's, and where its parts are.
+static MODERN_MENU: Mutex<Option<((u32, u32), (u32, u32), modern::MenuLayout)>> = Mutex::new(None);
+/// The output a grid panel was last drawn in the middle of: width << 32 | height.
+static GRID_OUTPUT: AtomicU64 = AtomicU64::new(0);
+
+/// A part of a row of the F10 menu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MenuPart {
+    Label,
+    /// The `<` before the value.
+    Previous,
+    Value,
+    /// The `>` after it.
+    Next,
+    /// When it takes effect, or the slider's reset.
+    Badge,
+}
+
+/// What of the F10 menu is at a point.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum MenuHit {
+    /// A page's tab, in the header or at the side.
+    Page(usize),
+    /// "F10 Close".
+    Close,
+    /// A row shown (0 the topmost) and the part of it.
+    Row(usize, MenuPart),
+    /// The scroll bar.
+    Bar,
+}
+
+/// `cursor` (0 to 1 over the client area) in the pixels of the F10 menu's picture, and its layout.
+fn on_menu([u, v]: [f32; 2]) -> Option<(f32, f32, modern::MenuLayout)> {
+    let (out, picture, layout) = (*MODERN_MENU.lock().unwrap_or_else(|e| e.into_inner()))?;
+    let local = |c: f32, out: u32, own: u32| c * out as f32 - (out.saturating_sub(own) / 2) as f32;
+    Some((local(u, out.0, picture.0), local(v, out.1, picture.1), layout))
+}
+
+/// What of the F10 menu is under `cursor` (0 to 1 over the client area).
+pub fn menu_hit(cursor: [f32; 2]) -> Option<MenuHit> {
+    let (x, y, layout) = on_menu(cursor)?;
+    layout.hit(x, y)
+}
+
+/// How far down the F10 menu's scroll bar `cursor` is, 0 to 1, also from beside or past it (a drag).
+pub fn menu_bar_at(cursor: [f32; 2]) -> Option<f32> {
+    let (_, y, layout) = on_menu(cursor)?;
+    Some(layout.bar_at(y))
+}
+
+/// The row and column of the grid panel in the middle (the WERFESR MENU HUB) under `cursor`.
+pub fn grid_hit(cursor: [f32; 2]) -> Option<(usize, u16)> {
+    let slot = &SLOTS[Place::Middle as usize];
+    let output = GRID_OUTPUT.load(Ordering::Relaxed);
+    if output == 0 || !slot.shown.load(Ordering::Acquire) {
+        return None;
+    }
+    match &slot.panel.lock().unwrap_or_else(|e| e.into_inner()).as_ref()?.1 {
+        SlotContent::Grid(panel) => grid_cell(panel, ((output >> 32) as u32, output as u32), cursor),
+        _ => None,
+    }
+}
+
+fn grid_cell(panel: &Panel, (width, height): (u32, u32), [u, v]: [f32; 2]) -> Option<(usize, u16)> {
+    let s = scale(panel, width, height);
+    if s == 0 {
+        return None;
+    }
+    let look = Look::menu(s);
+    let (w, h) = size(panel, &look);
+    let local = |c: f32, out: u32, own: u32| (c * out as f32 - ((out - own * s) / 2) as f32) / s as f32;
+    let column = (local(u, width, w) - look.margin as f32) / CELL_W as f32;
+    if !(0.0..f32::from(panel.columns)).contains(&column) {
+        return None;
+    }
+    let y = local(v, height, h);
+    let mut at = top(panel, &look) as f32;
+    for (i, row) in panel.rows.iter().enumerate() {
+        let bottom = at + row_height(&row.band, &look) as f32;
+        if (at..bottom).contains(&y) {
+            return Some((i, column as u16));
+        }
+        at = bottom;
+    }
+    None
+}
+
 /// Header bar quick action clicked in the F10 modern settings menu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HeaderAction {
@@ -178,6 +265,7 @@ fn take_away(place: Place) {
     if place == Place::Middle {
         *MODERN_SLIDER.lock().unwrap_or_else(|e| e.into_inner()) = None;
         *MODERN_HEADER_BTNS.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *MODERN_MENU.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
     SHOWN.store(SLOTS.iter().any(|s| s.shown.load(Ordering::Acquire)), Ordering::Release);
 }
@@ -580,7 +668,10 @@ pub fn menu_slider_column(output: (u32, u32), cursor: [f32; 2], dragging: bool) 
         if ow == output.0 && oh == output.1 && sx1 > sx0 {
             let px = cursor[0] * ow as f32 - ((ow.saturating_sub(mw)) / 2) as f32;
             let py = cursor[1] * oh as f32 - ((oh.saturating_sub(mh)) / 2) as f32;
-            if dragging || (py >= sy0 as f32 && py <= sy1 as f32) {
+            // Beside the track (the label, the reset) nothing is dragged; a knob at its end is still reached.
+            let reach = (sy1 - sy0) as f32 / 2.0;
+            let on_track = (sx0 as f32 - reach..=sx1 as f32 + reach).contains(&px);
+            if dragging || (on_track && py >= sy0 as f32 && py <= sy1 as f32) {
                 let norm = ((px - sx0 as f32) / (sx1 - sx0) as f32).clamp(0.0, 1.0);
                 // Map normalized [0..1] back onto menu.rs's FOV slider column span (32..51).
                 return Some(32.0 + norm * (51.0 - 32.0));
@@ -1011,7 +1102,7 @@ mod copy {
     use windows::Win32::Graphics::Dxgi::Common::*;
 
     use super::{
-        Look, MODERN_HEADER_BTNS, MODERN_SLIDER, PLACES, Panel, Picture, Place, SLOTS, SlotContent, Texel,
+        GRID_OUTPUT, Look, MODERN_HEADER_BTNS, MODERN_MENU, MODERN_SLIDER, PLACES, Panel, Picture, Place, SLOTS, SlotContent, Texel,
         changed_panel, encode_premul_rgba8, modern, perf, raster, scale, size,
     };
 
@@ -1258,6 +1349,9 @@ mod copy {
                 SlotContent::Grid(panel) => {
                     let look = look_of(&panel)?;
                     let inset = if place == Place::Middle { 0 } else { look.px(CORNER_INSET) };
+                    if place == Place::Middle {
+                        GRID_OUTPUT.store(u64::from(width) << 32 | u64::from(height), Ordering::Relaxed);
+                    }
                     (raster(&panel, look), inset)
                 }
                 SlotContent::ModernHud(hud) => {
@@ -1273,6 +1367,8 @@ mod copy {
                     *MODERN_SLIDER.lock().unwrap_or_else(|e| e.into_inner()) = meta
                         .slider_rect
                         .map(|(sx0, sy0, sx1, sy1)| (width, height, pic.width, pic.height, sx0, sy0, sx1, sy1));
+                    *MODERN_MENU.lock().unwrap_or_else(|e| e.into_inner()) =
+                        Some(((width, height), (pic.width, pic.height), meta.layout));
                     *MODERN_HEADER_BTNS.lock().unwrap_or_else(|e| e.into_inner()) = Some((
                         width,
                         height,
@@ -1468,6 +1564,29 @@ mod theme_tests {
             assert_eq!(slider_column(&panel, output, [u, 0.0], true), Some(column));
         }
         assert_eq!(slider_column(&panel, (800, 600), [0.5; 2], true), None);
+    }
+
+    #[test]
+    fn a_point_on_the_grid_is_its_row_and_column() {
+        let bands = [Band::Title, Band::Plain, Band::Rule, Band::Selected, Band::Plain];
+        let panel = Panel { columns: 80, rows: bands.map(|band| Row { band, spans: vec![] }).into() };
+        for output in [(1280, 720), (1920, 1080), (3840, 2160)] {
+            let s = scale(&panel, output.0, output.1);
+            let (w, h) = size(&panel, &Look::menu(s));
+            let at = |x: u32, y: u32| {
+                [
+                    ((output.0 - w * s) / 2 + x * s) as f32 / output.0 as f32,
+                    ((output.1 - h * s) / 2 + y * s) as f32 / output.1 as f32,
+                ]
+            };
+            let first = 1 + TITLE_H + ROW_H + RULE_H;
+            let x = MARGIN + 47 * CELL_W + CELL_W / 2;
+            assert_eq!(grid_cell(&panel, output, at(x, first + ROW_H / 2)), Some((3, 47)));
+            assert_eq!(grid_cell(&panel, output, at(x, first + ROW_H + ROW_H / 2)), Some((4, 47)));
+            // The margin beside the text, and outside the panel.
+            assert_eq!(grid_cell(&panel, output, at(MARGIN / 2, first + ROW_H / 2)), None);
+            assert_eq!(grid_cell(&panel, output, [0.5, 0.0]), None);
+        }
     }
 
     #[test]

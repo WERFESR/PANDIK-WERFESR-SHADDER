@@ -2640,8 +2640,8 @@ pub(super) fn note_menu_state(open: bool) {
         REFRESH.store(6, Relaxed);
     }
     if open {
-        // The F4 menu just opened: one refresh hides the cursor at once (see `window_message`).
-        REFRESH.store(if !was && crate::werfesr::menu::open() { 1 } else { 0 }, Relaxed);
+        // A menu just opened: one refresh shows the cursor at once (see `window_message`).
+        REFRESH.store(u8::from(!was), Relaxed);
     }
     let left = REFRESH.load(Relaxed);
     if left == 0 || !enabled() {
@@ -2728,7 +2728,8 @@ pub(crate) fn window_message(hwnd: *mut std::ffi::c_void, message: u32, wparam: 
         PAD_CURSOR_HIDDEN.store(false, Relaxed);
     }
     if !enabled() {
-        return None;
+        // With the bindings off the mouse still drives an open menu.
+        return (menu_open() && crate::menumouse::message(hwnd, message, wparam, lparam)).then_some(0);
     }
     if focus_click(message, wparam, lparam) {
         return None;
@@ -2748,6 +2749,20 @@ pub(crate) fn window_message(hwnd: *mut std::ffi::c_void, message: u32, wparam: 
         }
     }
     crate::mouselook::window_message(hwnd, message, lparam);
+    // WERFESR: the F4 and F10 menus have the mouse while one is open: the cursor shows, and a press or a
+    // turn of the wheel is theirs alone.
+    if menu_open() {
+        if message == wm::WM_SETCURSOR && (lparam & 0xFFFF) as u32 == wm::HTCLIENT {
+            // SAFETY: plain Win32 calls on the window's thread; a system cursor.
+            unsafe { wm::SetCursor(wm::LoadCursorW(std::ptr::null_mut(), wm::IDC_ARROW)) };
+            return Some(1);
+        }
+        if crate::menumouse::message(hwnd, message, wparam, lparam) {
+            // Held past the menu's close, it presses nothing in the title.
+            note_button(message, wparam);
+            return Some(0);
+        }
+    }
     if !MENU_OPEN.load(Relaxed)
         && matches!(
             message,
@@ -2818,8 +2833,7 @@ pub(crate) fn window_message(hwnd: *mut std::ffi::c_void, message: u32, wparam: 
             crate::mouselook::clear_motion();
             crate::native_actions::clear_wheel();
         }
-        // WERFESR: the F4 menu takes the keyboard and the pad only here, so its open state hides the cursor too.
-        wm::WM_SETCURSOR if (lparam & 0xFFFF) as u32 == wm::HTCLIENT && (hides_cursor() || crate::werfesr::menu::open()) => {
+        wm::WM_SETCURSOR if (lparam & 0xFFFF) as u32 == wm::HTCLIENT && hides_cursor() => {
             // SAFETY: a plain Win32 call on the window's thread.
             unsafe { wm::SetCursor(std::ptr::null_mut()) };
             return Some(1);

@@ -440,6 +440,8 @@ fn menu_input(pad: PadState, mut keys: Vec<KeyState>) -> (PadState, Vec<KeyState
         if crate::werfesr::menu::input(&held, menu_pad) {
             mnk::MENU_OPEN.store(true, Ordering::Relaxed);
             mnk::note_menu_state(true);
+            // The mouse is the menu's: Frame Warp must not turn the picture with it.
+            larp_gpu::framewarp::set_menu_locked(true);
             return (PadState::default(), Vec::new());
         }
     }
