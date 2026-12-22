@@ -514,6 +514,12 @@ impl Pending {
             asked
         };
         if keep {
+            // Equal driver pipelines become one before anything binds this one (`super::share`).
+            if super::share::on()
+                && let Some(p) = made.as_mut()
+            {
+                super::share::kept(p);
+            }
             // No queue lock here. Only startup workers may exercise a retained
             // PSO while it is private, before publishing it to draw/dispatch.
             if prebind_on_worker && (compute || keep_preload) && let Some(p) = made.as_mut() {
@@ -1633,7 +1639,11 @@ fn progress() {
                         preload_ram_skipped = PRELOAD_RAM_SKIPPED.load(Ordering::Relaxed),
                         "pipelines: startup queue drained, switching to steady workers"
                     );
+                    super::share::log_summary();
+                    super::created::rest_mapped();
                     super::shed_dxil();
+                    rest_heap();
+                    rest_workers_again();
                 }
                 if !HOLD.load(Ordering::Relaxed) {
                     batch_from = FINISHED.load(Ordering::Relaxed);
@@ -2054,6 +2064,44 @@ fn leaves(index: usize, steady: usize, holding: bool) -> bool {
     index >= steady && !holding
 }
 
+/// WERFESR (opt-in, `LARP_HEAP_REST=1`): the allocator's "collect this thread's heap", set by the
+/// binary, whose allocator it is. Blocks a worker made and other threads freed stay in that
+/// worker's heap until it allocates again; idle pipeline workers held about 200 MB of them in play
+/// (2026-12-22).
+static HEAP_REST: OnceLock<fn()> = OnceLock::new();
+const REST_AFTER: Duration = Duration::from_secs(2);
+/// Raised when blocks the workers made were freed elsewhere: each worker rests its heap once more.
+static REST_ROUND: AtomicU64 = AtomicU64::new(0);
+thread_local! {
+    static WORKED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static RESTED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// The start's shader code is let go on the progress thread (`super::shed_dxil`), after the workers
+/// that made it went idle.
+fn rest_workers_again() {
+    if HEAP_REST.get().is_none() {
+        return;
+    }
+    // Under the queue's lock, so that no worker is between its look at the round and its wait.
+    let _queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
+    REST_ROUND.fetch_add(1, Ordering::Relaxed);
+    for work in [Work::Any, Work::Requested, Work::Parked] {
+        work.signal().notify_all();
+    }
+}
+
+/// Sets what a thread done with a burst of work calls to give its empty heap pages back.
+pub fn set_heap_rest(rest: fn()) {
+    let _ = HEAP_REST.set(rest);
+}
+
+fn rest_heap() {
+    if let Some(rest) = HEAP_REST.get() {
+        rest();
+    }
+}
+
 fn next(worker: usize, steady: usize) -> Option<Arc<Pending>> {
     let mut queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
     let cap = in_world_worker_cap();
@@ -2083,7 +2131,22 @@ fn next(worker: usize, steady: usize) -> Option<Arc<Pending>> {
             }
         };
         if let Some(p) = popped {
+            WORKED.set(true);
             return Some(p);
+        }
+        // Idle for a while after work: give back the heap pages the work left empty, once.
+        let round = REST_ROUND.load(Ordering::Relaxed);
+        if (WORKED.get() || RESTED.get() != round) && HEAP_REST.get().is_some() {
+            let (held, idle) = work.signal().wait_timeout(queue, REST_AFTER).unwrap_or_else(|e| e.into_inner());
+            queue = held;
+            if idle.timed_out() {
+                WORKED.set(false);
+                RESTED.set(round);
+                drop(queue);
+                rest_heap();
+                queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
+            }
+            continue;
         }
         queue = work.signal().wait(queue).unwrap_or_else(|e| e.into_inner());
     }
@@ -2880,7 +2943,7 @@ mod tests {
                 stage,
                 hash: stage.to_owned(),
                 cull: false,
-                container: Vec::new(),
+                container: std::borrow::Cow::Borrowed(&[]),
                 builder_spilled: OnceLock::new(),
                 compile_started: Default::default(),
                 translated: OnceLock::new(),

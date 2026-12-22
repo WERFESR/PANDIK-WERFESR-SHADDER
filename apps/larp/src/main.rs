@@ -10,6 +10,8 @@ mod first_person_fov;
 mod gi_ultra;
 mod hair;
 mod heap_events;
+#[cfg(feature = "heapprof")]
+mod heapprof;
 mod hooks;
 mod inspect;
 mod mips;
@@ -36,9 +38,13 @@ use clap::{Parser, Subcommand, ValueEnum};
 /// the system heap's locks. Only Rust's global allocator goes through
 /// mimalloc; the title's CRT `malloc`, `XMemVirtualAlloc`, D3D12 and the
 /// driver keep the system's heaps and `VirtualAlloc`.
-#[cfg(not(feature = "diagnostics"))]
+#[cfg(not(any(feature = "diagnostics", feature = "heapprof")))]
 #[global_allocator]
 static HEAP: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
+#[cfg(all(feature = "heapprof", not(feature = "diagnostics")))]
+#[global_allocator]
+static HEAP: heapprof::Profiled<mimalloc::MiMalloc> = heapprof::Profiled(mimalloc::MiMalloc);
 
 #[cfg(feature = "diagnostics")]
 #[global_allocator]
@@ -63,6 +69,17 @@ unsafe extern "C" {
     // Exported by the mimalloc library the `mimalloc` crate links (without
     // its `extended` feature the binding is not re-exported).
     fn mi_option_set_default(option: i32, value: std::ffi::c_long);
+    fn mi_collect(force: bool);
+}
+
+/// WERFESR (opt-in, `LARP_HEAP_REST=1`): idle pipeline workers give the pages their work left empty
+/// back to Windows (`larp_gpu::pipeline::set_heap_rest`).
+#[cfg(windows)]
+fn rest_idle_heaps() {
+    if std::env::var("LARP_HEAP_REST").is_ok_and(|v| v.trim() == "1") {
+        // SAFETY: collects the calling thread's own heap and the arenas' freed pages; any thread may call it.
+        larp_gpu::pipeline::set_heap_rest(|| unsafe { mi_collect(true) });
+    }
 }
 
 /// Sets mimalloc's defaults (DarlingLucia / MiniXS tuning above). Defaults
@@ -229,6 +246,10 @@ fn main() -> Result<()> {
     #[cfg(windows)]
     tune_allocator();
     larp_core::logging::init();
+    #[cfg(windows)]
+    rest_idle_heaps();
+    #[cfg(feature = "heapprof")]
+    heapprof::start();
     // The baseline launcher inspects this marker before starting a v3 binary
     // on older CPUs. Leave custom builds targeting a lower baseline alone.
     #[cfg(all(

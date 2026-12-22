@@ -6,10 +6,10 @@
 //! the immediate samplers, and directly indexed heaps.
 
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::{CStr, CString};
 use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
-use std::sync::{Arc, OnceLock, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 use larp_shader::emit::{ROOT_CBV_SPACE, SAMPLER_SPACE, USER_DATA_SPACE};
 use larp_shader::emit::host::PipelineDesc;
@@ -40,7 +40,8 @@ pub(crate) struct GraphicsState {
     pub(crate) targets: D3D12_RT_FORMAT_ARRAY,
     depth_format: DXGI_FORMAT,
     samples: DXGI_SAMPLE_DESC,
-    described: OnceLock<Box<str>>,
+    /// The one copy of this text ([`one_copy`]).
+    described: OnceLock<Arc<str>>,
 }
 
 impl Default for GraphicsState {
@@ -174,6 +175,21 @@ fn host_blend(blend: &D3D12_BLEND_DESC, targets: &D3D12_RT_FORMAT_ARRAY) -> D3D1
     host
 }
 
+/// WERFESR: equal descriptions share one copy. Each is about 5 KB and is kept with its state for
+/// the whole run; the title's 97,000 pipelines have few different ones and held 535 MB of copies
+/// (heap profile, 2026-12-22). The text itself is unchanged, so keys and blob names are too.
+fn one_copy(text: String) -> Arc<str> {
+    static TEXTS: Mutex<Option<HashSet<Arc<str>>>> = Mutex::new(None);
+    let mut texts = TEXTS.lock().unwrap_or_else(|e| e.into_inner());
+    let texts = texts.get_or_insert_with(HashSet::new);
+    if let Some(kept) = texts.get(text.as_str()) {
+        return Arc::clone(kept);
+    }
+    let kept: Arc<str> = text.into();
+    texts.insert(Arc::clone(&kept));
+    kept
+}
+
 impl GraphicsState {
     /// Takes in one subobject of a stream: its type, then its data at +4
     /// (+8 for those holding pointers). Whether it took anything from it.
@@ -265,7 +281,7 @@ impl GraphicsState {
     /// its blob on disk and of the key a title pipeline has across runs.
     /// Cached across calls for the current state.
     pub(crate) fn describe(&self) -> &str {
-        self.described.get_or_init(|| self.format_description().into_boxed_str())
+        self.described.get_or_init(|| one_copy(self.format_description()))
     }
 
     fn format_description(&self) -> String {
@@ -827,6 +843,8 @@ pub(crate) struct HostPipeline {
     /// What the card's time spent in it goes under (`crate::cardzones::pipeline`): made at its
     /// first mark and kept for the run.
     pub(crate) card_name: std::sync::OnceLock<&'static str>,
+    /// Driver PSO content fingerprint for deduplication (`super::share`).
+    pub(crate) content: Option<Box<super::share::Content>>,
     /// Precomputed `(root_param, dword_index)` for `USER_GROUP_BASE` on compute pipelines.
     pub(crate) group_base: Option<(u32, u32)>,
 }
@@ -1219,6 +1237,7 @@ impl HostPipeline {
             };
             tracing::trace!(?shaders, "host pipeline: made");
             crate::host::name(&pso, || format!("{shaders:?}"));
+            let content = super::share::on().then(|| super::share::compute(&root_blob, &desc));
             let group_base = bound.first().and_then(|stage| {
                 let (param, _) = stage.user_data?;
                 let base = larp_shader::RootType::Other(larp_shader::emit::USER_GROUP_BASE);
@@ -1246,6 +1265,7 @@ impl HostPipeline {
                 sample_mask: u32::MAX,
                 quad_stage: false,
                 card_name: std::sync::OnceLock::new(),
+                content,
                 group_base,
             });
         }
@@ -1307,6 +1327,23 @@ impl HostPipeline {
             };
             tracing::trace!(?shaders, "host mesh pipeline: made");
             crate::host::name(&pso, || format!("{shaders:?}"));
+            let content = super::share::on().then(|| {
+                let ms_code = code(0);
+                let ps_code = code(1);
+                super::share::mesh(
+                    &root_blob,
+                    &ms_code,
+                    &ps_code,
+                    &host_blend(&g.blend, &g.targets),
+                    sample_mask,
+                    &g.rasterizer,
+                    &g.depth,
+                    depth_bounds.then_some(g.depth_bounds),
+                    &g.targets,
+                    g.depth_format,
+                    &g.samples,
+                )
+            });
             let pso_unk = pso.cast::<windows::core::IUnknown>().ok();
             let root_unk = root.cast::<windows::core::IUnknown>().ok();
             return Some(HostPipeline {
@@ -1328,6 +1365,7 @@ impl HostPipeline {
                 sample_mask: g.sample_mask,
                 quad_stage: quad_stage.is_some(),
                 card_name: std::sync::OnceLock::new(),
+                content,
                 group_base: None,
             });
         }
@@ -1457,6 +1495,8 @@ impl HostPipeline {
         };
         tracing::trace!(?shaders, "host pipeline: made");
         crate::host::name(&pso, || format!("{shaders:?}"));
+        let content = super::share::on()
+            .then(|| super::share::graphics(&root_blob, &desc, depth_bounds.then(|| g.depth1()).as_ref()));
         tracing::trace!(
             ?shaders,
             depth = ?g.depth,
@@ -1494,6 +1534,7 @@ impl HostPipeline {
             sample_mask: g.sample_mask,
             quad_stage: quad_stage.is_some(),
             card_name: std::sync::OnceLock::new(),
+            content,
             group_base: None,
             state: {
                 let (d, r, b) = (&g.depth, &g.rasterizer, &g.blend.RenderTarget[0]);
@@ -2252,6 +2293,16 @@ mod tests {
         custom.described.take();
         assert_eq!(custom.describe(), custom.describe_legacy());
         assert_eq!(custom.describe().as_ptr(), custom.describe().as_ptr());
+    }
+
+    #[test]
+    fn equal_graphics_states_share_one_description() {
+        let (a, b) = (GraphicsState::default(), GraphicsState::default());
+        assert_eq!(a.describe().as_ptr(), b.describe().as_ptr());
+        let mut c = GraphicsState::default();
+        c.sample_mask = 0x1234;
+        assert_ne!(a.describe(), c.describe());
+        assert_eq!(c.describe(), c.describe_legacy());
     }
 
     #[test]

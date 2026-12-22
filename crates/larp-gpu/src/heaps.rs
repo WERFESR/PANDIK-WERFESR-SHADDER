@@ -152,8 +152,27 @@ fn heap_size_of(kind: Kind) -> u64 {
         Kind::CardTilesFixed => FIXED_TILE_HEAP,
         Kind::CardGeometryTiles => geometry_heap_size(small),
         Kind::Card if small && crate::cardmem::vram_pack() => PACK_SMALL_CARD_HEAP,
+        Kind::Upload | Kind::ReadBack | Kind::Shared => pc_heap_size(heap_size(), lean()),
         _ => heap_size(),
     }
+}
+
+/// WERFESR (opt-in, `LARP_PC_HEAP_LEAN=1`): the heaps in the PC's memory are
+/// [`SMALL_CARD_HEAP`] on every card, and one empty upload heap is kept instead of two. With
+/// 128 MiB heaps a 12 GB card held 588 MB of free room in them in play, 1.1 GB in all
+/// (2026-12-22, 16 GB of RAM).
+fn lean() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("LARP_PC_HEAP_LEAN").is_ok_and(|v| v.trim() == "1"))
+}
+
+fn pc_heap_size(size: u64, lean: bool) -> u64 {
+    if lean { size.min(SMALL_CARD_HEAP) } else { size }
+}
+
+/// Empty upload heaps kept however long they are idle.
+fn upload_spares(lean: bool) -> usize {
+    if lean { 1 } else { 2 }
 }
 
 impl Kind {
@@ -270,8 +289,8 @@ fn request_growth(device: &ID3D12Device) {
     }
 }
 
-fn trim_upload(empty: usize, since: Option<u64>, now: u64, pressure: bool) -> bool {
-    pressure || (empty > 2 && since.is_some_and(|t| now.saturating_sub(t) >= UPLOAD_IDLE_MS))
+fn trim_upload(empty: usize, spares: usize, since: Option<u64>, now: u64, pressure: bool) -> bool {
+    pressure || (empty > spares && since.is_some_and(|t| now.saturating_sub(t) >= UPLOAD_IDLE_MS))
 }
 
 /// Trim one cold spare per tick, or all empty uploads under memory pressure.
@@ -293,7 +312,7 @@ pub(crate) fn second() {
         let pool = &mut pools[Kind::Upload as usize];
         let empty = pool.heaps.iter().flatten().filter(|h| h.empty()).count();
         for slot in &mut pool.heaps {
-            if slot.as_ref().is_some_and(|h| h.empty() && trim_upload(empty, h.empty_since, now, pressure)) {
+            if slot.as_ref().is_some_and(|h| h.empty() && trim_upload(empty, upload_spares(lean()), h.empty_since, now, pressure)) {
                 retired.extend(slot.take());
                 if !pressure {
                     break;
@@ -599,10 +618,21 @@ mod tests {
 
     #[test]
     fn upload_bursts_hold_spares_only_while_useful() {
-        assert!(!trim_upload(3, Some(20), UPLOAD_IDLE_MS + 19, false));
-        assert!(trim_upload(3, Some(20), UPLOAD_IDLE_MS + 20, false));
-        assert!(!trim_upload(2, Some(20), UPLOAD_IDLE_MS + 20, false));
-        assert!(trim_upload(1, Some(20), 20, true));
+        assert!(!trim_upload(3, 2, Some(20), UPLOAD_IDLE_MS + 19, false));
+        assert!(trim_upload(3, 2, Some(20), UPLOAD_IDLE_MS + 20, false));
+        assert!(!trim_upload(2, 2, Some(20), UPLOAD_IDLE_MS + 20, false));
+        assert!(trim_upload(1, 2, Some(20), 20, true));
+        assert!(trim_upload(2, upload_spares(true), Some(20), UPLOAD_IDLE_MS + 20, false));
+        assert!(!trim_upload(1, upload_spares(true), Some(20), UPLOAD_IDLE_MS + 20, false));
+    }
+
+    #[test]
+    fn lean_pc_heaps_hold_the_largest_buffer_and_the_burst_room() {
+        assert_eq!([pc_heap_size(HEAP, false), pc_heap_size(HEAP, true)], [HEAP, SMALL_CARD_HEAP]);
+        assert_eq!(pc_heap_size(SMALL_CARD_HEAP, false), SMALL_CARD_HEAP);
+        // One empty heap satisfies `needs_room`, so a trimmed spare is not made again at once.
+        assert!(pc_heap_size(HEAP, true) / MOST >= 2);
+        assert_eq!(upload_spares(false), 2);
     }
 
     #[test]

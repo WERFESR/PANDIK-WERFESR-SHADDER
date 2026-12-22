@@ -64,6 +64,16 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_HEAP_GROW_ONE",
     "LARP_UPLOAD_HEAP_RETAIN",
     "LARP_HOST_RAM_FLOOR_MB",
+    // The memory account in the log (hostmem.rs), a log setting only.
+    "LARP_MEM_LOG",
+    // Which driver objects equal pipelines share; no blob or name follows from it.
+    "LARP_PSO_SHARE",
+    // Where the stored containers' bytes lie; the bytes are the same.
+    "LARP_MAP_SHADERS",
+    // When idle workers give their heap pages back.
+    "LARP_HEAP_REST",
+    // How large the heaps in the PC's memory are.
+    "LARP_PC_HEAP_LEAN",
     "LARP_ASYNC_RESIDENT",
     "LARP_MIPS_READ_POOL",
     "LARP_TEXTURE_ALLOC_INFO_CACHE",
@@ -710,7 +720,7 @@ mod tests {
     #[test]
     fn the_environment_leaves_out_runtime_knobs() {
         let vars = [
-            "LARP_UPLOAD_ARENA_SHARED", "LARP_UPLOAD_ARENA_AHEAD", "LARP_HEAP_GROW_ONE", "LARP_UPLOAD_HEAP_RETAIN",
+            "LARP_MEM_LOG", "LARP_PSO_SHARE", "LARP_MAP_SHADERS", "LARP_HEAP_REST", "LARP_PC_HEAP_LEAN", "LARP_UPLOAD_ARENA_SHARED", "LARP_UPLOAD_ARENA_AHEAD", "LARP_HEAP_GROW_ONE", "LARP_UPLOAD_HEAP_RETAIN",
             "LARP_ASYNC_RESIDENT", "LARP_MIPS_READ_POOL", "LARP_TEXTURE_ALLOC_INFO_CACHE", "LARP_TEXHEAP_FAST_SEARCH",
             "LARP_PRELOAD", "LARP_PRELOAD_FLUSH_S", "LARP_KEEP_GRAPHICS_PIPELINES", "LARP_KEEP_DRAWN_PIPELINES",
             "LARP_KEEP_WORLD_LOAD", "LARP_QUAD_PREWARM", "LARP_QUAD_VARIANT_WAIT", "LARP_PIPELINE_BLOBS_MEMORY_MB",

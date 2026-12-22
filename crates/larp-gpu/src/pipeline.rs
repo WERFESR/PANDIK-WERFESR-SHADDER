@@ -65,7 +65,8 @@ pub(crate) struct Shader {
     pub(crate) hash: String,
     /// Builds or consumes data in the title's culling chain.
     cull: bool,
-    container: Vec<u8>,
+    /// Its own bytes, or a view of the stored containers' file ([`created::containers`]).
+    container: Cow<'static, [u8]>,
     /// Cached [`Shader::is_builder_spilled`] result (#1700).
     builder_spilled: OnceLock<bool>,
     /// First use by the pipeline workers, one bit each for the regular
@@ -163,11 +164,29 @@ pub(crate) fn shed_dxil() {
 }
 /// The shared container for `bytes`.
 fn shader(stage: &'static str, bytes: &[u8]) -> Arc<Shader> {
-    shared_shader(stage, blake3::hash(bytes), Cow::Borrowed(bytes))
+    shared_shader(stage, blake3::hash(bytes), Code::Borrowed(bytes))
+}
+
+/// A container's bytes as [`shared_shader`] is given them.
+enum Code<'a> {
+    Borrowed(&'a [u8]),
+    Owned(Vec<u8>),
+    /// In the mapped file of the stored containers, there for the whole run.
+    Mapped(&'static [u8]),
+}
+
+impl std::ops::Deref for Code<'_> {
+    type Target = [u8];
+    fn deref(&self) -> &[u8] {
+        match self {
+            Code::Borrowed(b) | Code::Mapped(b) => b,
+            Code::Owned(b) => b,
+        }
+    }
 }
 
 /// Replay has already hashed the full container when indexing the file.
-fn shared_shader(stage: &'static str, full: blake3::Hash, bytes: Cow<'_, [u8]>) -> Arc<Shader> {
+fn shared_shader(stage: &'static str, full: blake3::Hash, bytes: Code<'_>) -> Arc<Shader> {
     let mut shaders = SHADERS.lock().unwrap_or_else(|e| e.into_inner());
     match shaders.get_or_insert_with(HashMap::new).entry(*full.as_bytes()) {
         // On a hit the guard drops before the unused replay bytes are freed.
@@ -179,7 +198,11 @@ fn shared_shader(stage: &'static str, full: blake3::Hash, bytes: Cow<'_, [u8]>) 
                 stage,
                 hash: full.to_hex()[..16].to_owned(),
                 cull: crate::cullfirst::on() && crate::cullfirst::of_container(stage, &bytes),
-                container: bytes.into_owned(),
+                container: match bytes {
+                    Code::Borrowed(b) => Cow::Owned(b.to_vec()),
+                    Code::Owned(b) => Cow::Owned(b),
+                    Code::Mapped(b) => Cow::Borrowed(b),
+                },
                 builder_spilled: OnceLock::new(),
                 translated: OnceLock::new(),
                 compile_started: Default::default(),
@@ -619,7 +642,7 @@ pub(crate) fn quad_mask_stage(first: &Shader) -> Option<Arc<Shader>> {
         // (not a program's hash: nothing is found by it)
         hash: format!("{}-quad-mask", first.hash),
         cull: false,
-        container: Vec::new(),
+        container: Cow::Borrowed(&[]),
         builder_spilled: OnceLock::new(),
         translated,
         compile_started: Default::default(),
@@ -1164,6 +1187,7 @@ pub(crate) mod host;
 pub(crate) mod samplers;
 mod make;
 mod manifest;
+mod share;
 
 /// Has the blobs' writer append to the lists of the title's creations
 /// (`blobs::save_soon`); called by the host's sweep.
@@ -1232,6 +1256,8 @@ fn only_a_working_render_phase_barrier_allows_input_during_startup() {
 pub fn wait_until_all_made() {
     make::wait_until_all_made();
 }
+
+pub use make::set_heap_rest;
 
 /// How many of `max` threads compiling host pipelines may compile at once
 /// with the available commit and physical memory (`make::effective_compile_slots`):
@@ -1412,7 +1438,7 @@ mod shed_tests {
         let _ = translated.set(normal);
         let quad_lock = OnceLock::new();
         let _ = quad_lock.set(quad);
-        Shader { stage, hash: "0123456789abcdef".to_owned(), cull: false, container: container.to_vec(), builder_spilled: OnceLock::new(), translated, compile_started: Default::default(), unreplaced: OnceLock::new(), quad: quad_lock }
+        Shader { stage, hash: "0123456789abcdef".to_owned(), cull: false, container: container.to_vec().into(), builder_spilled: OnceLock::new(), translated, compile_started: Default::default(), unreplaced: OnceLock::new(), quad: quad_lock }
     }
     fn rebalance(t: &Translated) {
         if let Some(bytes) = t.dxil.lock().unwrap().take() {

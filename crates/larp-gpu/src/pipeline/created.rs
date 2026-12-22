@@ -409,7 +409,7 @@ pub(crate) fn save() -> Option<std::io::Result<(usize, usize)>> {
         }
     };
     if !new_shaders.is_empty() {
-        let bodies = new_shaders.iter().map(|s| s.container.as_slice());
+        let bodies = new_shaders.iter().map(|s| &*s.container);
         match append(&dir.join(SHADERS_FILE), disk.shaders_whole, SHADERS_TAG, bodies) {
             Ok(whole) => {
                 disk.shaders_whole = whole;
@@ -521,6 +521,8 @@ fn index_shader_batch(
 /// compares full content hashes with shaders supplied by the title.
 pub(crate) enum StoredShader {
     Bytes(blake3::Hash, Vec<u8>),
+    /// The bytes in the mapped file ([`mapped`]).
+    Mapped(blake3::Hash, &'static [u8]),
     Shared(Arc<Shader>),
 }
 
@@ -529,7 +531,12 @@ impl StoredShader {
         match self {
             Self::Shared(shader) => Arc::clone(shader),
             Self::Bytes(hash, bytes) => {
-                let shader = super::shared_shader(stage, *hash, Cow::Owned(std::mem::take(bytes)));
+                let shader = super::shared_shader(stage, *hash, super::Code::Owned(std::mem::take(bytes)));
+                *self = Self::Shared(Arc::clone(&shader));
+                shader
+            }
+            Self::Mapped(hash, bytes) => {
+                let shader = super::shared_shader(stage, *hash, super::Code::Mapped(bytes));
                 *self = Self::Shared(Arc::clone(&shader));
                 shader
             }
@@ -542,7 +549,140 @@ impl StoredShader {
 pub(crate) fn containers() -> HashMap<String, StoredShader> {
     let Some(dir) = super::blobs::dir() else { return HashMap::new() };
     let Ok(file) = std::fs::File::open(dir.join(SHADERS_FILE)) else { return HashMap::new() };
+    if std::env::var("LARP_MAP_SHADERS").is_ok_and(|v| v.trim() == "1")
+        && let Some(stored) = map(&file).and_then(index_mapped)
+    {
+        return stored;
+    }
     parse_shaders(BufReader::with_capacity(IO_BUFFER, file)).unwrap_or_default().0
+}
+
+/// WERFESR (opt-in, `LARP_MAP_SHADERS=1`): the stored containers stay in their file, mapped for
+/// reading, in place of a private copy of all of it (about 190 MB). They are read when a pipeline
+/// is translated, mostly at the start; after that Windows can drop their pages without writing
+/// them to the page file, and [`rest_mapped`] hands them back at once.
+static VIEW: std::sync::OnceLock<&'static [u8]> = std::sync::OnceLock::new();
+
+/// All of `file` as it is now. The view is never unmapped; the file only grows behind it
+/// ([`append`]), which Windows allows with a view open.
+#[cfg(windows)]
+fn map(file: &std::fs::File) -> Option<&'static [u8]> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Memory::{CreateFileMappingW, FILE_MAP_READ, MapViewOfFile, PAGE_READONLY};
+    let len = usize::try_from(file.metadata().ok()?.len()).ok().filter(|&n| n > SHADERS_TAG.len())?;
+    // SAFETY: a read-only view of a file open for reading; the view keeps the mapping alive after
+    // its handle is closed and is never taken down.
+    unsafe {
+        let mapping = CreateFileMappingW(file.as_raw_handle(), std::ptr::null(), PAGE_READONLY, 0, 0, std::ptr::null());
+        if mapping.is_null() {
+            return None;
+        }
+        let view = MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, len);
+        CloseHandle(mapping);
+        (!view.Value.is_null()).then(|| std::slice::from_raw_parts(view.Value.cast::<u8>(), len))
+    }
+}
+
+#[cfg(not(windows))]
+fn map(_file: &std::fs::File) -> Option<&'static [u8]> {
+    None
+}
+
+/// The bodies of a file of whole records, or `None` if it has a torn tail: the next save cuts that
+/// off, which Windows refuses under a view, so such a file is read as before.
+fn whole_records(all: &'static [u8]) -> Option<Vec<&'static [u8]>> {
+    let mut rest = all.strip_prefix(SHADERS_TAG.as_slice())?;
+    let mut bodies = Vec::new();
+    while !rest.is_empty() {
+        let (len, behind) = rest.split_first_chunk::<4>()?;
+        let (body, behind) = behind.split_at_checked(u32::from_le_bytes(*len) as usize)?;
+        bodies.push(body);
+        rest = behind;
+    }
+    Some(bodies)
+}
+
+fn index_mapped(all: &'static [u8]) -> Option<HashMap<String, StoredShader>> {
+    let bodies = whole_records(all)?;
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(8);
+    let chunk = bodies.len().div_ceil(threads).max(1);
+    let hashes: Vec<blake3::Hash> = std::thread::scope(|scope| {
+        let parts: Vec<_> = bodies
+            .chunks(chunk)
+            .map(|part| scope.spawn(move || part.iter().map(|body| blake3::hash(body)).collect::<Vec<_>>()))
+            .collect();
+        parts.into_iter().map(|part| part.join().ok()).collect::<Option<Vec<_>>>()
+    })?
+    .concat();
+    let stored = bodies
+        .iter()
+        .zip(hashes)
+        .map(|(body, hash)| (hash.to_hex()[..16].to_owned(), StoredShader::Mapped(hash, body)))
+        .collect();
+    let _ = VIEW.set(all);
+    tracing::info!(mb = all.len() >> 20, containers = bodies.len(), "stored shader containers: read from their file (LARP_MAP_SHADERS)");
+    Some(stored)
+}
+
+/// Takes the mapped containers out of the working set once the start's pipelines are made. They
+/// stay readable: a page comes back from the standby list or the file.
+pub(crate) fn rest_mapped() {
+    #[cfg(windows)]
+    if let Some(view) = VIEW.get() {
+        // SAFETY: the view is this module's, mapped for the whole run. Unlocking pages that are not
+        // locked fails and takes them out of the working set.
+        unsafe { windows_sys::Win32::System::Memory::VirtualUnlock(view.as_ptr().cast(), view.len()) };
+    }
+}
+
+#[cfg(test)]
+mod mapped_tests {
+    use super::*;
+
+    fn stored_file(name: &str, bodies: &[&[u8]], tail: &[u8]) -> std::path::PathBuf {
+        let path = std::env::temp_dir().join(format!("larp-mapped-{name}-{}.bin", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let whole = append(&path, 0, SHADERS_TAG, bodies.iter().copied()).unwrap();
+        let mut file = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
+        assert_eq!(file.metadata().unwrap().len(), whole);
+        file.write_all(tail).unwrap();
+        path
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn mapped_containers_are_those_read_and_the_file_still_grows() {
+        let big: Vec<u8> = (0..70_000u32).map(|i| (i % 251) as u8).collect();
+        let path = stored_file("grows", &[b"first", b"", &big], b"");
+        let view = map(&std::fs::File::open(&path).unwrap()).unwrap();
+        let mapped = index_mapped(view).unwrap();
+        let (read, whole) = parse_shaders(std::fs::File::open(&path).unwrap()).unwrap();
+        assert_eq!(whole as usize, view.len());
+        assert_eq!(mapped.len(), read.len());
+        for (key, stored) in &read {
+            let StoredShader::Bytes(hash, body) = stored else { panic!("read owns its bytes") };
+            assert!(matches!(&mapped[key], StoredShader::Mapped(h, b) if h == hash && *b == body.as_slice()));
+        }
+        // The saves of the run append with the view open.
+        let longer = append(&path, whole, SHADERS_TAG, [b"later".as_slice()].into_iter()).unwrap();
+        assert_eq!(longer, whole + 9);
+        assert_eq!(parse_shaders(std::fs::File::open(&path).unwrap()).unwrap().0.len(), read.len() + 1);
+        assert_eq!(&view[8..17], b"\x05\0\0\0first");
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn a_torn_file_is_not_mapped() {
+        let whole = |bytes: &[u8]| whole_records(Vec::leak(bytes.to_vec())).is_some();
+        let mut file = SHADERS_TAG.to_vec();
+        file.extend_from_slice(b"\x03\0\0\0abc");
+        assert!(whole(&file));
+        assert!(!whole(&file[..file.len() - 1]));
+        file.extend_from_slice(b"\x03\0");
+        assert!(!whole(&file));
+        assert!(!whole(b"another file"));
+    }
 }
 
 #[cfg(test)]
@@ -695,7 +835,7 @@ mod replay_tests {
         let replayed = stored.resolve("compute");
         assert_eq!(replayed.stage, "pixel");
         assert!(Arc::ptr_eq(&live, &replayed));
-        assert_eq!(replayed.container, b"shader already supplied by title");
+        assert_eq!(&*replayed.container, b"shader already supplied by title");
         assert!(matches!(stored, StoredShader::Shared(_)));
     }
 }

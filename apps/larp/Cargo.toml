@@ -50,6 +50,8 @@ tracy = ["larp-tracy/tracy"]
 # NVIDIA's Aftermath on Windows (`larp-gpu` `aftermath.rs`, `LARP_AFTERMATH`): built only
 # when asked for (`--features aftermath`).
 aftermath = ["larp-hle/aftermath"]
+# Measuring builds only: who holds the Rust heap (`main.rs` `heapprof`).
+heapprof = []
 
 [lints]
 workspace = true
