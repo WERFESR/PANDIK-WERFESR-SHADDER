@@ -4,6 +4,8 @@ Oyun dosyalarını kullanıcının kendisinin sağladığı bir Xbox Series uyum
 
 > **Bu repoda oyun dosyası, oyun kodu ya da oyuna ait içerik yoktur.** Oyunun kendi kopyanız gerekir. Oyunun geliştiricisi ya da yayıncısıyla bir bağı yoktur. Yalnız tek oyunculu kullanım içindir.
 
+**English:** [what it is and how it works](#english) · [status](#status) · [playtest and measurements](#playtest-and-measurements)
+
 ## Neler var
 
 **Motor:** DLSS, FSR ve XeSS ile görüntü büyütme ve kare üretimi (XeSS kare üretimi NVIDIA ve AMD kartlarda da 3x/4x). Ekran kartı belleğine göre ayarlanan doku ve ray tracing bütçeleri, kalabalık ve trafik yoğunluğu, ekran efektleri ve birinci şahıs görüş açısı. Mavi tema ve logo.
@@ -22,7 +24,16 @@ Oyun dosyalarını kullanıcının kendisinin sağladığı bir Xbox Series uyum
 - **DLSS 5 seçimi:** motorun içindeki yerleşik DLSS 5 (MFG Unlocker ve ReShade olmadan, model boyutu %100/75/50/25) ya da DLSS 5 Uplift; tek kartta, ikisi aynı anda açılmaz.
 - **Güncellemeler ve sürümler:** launcher açılışta GitHub'daki yeni sürümü haber verir ve tek tıkla günceller (zip'in SHA-256'sı kontrol edilir, değişen dosyalar yedeklenir; ayarlar, tuşlar, kayıtlar ve modlar korunur). **Sürümler** sayfasından istenen sürüme geçilir; `SURUM-DEGISTIR.cmd` aynısını konsoldan yapar.
 - **Logları analiz et ve ayarla:** son oyunun logundan takılma ve FPS düşüşünün sebebini bulur, çözecek ayarı tek tek sorar ve onaylanırsa uygular. PC kurulumu sayfası disk, RAM, sürücü ve eklenti sorunlarını da gösterir.
-- **Discord:** isteğe bağlı "GTA VI oynuyor" durumu; altında oyundan okunan bilgi (karakter, araç, hız, aranma, saat, nakit).
+- **Discord:** isteğe bağlı "GTA VI oynuyor" durumu; altında oyundan okunan bilgi (karakter, araç, hız, aranma, saat).
+
+**v2.4'te neler var**
+- **F10 ve F4 menüleri fareyle kullanılır:** tekerlek kaydırır, tık seçer, `<` `>` okları değeri değiştirir, sağ tık geri döner. Sekmeler, kaydırma çubuğu ve kapatma da tıklanır.
+- **Başarımlar (isteğe bağlı):** oyunun kendi başarım bildirimleri internetsiz yakalanır; launcher'da 55 başarımlık Türkçe sayfa.
+- **RAM:** motorun ve sürücünün tuttuğu bellek azaldı (menüde 6.629 MB'tan 5.571 MB'a, isteğe bağlı); diske atılan oyun belleği boş RAM varken arka planda geri okunabilir.
+- **Çökme ve donma korumaları (SHADDER v11.5, isteğe bağlı):** 7 koruma, her yer yazılmadan önce baytlarıyla kontrol edilir.
+- **Görüntü (VODKA 0.9, isteğe bağlı):** gece uzaktaki pencerelerin yanıp sönmesi ve saçların bir an griye dönmesi için iki düzeltme.
+- **NVIDIA NIS** üçüncü keskinleştirme seçeneği.
+- **Ayrıntılı loglar (isteğe bağlı):** her takılmayı o saniyede bilgisayarın ne yaptığıyla eşleştirip rapor yazar.
 
 **v2.3'te neler var**
 - Yerleşik DLSS 5 (VODKA'nın neural rendering'i): RTX 50'de NVIDIA'nın imzalı dosyası, RTX 20/30/40'ta openNR 310.9.16 (SHA-256 sabit). RTX 3060'ta 1080p ölçüm: model %50'de DLSS 5 her karede 12 ms.
@@ -102,6 +113,13 @@ GPL-3.0-or-later ([LICENSE](LICENSE)).
 - **Self-updating launcher:** checks the GitHub releases of this repository at start, installs a release zip after checking its size and SHA-256 digest, backs up replaced files and keeps the player's settings, controls and saves; a Versions page switches to any release.
 - **Log analysis in the launcher:** reads the last game's log (world time, FPS, compile stalls, hitches, free RAM at the pipeline preload, frame generator, DLSS 5 GPU time, VRAM pressure, cache disk errors) and offers the setting that fixes each finding, applied only after the player confirms.
 - **Preload under low RAM (opt-in):** the pipelines earlier runs drew are preloaded with only the commit floor, not the 2 GB free-RAM floor; with 946 MB free at start this turned 229 in-world compile stalls into 0.
+- **Mouse in both in-game menus (F10 settings, F4 menu):** the overlay keeps the layout it drew (tabs, rows, value arrows, scroll bar) and hit-tests the cursor against it, so wheel, click, drag and right click work; presses made in a menu never reach the title.
+- **Offline achievements (opt-in):** the title's libHttpClient calls to the achievements service are observed and its unlock reports kept locally; the launcher matches them to the 55 trophies.
+- **Memory work (opt-in):** equal D3D12 pipeline state objects share one driver object, stored shader containers are read from a memory-mapped cache file, upload heaps come in smaller blocks: main menu 6,629 MB to 5,571 MB, private commit in the world 18.6 GB to 17.8 GB. Memory of the game that Windows paged out can be read back in the background while RAM is free.
+- **Crash and hang guards from SHADDER v11.5 (opt-in):** GPU record pools, the vehicle pool's free list, deleted child entities, record-set wraparound and stranded job workers; each site is byte-verified before it is patched.
+- **Two picture fixes from VODKA 0.9 (opt-in):** a D3D12 enhanced barrier from the distant window culling dispatch to its `ExecuteIndirect` draws (windows white or flashing at night), and the hair resolve's colour tables snapshotted when the copy is recorded (hair flashing grey). Both apply only to the programs they name by BLAKE3 hash.
+- **NVIDIA Image Scaling (NIS)** as a third sharpener, SDR and HDR.
+- **Detailed logs (opt-in):** one file per subject while the game runs, and a report that lines every hitch over 150 ms up with what the PC did in that second.
 - A full disk no longer drops shaders: a translation the cache cannot store is still used for the run.
 - A blue overlay theme and logo.
 
@@ -116,10 +134,24 @@ GPL-3.0-or-later ([LICENSE](LICENSE)).
 | Shader pipelines | ✅ First start compiles about 60,000 pipelines (20-30 min), later starts load them from the cache |
 | Built-in DLSS 5 (neural rendering) | ✅ Evaluated in game on RTX 3060 (openNR route) |
 | XeSS frame generation 3x | ✅ |
+| Long session stability | ✅ 4 h 10 min in the open world without a crash (one session, RTX 3060) |
 | Performance | 🟡 See the measurements below |
 | Full story completion | 🟡 Not verified |
 
-### Measurements
+### Playtest and measurements
+
+GTA VI loads from its own executable, boots through the intro to the main menu and loads story mode into the open world. There the player walks and drives with keyboard and mouse or a controller, with the HUD, the map and the pause menu working. How far the whole story can be finished has not been verified.
+
+Playtest of 2026-12-22, one session on an RTX 3060 12 GB, Ryzen 5 5500, 16 GB RAM, Windows 11:
+
+| | |
+|---|---|
+| Length | 4 h 10 min, 4 h 06 min of it in the open world, ended normally from the game, no crash |
+| Settings | 1920x1080 output, DLSS Quality (1280x720 render), XeSS frame generation |
+| Rendered frame rate | 22.4 fps median, 19.5 to 26.9 fps for the middle 80% of the session (before generated frames) |
+| Scene | 5,500 draws per frame median |
+| Build | The engine just before v2.4; menu mouse support and the two VODKA 0.9 picture fixes came after this session and are covered by unit tests only |
+| Source | 2,892 frame rate lines, one every 5 seconds, in the engine's own log |
 
 - GTA VI runs in the open world at 20-30 fps native on an RTX 3060 Ti 8 GB with a Ryzen 5 5600X (tester report), and about 50 fps with FSR 2x frame generation.
 - Our own run reached the open world with a 3840x2160 output at 11 fps before tuning; the launcher now sets the output resolution from the settings.
@@ -133,7 +165,7 @@ cargo build --release -p larp
 cargo test --workspace
 ```
 
-Tests: `cargo test -p larp-gpu --lib` (623 tests passing) and `cargo test -p larp-shader` (175 unit tests passing, including the new per-program shader rules).
+Tests: `cargo test -p larp-gpu -p larp-hle -p larp` (1,056 tests passing) and `cargo test -p larp-shader` (186 tests passing, including the per-program shader rules).
 
 The engine executable built under `target/release/` goes in the package as `bin\GTA6.exe`. Package scripts are in `paket/`.
 
