@@ -8,5 +8,6 @@ pub mod coop;
 pub mod flags;
 pub mod menu;
 pub mod presence;
+pub mod ramgeri;
 pub mod sistem;
 pub mod weapons;
