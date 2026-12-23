@@ -245,9 +245,10 @@ fn lower_categories() {
     }
     // SAFETY: init is paused in the pager's open, before any hand-out;
     // the resolved counters and ten categories are live title memory.
-    let Some(categories) = (unsafe { scale_categories(t, asked) }) else { return };
+    let Some(categories) = (unsafe { scale_categories(t, asked, console_textures()) }) else { return };
     let mb = |i: usize| categories.iter().map(|c| format!("{:.1}", c[i] as f64 / 1048576.0)).collect::<Vec<_>>().join(", ");
     tracing::info!(
+        console_textures = console_textures(),
         "streamed memory: the native total pool stays {} MB; category target {} MB ({}), category budgets from {} MB to {} MB",
         own >> 20,
         asked >> 20,
@@ -257,13 +258,24 @@ fn lower_categories() {
     );
 }
 
+/// `LARP_STREAM_TEXTURES=console`: the streamed textures (category 0) keep the
+/// console's own budget while the target lowers the others. At a target of
+/// 3200 MB a Series X's 1855 MB of textures became 952 MB, under a Series S's
+/// 1029, on cards with gigabytes free: far and mid textures stayed coarse.
+/// The textures' bytes lie on the card (`crate::streamed`), so what this costs
+/// is the card's memory, which has its own budget (`crate::cardmem`).
+fn console_textures() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("LARP_STREAM_TEXTURES").is_ok_and(|v| v.trim().eq_ignore_ascii_case("console")))
+}
+
 /// Lowers category targets without restricting the admission of required loads.
 /// Returns each category's old and new budget, or None for no reduction.
 ///
 /// # Safety
 /// The title's counters and category array are live and init is paused
 /// before any streaming worker can use them.
-unsafe fn scale_categories(t: &Title, asked: u64) -> Option<[[u64; 2]; CATEGORIES]> {
+unsafe fn scale_categories(t: &Title, asked: u64, console_textures: bool) -> Option<[[u64; 2]; CATEGORIES]> {
     // SAFETY: the caller provides the native total pool counter.
     let own = unsafe { (t.budget as *const u64).read_volatile() };
     if asked == 0 || own == 0 || asked >= own {
@@ -287,7 +299,7 @@ unsafe fn scale_categories(t: &Title, asked: u64) -> Option<[[u64; 2]; CATEGORIE
     // Gently protect non-texture categories (geometry/vehicles/buildings/map) at
     // >=62% of native budget so world geometry and the pause map never pop in.
     let tex_uniform = ((u128::from(categories[0][0]) * u128::from(asked) / u128::from(own)) as u64) & !0xFFFF;
-    categories[0][1] = tex_uniform.min(categories[0][0]);
+    categories[0][1] = if console_textures { categories[0][0] } else { tex_uniform.min(categories[0][0]) };
     for (i, c) in categories.iter_mut().enumerate() {
         if i == 0 {
             continue;
@@ -1760,7 +1772,7 @@ mod tests {
             let mut categories = [1029, 96, 100, 80, 100, 16, 8, 16, 1, 0].map(|mb| mb * MIB);
             let title = Title { categories: (&raw mut categories) as usize, ..*t.0 };
             // SAFETY: isolated live counters and category array, no workers.
-            let changed = unsafe { scale_categories(&title, 2500 * MIB) }.unwrap();
+            let changed = unsafe { scale_categories(&title, 2500 * MIB, false) }.unwrap();
             assert_eq!(categories, [
                 678232064, 63242240, 65863680, 52690944, 65863680,
                 10485760, 5242880, 10485760, 655360, 0,
@@ -1770,6 +1782,27 @@ mod tests {
             // The recovered session needed about 3799 MiB despite those
             // reduced category targets. Its required loads must still fit.
             assert!(t.allows(3799 * MIB));
+        });
+    }
+
+    #[test]
+    fn console_textures_keep_their_budget_while_the_others_are_lowered() {
+        const MIB: u64 = 1 << 20;
+        with_map_pool(6236 * MIB, 1, |t, _| {
+            // A Series X's own budgets, as its run logged them.
+            let native = [1855, 246, 200, 80, 100, 64, 8, 64, 1, 0].map(|mb| mb * MIB);
+            let budgets = |console| {
+                let mut categories = native;
+                let title = Title { categories: (&raw mut categories) as usize, ..*t.0 };
+                // SAFETY: isolated live counters and category array.
+                unsafe { scale_categories(&title, 3200 * MIB, console) }.unwrap();
+                categories
+            };
+            let (lowered, kept) = (budgets(false), budgets(true));
+            // Lowered, a Series X's textures get less than a Series S's 1029 MB.
+            assert!(lowered[0] < 1029 * MIB);
+            assert_eq!(kept[0], native[0]);
+            assert_eq!(kept[1..], lowered[1..]);
         });
     }
 
@@ -1787,7 +1820,7 @@ mod tests {
                 let mut categories = original;
                 let title = Title { categories: (&raw mut categories) as usize, ..*t.0 };
                 // SAFETY: isolated live counters and category array.
-                assert_eq!(unsafe { scale_categories(&title, target) }, None);
+                assert_eq!(unsafe { scale_categories(&title, target, false) }, None);
                 assert_eq!(categories, original);
                 assert_eq!(t.budget(), native);
             });

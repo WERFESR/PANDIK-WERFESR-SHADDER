@@ -560,7 +560,7 @@ function Join-Keys($arr) { return (@($arr) -join ', ') }
 $script:OptDefaults = [ordered]@{
     frame_rate = '60'; stream_budget = 'tier'; mouse_keyboard = '1'; mouse_sensitivity = 'default'
     mouse_invert_y = '0'; tr_patch_update = '1'; werfesr_menu = '1'; cache_dir = 'default'; fullscreen = '1'
-    button_prompts = 'auto'; rt_sun_shadow_floor = '1'; range_allocator_fix = '1'; title_watchdog = '1'; mip_bias = 'off'; coop = 'off'; mfg_unlocker = '0'; console = 's'; anisotropy16 = '0'; ray_reconstruction = '0'; fg_low_latency = '0'; fast_inflate = '0'; cold_skip = '0'; short_pipeline_wait = '0'; dlss_preset = 'default'; recording_threads = 'default'; skip_intro = '0'; keep_world_load = '0'; quad_prewarm = '0'; pipeline_frame_wait = '0'; audio_lock = '0'; fast_first_compile = '0'; cvv = '0'; no_tearing = '0'; dxcache_warm = '0'; dlss_int8 = '0'; vram_pack = '0'; copy_slab_reuse = '0'; rt_compact = '0'; visual_fixes = '0'; neural_rendering = '0'; neural_rendering_scale = '0.5'; drawn_preload_low_ram = '0'; ram_protect = '0'; achievements = '0'; detailed_logs = '0'; stability_guards = '0'; ram_v115 = '0'; ram_lean = '0'; ram_prefetch = '0'; window_fence = '0'; hair_snapshot = '0'; gpu_times = '0'; hitch_stacks = '0'; xess_free_base = '0'; memory_saver = '0'; grow_counts_copies = '0'; trim_list_buffers = '0'; fps_cap_keep = '0'; discord = '0'; discord_app_id = ''; inflate_cache = '0'; dstorage_staging = 'default'
+    button_prompts = 'auto'; rt_sun_shadow_floor = '1'; range_allocator_fix = '1'; title_watchdog = '1'; mip_bias = 'off'; coop = 'off'; mfg_unlocker = '0'; console = 's'; anisotropy16 = '0'; ray_reconstruction = '0'; fg_low_latency = '0'; fast_inflate = '0'; cold_skip = '0'; short_pipeline_wait = '0'; dlss_preset = 'default'; recording_threads = 'default'; skip_intro = '0'; keep_world_load = '0'; quad_prewarm = '0'; pipeline_frame_wait = '0'; audio_lock = '0'; fast_first_compile = '0'; cvv = '0'; no_tearing = '0'; dxcache_warm = '0'; dlss_int8 = '0'; vram_pack = '0'; copy_slab_reuse = '0'; rt_compact = '0'; visual_fixes = '0'; neural_rendering = '0'; neural_rendering_scale = '0.5'; drawn_preload_low_ram = '0'; ram_protect = '0'; achievements = '0'; detailed_logs = '0'; stability_guards = '0'; ram_v115 = '0'; ram_lean = '0'; ram_prefetch = '0'; window_fence = '0'; hair_snapshot = '0'; gpu_times = '0'; hitch_stacks = '0'; texture_budget = 'tier'; pso_prebind = '0'; xess_free_base = '0'; memory_saver = '0'; grow_counts_copies = '0'; trim_list_buffers = '0'; fps_cap_keep = '0'; discord = '0'; discord_app_id = ''; inflate_cache = '0'; dstorage_staging = 'default'
     shadder_tier = 'auto'; card_budget = 'tier'; kept_mips_mb = 'tier'; arena_keep_mb = 'tier'; anisotropy = 'tier'; rt_minimize_memory = 'tier'; rt_positions_mb = 'tier'; rt_fast_trace = 'tier'; dstorage_cache_gb = 'default'; fma_split = '1'; hair_tile_shadows = '1'; weather_fix = '1'; lazy_pipelines = '0'; parachute_guard = '1'; async_compute = '1'; perf_overlay_start = '0'; hide_pipeline_banner = '0'; gpu_crash_diag = '0'; above_normal_priority = '1'; vsync = '0'; fg_fps_cap = 'off'; ultrawide = 'auto'
 }
 
@@ -733,6 +733,7 @@ $script:ShOptDefs = @(
     @{ Sec = 'KADEME' }
     @{ Key = 'shadder_tier'; Title = 'Ekran kartı kademesi'; Text = 'Motorun bellek ve ray tracing değerlerini seçtiği kademe. Otomatik: kartın belleğine göre.'; Values = @(@('auto', 'Otomatik (kartına göre)'), @('6gb_smooth', '6 GB - akıcı'), @('6gb_max_fps', '6 GB - en yüksek FPS'), @('8gb_high', '8-12 GB - yüksek'), @('16gb_ultra', '16 GB+ - ultra')) }
     @{ Sec = 'BELLEK VE AKIŞ' }
+    @{ Key = 'texture_budget'; Title = 'Doku bütçesi'; Text = 'Kademe: dokular doku bütçesiyle birlikte kısılır (8-12 GB kademesinde Series X dokuları 1855 yerine 952 MB alır, uzak ve orta mesafe çamurlu kalır). Konsolun değeri: dokular konsoldaki kadar yer alır (Series X 1855, Series S 1029 MB). 10 GB ve üstü kartlar için (LARP_STREAM_TEXTURES).'; Values = @(@('tier', 'Kademe'), @('console', 'Konsolun değeri')) }
     @{ Key = 'card_budget'; Title = 'Kart bellek bütçesi'; Text = 'Programın esas aldığı ekran kartı belleği (--card-budget). 6 GB kademesi 4800 MB; diğerleri sistemin değeri.'; Values = @(@('tier', 'Kademe'), @('default', 'Sistemin değeri'), @('4096', '4096 MB'), @('4700', '4700 MB'), @('4800', '4800 MB'), @('6144', '6144 MB'), @('8192', '8192 MB')) }
     @{ Key = 'kept_mips_mb'; Title = 'Kullanılmayan doku önbelleği'; Text = 'Ekranda olmayan mip dokularına ayrılan bellek (LARP_KEPT_MIPS_MB). Küçükse bellek rahatlar, büyükse dokular geri gelirken daha az yükleme olur.'; Values = @(@('tier', 'Kademe'), @('default', 'Programın kendi'), @('128', '128 MB'), @('256', '256 MB'), @('512', '512 MB')) }
     @{ Key = 'arena_keep_mb'; Title = 'Yükleme alanı tutma'; Text = 'Doku yükleme alanından boşta tutulan bellek (LARP_ARENA_KEEP).'; Values = @(@('tier', 'Kademe (256 MB)'), @('128', '128 MB'), @('256', '256 MB'), @('512', '512 MB')) }
@@ -823,7 +824,8 @@ $script:PerfOptDefs = @(
     @{ Key = 'ram_v115'; Title = 'RAM tasarrufu (SHADDER v11.5)'; Text = 'Oyunun 6 GB''lık bellek blokları peşin değil kullanıldıkça ayrılır (Windows''un bellek yetmedi hatasını önler) ve açılmış veri tamponu 192 MB yerine 48 MB olur. 16 GB RAM için (LARP_XMEM_LAZY_COMMIT).' }
     @{ Key = 'detailed_logs'; Title = 'Ayrıntılı loglar (takılma avı)'; Text = 'Oyun açıkken saniyede bir boş RAM, diskten geri okunan bellek, disk, işlemci, ekran kartı ve en çok kaynak kullanan programları ayrı dosyalara yazar (logs\izleme). Oyundan sonra her takılmayı o saniyede PC''nin ne yaptığıyla eşleştirip rapor.txt yazar. Düşük öncelikte çalışır.' }
     @{ Key = 'gpu_times'; Title = 'Ekran kartı süre ölçümü (FPS avı)'; Text = 'Ekran kartının her karede hangi işe kaç milisaniye harcadığını 5 saniyede bir loga yazar (LARP_CARD_TIMES). FPS''i neyin düşürdüğünü bulmak içindir. Açıkken FPS biraz düşer, ölçümden sonra kapat.' }
-    @{ Key = 'hitch_stacks'; Title = 'Donma ölçümü (donma avı)'; Text = 'Bir kare 110 ms''yi geçince oyunun o anda neyi beklediğini logs\takilma-yigin.log dosyasına yazar (LARP_HITCH_STACKS). Donmaların sebebini bulmak içindir, ölçümden sonra kapat.' }
+    @{ Key = 'pso_prebind'; Title = 'Shader hatlarını açılışta sürücüye tanıt (deneysel)'; Text = 'Her shader hattı açılışta bir kez sürücüye verilir (LARP_PSO_PREBIND). Yoksa sürücü bu işi şehirde ilk kullanımda yapar ve bütün çizim iş parçacıkları aynı kilitte bekler: hızlı sürerken donma. Açılış biraz uzayabilir.' }
+    @{ Key = 'hitch_stacks'; Title = 'Donma ölçümü (donma avı)'; Text = 'Bir kare 110 ms''yi geçince oyunun o anda neyi beklediğini logs\takilma-yigin.log dosyasına yazar (LARP_HITCH_STACKS). Donmaların sebebini bulmak içindir. Ağırdır: kendisi de donma ekler, normal oyunda açma.' }
     @{ Key = 'achievements'; Title = 'Başarımları kaydet'; Text = 'Oyun bir başarım kazandığında Xbox''a gönderdiği kaydı yakalar ve Başarımlar sayfasına yazar (data\7952987A\basarimlar.txt). Oyunun gönderdiği hiçbir şey değiştirilmez (LARP_ACHIEVEMENTS).' }
     @{ Key = 'ram_protect'; Title = 'Oyunun RAM''ini koru (arka planda program açıkken)'; Text = 'RAM dolunca Windows önce oyunun belleğini diske atıyordu; oyun o belleği geri beklerken yarım saniyelik, bazen saniyelerce donmalar oluyordu. Açıkken oyunun RAM''deki belleğine bir taban konur (RAM''in %45''i, 2-8 GB): sıkışınca Windows önce arka planda bekleyen programların (tarayıcı, Discord) belleğini diske atar. Programları kapatmana gerek kalmaz; onlara dönünce bir an geç açılabilirler (LARP_WORKING_SET_MIN_MB). Deneysel: etkisi henüz ölçümle kanıtlanmadı.' }
     @{ Key = 'drawn_preload_low_ram'; Title = 'RAM azken de oyun içi takılmayı önle'; Text = 'Dünyada daha önce çizilen ~4.000 pipeline, boş RAM 2 GB''ın altında olsa da oyun başlarken hazırlanır (yalnızca sayfa dosyasında 2 GB yer şartı kalır). Kapalıyken boş RAM azsa bu adım atlanıyor, o pipeline''lar oyun içinde ilk görüldükleri anda yapılıp takılma yapıyordu (bir ölçümde 946 MB boş RAM: 229 takılma, 46 saniye). Bellek yine aynı kadar kullanılır, sadece önceden (LARP_PRELOAD_DRAWN_PHYS_MB). Arka planda çok program açık oynayanlar için.' }
@@ -882,6 +884,8 @@ function Test-OptValue([string]$Key, [string]$Value) {
         'detailed_logs' { return $Value -in '0', '1' }
         'gpu_times' { return $Value -in '0', '1' }
         'hitch_stacks' { return $Value -in '0', '1' }
+        'pso_prebind' { return $Value -in '0', '1' }
+        'texture_budget' { return $Value -cin 'tier', 'console' }
         'stability_guards' { return $Value -in '0', '1' }
         'ram_v115' { return $Value -in '0', '1' }
         'ram_lean' { return $Value -in '0', '1' }
@@ -1449,6 +1453,37 @@ function Get-Presets($Traits) {
             Detail = $common + $d.Desc + ' Bellek ve RT değerleri Motor sekmesinde "Kademe" olarak görünür.'
             Opt = $opt; F10 = $f10 }
     }
+    # The consoles' own pictures: every graphics value the title's own for that console, at the console's own render and
+    # output sizes (Series S 1280x720 to 1920x1080, the others 2560x1440 to 3840x2160), the console's texture budget. The
+    # game is the Xbox one: a PS5 draws what a Series X draws, a PS5 Pro the same with ray-traced shadows and an AI upscaler.
+    # At 4K on a 1080p screen each pixel is the mean of four.
+    $own = [ordered]@{ resolution = '3840x2160'; display_mode = 'borderless'; upscaler = $up; upscaler_mode = 'quality'; upscaler_sharpening = 'default'; upscaler_sharpener = 'default'
+        frame_generation = 'off'; reflex = $rf; texture_detail = 'full'; motion_blur = 'off'; depth_of_field = 'on'; vignette = 'on'; aim_vignette = 'on'; dark_edges = 'on'; heat_haze = 'on'
+        draw_scale = '100%'; crowd_density = '100%'; traffic_density = '100%' }
+    foreach ($src in ($list | Where-Object { $_.Id -eq 'console' }).F10, $shMaxFps, $shConsole, $drawsDefault) { foreach ($k in $src.Keys) { if (-not $own.Contains($k)) { $own[$k] = 'default' } } }
+    $ownDefs = @(
+        @{ Id = 'real_s'; Console = 's'; Res = '1920x1080'; Title = 'Gerçek Series S'; Size = '1280x720 çizim, 1920x1080 çıkış'; Rt = @{}; Room = 6
+            Desc = 'Series S''in kendi görüntüsü: 720p çizip 1080p''ye büyütür, bütün grafik ayarları ve doku bütçesi oyunun Series S değeri.' }
+        @{ Id = 'real_x'; Console = 'x'; Res = '3840x2160'; Title = 'Gerçek Series X'; Size = '2560x1440 çizim, 3840x2160 çıkış'; Rt = @{}; Room = 9
+            Desc = 'Series X''in kendi görüntüsü: 1440p çizip 4K''ya büyütür, bütün grafik ayarları ve doku bütçesi oyunun Series X değeri. Çok ağırdır.' }
+        @{ Id = 'real_ps5'; Console = 'x'; Res = '3840x2160'; Title = 'PS5 görüntüsü'; Size = '2560x1440 çizim, 3840x2160 çıkış'; Rt = @{}; Room = 9
+            Desc = 'PS5, Series X ile aynı boyutta ve neredeyse aynı ayarlarla çizer; oyun dosyaları Xbox sürümü olduğu için Series X değerleri kullanılır. Çok ağırdır.' }
+        @{ Id = 'real_pro'; Console = 'x'; Res = '3840x2160'; Title = 'PS5 Pro görüntüsü'; Size = '2560x1440 çizim, 3840x2160 çıkış, ray tracing gölgeler'; Room = 9
+            Rt = @{ rt_directional_shadows = 'high'; rt_local_shadows = 'high'; rt_lod_light_shadows = 'on'; rt_dynamic_shadows = 'on' }
+            Desc = 'PS5 Pro''nun farkı: 1440p''den 4K''ya yapay zekâ ile büyütme (PSSR yerine kartının yükselticisi) ve ray tracing gölgeler. Deneysel, en ağırı.' }
+    )
+    foreach ($d in $ownDefs) {
+        $f10 = [ordered]@{}
+        foreach ($k in $own.Keys) { $f10[$k] = $own[$k] }
+        $f10['resolution'] = $d.Res
+        foreach ($k in $d.Rt.Keys) { $f10[$k] = $d.Rt[$k] }
+        $opt = [ordered]@{ frame_rate = '30'; console = $d.Console; shadder_tier = 'auto'; dlss_preset = $(if ($Traits.Rtx -and -not $Traits.Rtx40) { 'K' } else { 'default' })
+            texture_budget = $(if ($Traits.VramGB -gt $d.Room) { 'console' } else { 'tier' }) }
+        foreach ($k in $shTierOpt.Keys) { $opt[$k] = $shTierOpt[$k] }
+        $list += [pscustomobject]@{ Id = $d.Id; Title = $d.Title; Desc = $d.Desc
+            Detail = $common + $d.Desc + " Boyut: $($d.Size). Kare üretimi kapalı, sınır konsoldaki gibi 30 FPS, hareket bulanıklığı kapalı. FPS yetmezse F10'dan yükseltici kipini oyun içinde 'performance' yap: 1080p çizilir, 4K çıkış kalır."
+            Opt = $opt; F10 = $f10 }
+    }
     # Patates dışındakiler onun kıstığı ayarları oyunun kendi değerine döndürür.
     foreach ($p in $list) { if ($p.Id -ne 'potato') { foreach ($k in $drawsDefault.Keys) { if (-not $p.F10.Contains($k)) { $p.F10[$k] = $drawsDefault[$k] } } } }
     # Yeni özellikler: ray tracing kalitesi (Oyna > Ray tracing kalitesi ile aynı tablo), net dokular (mip_bias),
@@ -1468,6 +1503,10 @@ function Get-Presets($Traits) {
         sh6s     = @{ Rt = $null; Opt = [ordered]@{ mip_bias = 'off'; anisotropy16 = '0'; ray_reconstruction = '0' } }
         sh6f     = @{ Rt = $null; Opt = [ordered]@{ mip_bias = 'off'; anisotropy16 = '0'; ray_reconstruction = '0' } }
         sh8      = @{ Rt = $null; Opt = [ordered]@{ mip_bias = 'off'; anisotropy16 = '0'; ray_reconstruction = '0' } }
+        real_s   = @{ Rt = $null; Opt = [ordered]@{ mip_bias = 'auto'; anisotropy16 = '1'; ray_reconstruction = '0' } }
+        real_x   = @{ Rt = $null; Opt = [ordered]@{ mip_bias = 'auto'; anisotropy16 = '1'; ray_reconstruction = '0' } }
+        real_ps5 = @{ Rt = $null; Opt = [ordered]@{ mip_bias = 'auto'; anisotropy16 = '1'; ray_reconstruction = '0' } }
+        real_pro = @{ Rt = $null; Opt = [ordered]@{ mip_bias = 'auto'; anisotropy16 = '1'; ray_reconstruction = '0' } }
         sh16     = @{ Rt = $null; Opt = [ordered]@{ mip_bias = 'off'; anisotropy16 = '0'; ray_reconstruction = '0' } }
     }
     foreach ($p in $list) {
@@ -1508,7 +1547,7 @@ function Resolve-Preset($Preset, $Schema, $F10Cur, $OptCur) {
         if (-not (Test-OptValue $k $v)) { [void]$skipped.Add([pscustomobject]@{ Key = $k; Value = $v; Reason = 'geçersiz' }); continue }
         $old = [string]$OptCur[$k]
         if ($old -ceq $v) { $same++; continue }
-        $label = switch ($k) { 'frame_rate' { 'Kare hızı (paket ayarı)' } 'mip_bias' { 'DLSS / FSR ile net dokular' } 'anisotropy16' { 'Net uzak zemin (16x filtre)' } 'fg_low_latency' { 'Az gecikmeli kare üretimi' } 'ray_reconstruction' { 'DLSS Ray Reconstruction' } 'shadder_tier' { 'Motor: ekran kartı kademesi' } 'card_budget' { 'Motor: ekran kartı bellek sınırı' } 'dlss_preset' { 'DLSS modeli' } default { $k } }
+        $label = switch ($k) { 'frame_rate' { 'Kare hızı (paket ayarı)' } 'mip_bias' { 'DLSS / FSR ile net dokular' } 'anisotropy16' { 'Net uzak zemin (16x filtre)' } 'fg_low_latency' { 'Az gecikmeli kare üretimi' } 'ray_reconstruction' { 'DLSS Ray Reconstruction' } 'shadder_tier' { 'Motor: ekran kartı kademesi' } 'card_budget' { 'Motor: ekran kartı bellek sınırı' } 'dlss_preset' { 'DLSS modeli' } 'texture_budget' { 'Doku bütçesi' } default { $k } }
         [void]$changes.Add([pscustomobject]@{ Kind = 'opt'; Key = $k; Label = $label; Page = 'paket'; Old = $old; New = $v })
     }
     return [pscustomobject]@{ Changes = $changes.ToArray(); Skipped = $skipped.ToArray(); Same = $same }
@@ -2389,6 +2428,9 @@ function Invoke-SelfTest {
         $pot = $presets | Where-Object { $_.Id -eq 'potato' }
         Assert (@($presets | Where-Object { $_.Id -notlike 'sh*' -and $_.Opt['fg_low_latency'] -ne '1' }).Count -eq 0) 'hazir ayarlar az gecikmeli kare uretimini acar (2 tampon)'
         Assert (@($presets | Where-Object { $_.Id -like 'sh*' }).Count -eq 4 -and @($presets | Where-Object { $_.Id -like 'sh*' -and $_.Opt['shadder_tier'] -notin '6gb_smooth', '6gb_max_fps', '8gb_high', '16gb_ultra' }).Count -eq 0) 'the base hazir ayarlari: dort kademe'
+        $realX = $presets | Where-Object { $_.Id -eq 'real_x' }; $realS = $presets | Where-Object { $_.Id -eq 'real_s' }; $realPro = $presets | Where-Object { $_.Id -eq 'real_pro' }
+        Assert ($realX.Opt['console'] -eq 'x' -and $realX.F10['resolution'] -eq '3840x2160' -and $realX.F10['upscaler_mode'] -eq 'quality' -and $realX.F10['deepsurface_quality'] -eq 'default' -and $realX.F10['hair_gpu_memory_budget'] -eq 'default' -and $realX.F10['shadow_particle_shadows'] -eq 'default') 'gercek Series X: 1440p cizim, 4K cikis, ayarlar oyunun kendi degeri'
+        Assert ($realS.Opt['console'] -eq 's' -and $realS.F10['resolution'] -eq '1920x1080' -and $realPro.F10['rt_directional_shadows'] -eq 'high' -and $realX.F10['rt_directional_shadows'] -eq 'default') 'gercek Series S 720p/1080p; RT golge yalniz PS5 Pro'
         Assert ($pot.Opt['ray_reconstruction'] -eq '0' -and $pot.Opt['anisotropy16'] -eq '0' -and $pot.F10['rt_local_shadows'] -eq 'low') 'Patates: Ray Reconstruction ve 16x kapali, RT dusuk'
         # Her hazir ayar motorla eslesmeli: her F10 anahtari semada ve gecerli, her paket ayari gecerli ve motorun okudugu bir ayar.
         foreach ($trx in @(
