@@ -62,32 +62,7 @@ struct Aligned(CONTEXT);
 /// only while its context is read and unwound into a buffer allocated
 /// beforehand (it may hold the heap lock).
 pub fn dump_stacks() {
-    // SAFETY: plain queries and a snapshot of this process's threads.
-    let (me, process, snapshot) = unsafe {
-        (
-            GetCurrentThreadId(),
-            GetCurrentProcessId(),
-            CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0),
-        )
-    };
-    if snapshot == INVALID_HANDLE_VALUE {
-        return;
-    }
-    let mut ids = Vec::new();
-    // SAFETY: zeroed is a valid THREADENTRY32; its size is set before use.
-    let mut entry: THREADENTRY32 = unsafe { std::mem::zeroed() };
-    entry.dwSize = size_of::<THREADENTRY32>() as u32;
-    // SAFETY: `snapshot` is open; `entry` is sized.
-    let mut more = unsafe { Thread32First(snapshot, &mut entry) } != 0;
-    while more {
-        if entry.th32OwnerProcessID == process && entry.th32ThreadID != me {
-            ids.push(entry.th32ThreadID);
-        }
-        // SAFETY: as above.
-        more = unsafe { Thread32Next(snapshot, &mut entry) } != 0;
-    }
-    // SAFETY: we opened it.
-    unsafe { CloseHandle(snapshot) };
+    let ids = threads();
     let mut stderr = std::io::stderr();
     let _ = writeln!(stderr, "larp: stacks of {} threads", ids.len());
     for id in ids {
@@ -115,6 +90,66 @@ pub fn dump_stacks() {
         // SAFETY: we opened it.
         unsafe { CloseHandle(thread) };
     }
+}
+
+/// Every other thread's stack, a line each: id, name, start and the return
+/// addresses from the innermost out. All stacks are read first, one right
+/// after the other, and only then put into words, so they are of nearly the
+/// same moment.
+pub fn stack_lines() -> String {
+    use std::fmt::Write;
+    let mut read = Vec::new();
+    for id in threads() {
+        // SAFETY: opens a thread of our own process.
+        let thread = unsafe {
+            OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, 0, id)
+        };
+        if !thread.is_null() {
+            read.push((id, thread, frames_of(thread).0));
+        }
+    }
+    let mut text = String::new();
+    for (id, thread, frames) in read {
+        let _ = write!(text, "{id} \"{}\" {}", name_of(thread), locate(start_of(thread)));
+        for pc in frames {
+            let _ = write!(text, " | {}", locate(pc as usize));
+        }
+        text.push('\n');
+        // SAFETY: opened above.
+        unsafe { CloseHandle(thread) };
+    }
+    text
+}
+
+/// The process's other threads.
+fn threads() -> Vec<u32> {
+    // SAFETY: plain queries and a snapshot of this process's threads.
+    let (me, process, snapshot) = unsafe {
+        (
+            GetCurrentThreadId(),
+            GetCurrentProcessId(),
+            CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0),
+        )
+    };
+    if snapshot == INVALID_HANDLE_VALUE {
+        return Vec::new();
+    }
+    let mut ids = Vec::new();
+    // SAFETY: zeroed is a valid THREADENTRY32; its size is set before use.
+    let mut entry: THREADENTRY32 = unsafe { std::mem::zeroed() };
+    entry.dwSize = size_of::<THREADENTRY32>() as u32;
+    // SAFETY: `snapshot` is open; `entry` is sized.
+    let mut more = unsafe { Thread32First(snapshot, &mut entry) } != 0;
+    while more {
+        if entry.th32OwnerProcessID == process && entry.th32ThreadID != me {
+            ids.push(entry.th32ThreadID);
+        }
+        // SAFETY: as above.
+        more = unsafe { Thread32Next(snapshot, &mut entry) } != 0;
+    }
+    // SAFETY: we opened it.
+    unsafe { CloseHandle(snapshot) };
+    ids
 }
 
 /// The thread's frames and its current and base scheduling priority (0-31).

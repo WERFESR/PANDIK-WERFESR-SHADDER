@@ -143,6 +143,7 @@ mod texlevels;
 mod texture;
 mod titleviews;
 mod planes;
+pub mod hitchstacks;
 mod stall;
 pub mod streamed;
 pub mod tablefill;

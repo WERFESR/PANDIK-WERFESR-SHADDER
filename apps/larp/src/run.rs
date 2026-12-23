@@ -274,6 +274,7 @@ pub fn run(
     larp_hle::runtime::protect_working_set();
     // Every thread's stack when the title stops for good (the stall observer).
     larp_hle::modules::d3d12x::stacks_at_stall(larp_loader::dump_stacks);
+    larp_gpu::hitchstacks::dump_with(larp_loader::stack_lines);
     #[cfg(feature = "diagnostics")]
     diagnostics();
     // Check recording-task order code BEFORE `subrender::recording_threads` patches it.
