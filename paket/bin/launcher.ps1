@@ -11,7 +11,7 @@ param(
     [string]$PackageRoot
 )
 $ErrorActionPreference = 'Stop'
-$script:LauncherVersion = '2.4'
+$script:LauncherVersion = '2.5'
 
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Xaml
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
@@ -560,7 +560,7 @@ function Join-Keys($arr) { return (@($arr) -join ', ') }
 $script:OptDefaults = [ordered]@{
     frame_rate = '60'; stream_budget = 'tier'; mouse_keyboard = '1'; mouse_sensitivity = 'default'
     mouse_invert_y = '0'; tr_patch_update = '1'; werfesr_menu = '1'; cache_dir = 'default'; fullscreen = '1'
-    button_prompts = 'auto'; rt_sun_shadow_floor = '1'; range_allocator_fix = '1'; title_watchdog = '1'; mip_bias = 'off'; coop = 'off'; mfg_unlocker = '0'; console = 's'; anisotropy16 = '0'; ray_reconstruction = '0'; fg_low_latency = '0'; fast_inflate = '0'; cold_skip = '0'; short_pipeline_wait = '0'; dlss_preset = 'default'; recording_threads = 'default'; skip_intro = '0'; keep_world_load = '0'; quad_prewarm = '0'; pipeline_frame_wait = '0'; audio_lock = '0'; fast_first_compile = '0'; cvv = '0'; no_tearing = '0'; dxcache_warm = '0'; dlss_int8 = '0'; vram_pack = '0'; copy_slab_reuse = '0'; rt_compact = '0'; visual_fixes = '0'; neural_rendering = '0'; neural_rendering_scale = '0.5'; drawn_preload_low_ram = '0'; ram_protect = '0'; achievements = '0'; detailed_logs = '0'; stability_guards = '0'; ram_v115 = '0'; ram_lean = '0'; ram_prefetch = '0'; window_fence = '0'; hair_snapshot = '0'; xess_free_base = '0'; memory_saver = '0'; grow_counts_copies = '0'; trim_list_buffers = '0'; fps_cap_keep = '0'; discord = '0'; discord_app_id = ''; inflate_cache = '0'; dstorage_staging = 'default'
+    button_prompts = 'auto'; rt_sun_shadow_floor = '1'; range_allocator_fix = '1'; title_watchdog = '1'; mip_bias = 'off'; coop = 'off'; mfg_unlocker = '0'; console = 's'; anisotropy16 = '0'; ray_reconstruction = '0'; fg_low_latency = '0'; fast_inflate = '0'; cold_skip = '0'; short_pipeline_wait = '0'; dlss_preset = 'default'; recording_threads = 'default'; skip_intro = '0'; keep_world_load = '0'; quad_prewarm = '0'; pipeline_frame_wait = '0'; audio_lock = '0'; fast_first_compile = '0'; cvv = '0'; no_tearing = '0'; dxcache_warm = '0'; dlss_int8 = '0'; vram_pack = '0'; copy_slab_reuse = '0'; rt_compact = '0'; visual_fixes = '0'; neural_rendering = '0'; neural_rendering_scale = '0.5'; drawn_preload_low_ram = '0'; ram_protect = '0'; achievements = '0'; detailed_logs = '0'; stability_guards = '0'; ram_v115 = '0'; ram_lean = '0'; ram_prefetch = '0'; window_fence = '0'; hair_snapshot = '0'; gpu_times = '0'; xess_free_base = '0'; memory_saver = '0'; grow_counts_copies = '0'; trim_list_buffers = '0'; fps_cap_keep = '0'; discord = '0'; discord_app_id = ''; inflate_cache = '0'; dstorage_staging = 'default'
     shadder_tier = 'auto'; card_budget = 'tier'; kept_mips_mb = 'tier'; arena_keep_mb = 'tier'; anisotropy = 'tier'; rt_minimize_memory = 'tier'; rt_positions_mb = 'tier'; rt_fast_trace = 'tier'; dstorage_cache_gb = 'default'; fma_split = '1'; hair_tile_shadows = '1'; weather_fix = '1'; lazy_pipelines = '0'; parachute_guard = '1'; async_compute = '1'; perf_overlay_start = '0'; hide_pipeline_banner = '0'; gpu_crash_diag = '0'; above_normal_priority = '1'; vsync = '0'; fg_fps_cap = 'off'; ultrawide = 'auto'
 }
 
@@ -822,6 +822,7 @@ $script:PerfOptDefs = @(
     @{ Key = 'ram_prefetch'; Title = 'Diske atılan belleği önceden geri yükle'; Text = 'RAM sıkışınca Windows oyunun belleğinin bir kısmını sayfa dosyasına yazar; oyun onu geri isteyince diski bekler ve takılır (sayfa dosyası HDD''deyse yarım-bir buçuk saniye). Açıkken bu bellek, 1 GB''tan fazla boş RAM varken arka planda önceden geri okunur. Görüntü ve oyunun belleği değişmez. Deneysel (LARP_RAM_PREFETCH).' }
     @{ Key = 'ram_v115'; Title = 'RAM tasarrufu (SHADDER v11.5)'; Text = 'Oyunun 6 GB''lık bellek blokları peşin değil kullanıldıkça ayrılır (Windows''un bellek yetmedi hatasını önler) ve açılmış veri tamponu 192 MB yerine 48 MB olur. 16 GB RAM için (LARP_XMEM_LAZY_COMMIT).' }
     @{ Key = 'detailed_logs'; Title = 'Ayrıntılı loglar (takılma avı)'; Text = 'Oyun açıkken saniyede bir boş RAM, diskten geri okunan bellek, disk, işlemci, ekran kartı ve en çok kaynak kullanan programları ayrı dosyalara yazar (logs\izleme). Oyundan sonra her takılmayı o saniyede PC''nin ne yaptığıyla eşleştirip rapor.txt yazar. Düşük öncelikte çalışır.' }
+    @{ Key = 'gpu_times'; Title = 'Ekran kartı süre ölçümü (FPS avı)'; Text = 'Ekran kartının her karede hangi işe kaç milisaniye harcadığını 5 saniyede bir loga yazar (LARP_CARD_TIMES). FPS''i neyin düşürdüğünü bulmak içindir. Açıkken FPS biraz düşer, ölçümden sonra kapat.' }
     @{ Key = 'achievements'; Title = 'Başarımları kaydet'; Text = 'Oyun bir başarım kazandığında Xbox''a gönderdiği kaydı yakalar ve Başarımlar sayfasına yazar (data\7952987A\basarimlar.txt). Oyunun gönderdiği hiçbir şey değiştirilmez (LARP_ACHIEVEMENTS).' }
     @{ Key = 'ram_protect'; Title = 'Oyunun RAM''ini koru (arka planda program açıkken)'; Text = 'RAM dolunca Windows önce oyunun belleğini diske atıyordu; oyun o belleği geri beklerken yarım saniyelik, bazen saniyelerce donmalar oluyordu. Açıkken oyunun RAM''deki belleğine bir taban konur (RAM''in %45''i, 2-8 GB): sıkışınca Windows önce arka planda bekleyen programların (tarayıcı, Discord) belleğini diske atar. Programları kapatmana gerek kalmaz; onlara dönünce bir an geç açılabilirler (LARP_WORKING_SET_MIN_MB). Deneysel: etkisi henüz ölçümle kanıtlanmadı.' }
     @{ Key = 'drawn_preload_low_ram'; Title = 'RAM azken de oyun içi takılmayı önle'; Text = 'Dünyada daha önce çizilen ~4.000 pipeline, boş RAM 2 GB''ın altında olsa da oyun başlarken hazırlanır (yalnızca sayfa dosyasında 2 GB yer şartı kalır). Kapalıyken boş RAM azsa bu adım atlanıyor, o pipeline''lar oyun içinde ilk görüldükleri anda yapılıp takılma yapıyordu (bir ölçümde 946 MB boş RAM: 229 takılma, 46 saniye). Bellek yine aynı kadar kullanılır, sadece önceden (LARP_PRELOAD_DRAWN_PHYS_MB). Arka planda çok program açık oynayanlar için.' }
@@ -878,6 +879,7 @@ function Test-OptValue([string]$Key, [string]$Value) {
         'ram_protect' { return $Value -in '0', '1' }
         'achievements' { return $Value -in '0', '1' }
         'detailed_logs' { return $Value -in '0', '1' }
+        'gpu_times' { return $Value -in '0', '1' }
         'stability_guards' { return $Value -in '0', '1' }
         'ram_v115' { return $Value -in '0', '1' }
         'ram_lean' { return $Value -in '0', '1' }
