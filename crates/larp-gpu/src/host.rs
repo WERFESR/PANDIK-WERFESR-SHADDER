@@ -10578,6 +10578,7 @@ impl Host {
             fail(format_args!("the tile mappings' fence could not be signalled on the graphics queue ({e})"));
         }
         self.tiles_sent.store(value, Ordering::Relaxed);
+        crate::cardzones::behind(crate::queues::GRAPHICS, crate::cardzones::WAIT_MAPPED);
     }
 
     /// The copy queue runs nothing sent to it from here on before the
@@ -10604,6 +10605,7 @@ impl Host {
         if let Err(e) = unsafe { self.copy_queue.Wait(&self.tiles_fence, value) } {
             fail(format_args!("the copy queue could not be told to wait for the tile mappings ({e})"));
         }
+        crate::cardzones::behind(crate::queues::GRAPHICS, crate::cardzones::WAIT_TILES);
         crate::pieces::copies_waited();
     }
 

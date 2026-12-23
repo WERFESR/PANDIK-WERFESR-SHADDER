@@ -7,10 +7,18 @@
 //!
 //! How: every [`EVERY`] the process's private committed pages are looked at (`QueryWorkingSetEx`, about
 //! 0.03 us a page). A page seen in RAM before and gone now is handed to `PrefetchVirtualMemory`, which
-//! reads it from the page file in large parallel reads. It lands on the standby list: not in the working
-//! set, still counted as available, so nothing is pinned and Windows may take it back. Each loss is
-//! read back once; the page counts again only after the game has used it. Pages never used are left
-//! alone. No byte of the game's memory is changed.
+//! reads it from the page file onto the standby list. In the world, with [`KEEP_FLOOR`] of RAM free, it
+//! is then taken into the working set. On the standby list alone it was dropped again within a minute
+//! and nobody read it back a second time: the graphics driver's records of pipelines not drawn yet, met
+//! by a list thread at the first draw, 10 ms a page, with one lock held against all the others (freezes
+//! of 0.2 to 1 s, 2026-12-23). Nothing is pinned. Pages never used are left alone. No byte of the
+//! game's memory is changed.
+//!
+//! The reads are small ([`BATCH`]) with pauses between them: 17 MB asked for at once kept a hard disk's
+//! queue at 125 for 4.5 s, and the game's own page faults waited behind them.
+//!
+//! The pages of the driver's shader cache used up to its trim (`larp_gpu::drivercache`) are looked
+//! after the same way from the world on, behind the game's own memory.
 //!
 //! `LARP_RAM_PREFETCH=report` only logs what was lost.
 
@@ -21,6 +29,7 @@ use windows_sys::Win32::System::Memory::{
     MEM_COMMIT, MEM_PRIVATE, MEMORY_BASIC_INFORMATION, PAGE_GUARD, PAGE_NOACCESS, PrefetchVirtualMemory, VirtualQuery,
     WIN32_MEMORY_RANGE_ENTRY,
 };
+use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
 use windows_sys::Win32::System::ProcessStatus::{K32QueryWorkingSetEx, PSAPI_WORKING_SET_EX_INFORMATION};
 use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_LOWEST};
@@ -28,6 +37,13 @@ use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetCurrentThread,
 const EVERY: Duration = Duration::from_secs(4);
 /// Nothing is read back with less available RAM than this: it would push other pages out.
 const FLOOR: u64 = 1 << 30;
+/// With less available RAM than this, what was read back stays on the standby list.
+const KEEP_FLOOR: u64 = 3 << 29;
+/// The most pages, and separate runs of pages, asked of Windows in one call.
+const BATCH: usize = 64;
+const BATCH_RUNS: usize = 8;
+/// The most time one pass spends waiting for a disk.
+const PASS_DISK: Duration = Duration::from_secs(1);
 /// At most this much is read back in one pass, in at most [`PASS_TIME`]; the rest waits for the next.
 const PASS_BYTES: usize = 256 << 20;
 const PASS_TIME: Duration = Duration::from_secs(4);
@@ -154,10 +170,43 @@ fn available() -> u64 {
     }
 }
 
+/// `pages` in parts of at most [`BATCH`] pages and [`BATCH_RUNS`] runs, in order.
+fn batches(pages: &Bits) -> Vec<Bits> {
+    let mut out: Vec<Bits> = Vec::new();
+    let (mut n, mut parts, mut last) = (0, 0, usize::MAX);
+    for page in (0..CHUNK_PAGES).filter(|p| pages[p / 64] >> (p % 64) & 1 != 0) {
+        let new_run = last.wrapping_add(1) != page;
+        if out.is_empty() || n == BATCH || (new_run && parts == BATCH_RUNS) {
+            out.push(Bits::default());
+            (n, parts) = (0, 0);
+        }
+        parts += usize::from(new_run || n == 0);
+        n += 1;
+        last = page;
+        if let Some(bits) = out.last_mut() {
+            bits[page / 64] |= 1 << (page % 64);
+        }
+    }
+    out
+}
+
+/// Takes pages in RAM into the working set by reading one byte of each. The system does the reading: a
+/// page released in the meantime makes the call fail, no fault.
+fn take_in(chunk: usize, pages: &Bits) {
+    let base = chunk * CHUNK;
+    for page in (0..CHUNK_PAGES).filter(|p| pages[p / 64] >> (p % 64) & 1 != 0) {
+        let (mut byte, mut read) = (0u8, 0usize);
+        // SAFETY: our own process; one byte is written to a local of ours.
+        unsafe {
+            ReadProcessMemory(GetCurrentProcess(), (base + page * PAGE) as *const _, (&raw mut byte).cast(), 1, &mut read);
+        }
+    }
+}
+
 /// Reads the pages back into RAM; whether Windows took the request.
-fn prefetch(lost: &Lost) -> bool {
-    let base = lost.chunk * CHUNK;
-    let ranges: Vec<_> = runs(&lost.pages)
+fn prefetch(chunk: usize, pages: &Bits) -> bool {
+    let base = chunk * CHUNK;
+    let ranges: Vec<_> = runs(pages)
         .into_iter()
         .map(|(page, n)| WIN32_MEMORY_RANGE_ENTRY { VirtualAddress: (base + page * PAGE) as *mut _, NumberOfBytes: n * PAGE })
         .collect();
@@ -171,36 +220,47 @@ struct Sums {
     lost: usize,
     back: usize,
     slow: usize,
+    kept: usize,
     refused: usize,
     took: Duration,
     longest: Duration,
 }
 
-/// Reads `lost` back within the pass's limits while `room` holds.
-fn read_back(now: &mut Seen, lost: &[Lost], sums: &mut Sums, room: impl Fn() -> bool) {
+/// Reads `lost` back within the pass's limits while `room` holds, and into the working set while
+/// `keep` does.
+fn read_back(now: &mut Seen, lost: &[Lost], sums: &mut Sums, room: impl Fn() -> bool, keep: impl Fn() -> bool) {
     let began = Instant::now();
-    let mut bytes = 0;
+    let (mut bytes, mut disk) = (0, Duration::ZERO);
     for one in lost {
-        if bytes >= PASS_BYTES || began.elapsed() >= PASS_TIME || !room() {
-            return;
-        }
-        let size = count(&one.pages) * PAGE;
-        let start = Instant::now();
-        let ok = prefetch(one);
-        let took = start.elapsed();
-        now.read_back(one);
-        bytes += size;
-        sums.took += took;
-        sums.longest = sums.longest.max(took);
-        if ok {
-            sums.back += size;
-        } else {
-            sums.refused += size;
-        }
-        if took >= FROM_DISK {
-            sums.slow += size;
-            // Leave the disk to the game's own reads half of the time.
-            std::thread::sleep(took.min(Duration::from_millis(250)));
+        let keep = keep();
+        for pages in batches(&one.pages) {
+            if bytes >= PASS_BYTES || disk >= PASS_DISK || began.elapsed() >= PASS_TIME || !room() {
+                return;
+            }
+            let part = Lost { chunk: one.chunk, pages };
+            let size = count(&pages) * PAGE;
+            let start = Instant::now();
+            let ok = prefetch(part.chunk, &pages);
+            if ok && keep {
+                take_in(part.chunk, &pages);
+                sums.kept += size;
+            }
+            let took = start.elapsed();
+            now.read_back(&part);
+            bytes += size;
+            sums.took += took;
+            sums.longest = sums.longest.max(took);
+            if ok {
+                sums.back += size;
+            } else {
+                sums.refused += size;
+            }
+            if took >= FROM_DISK {
+                sums.slow += size;
+                disk += took;
+                // Leave the disk to the game's own reads half of the time.
+                std::thread::sleep(took.min(Duration::from_millis(250)));
+            }
         }
     }
 }
@@ -226,18 +286,32 @@ fn run(load: bool) {
     // SAFETY: the calling thread's own pseudo-handle.
     unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST) };
     let mut seen = Seen::default();
+    // The driver's shader cache: the chunks of 2 MiB in which it was used.
+    let mut cache: Vec<usize> = Vec::new();
     loop {
         std::thread::sleep(EVERY);
+        let world = crate::vehicle::in_world();
+        if world && load && cache.is_empty() && let Some(used) = larp_gpu::driver_cache_used() {
+            for (chunk, pages) in used {
+                let bits = seen.0.entry(chunk).or_default();
+                (0..WORDS).for_each(|i| bits[i] |= pages[i]);
+                cache.push(chunk);
+            }
+        }
         let start = Instant::now();
         let (mut now, mut lost, mut sums) = (Seen::default(), Vec::new(), Sums::default());
         for (from, to) in regions() {
             scan(from, to, &seen, &mut now, &mut lost);
         }
+        // Behind the game's own memory: `read_back` goes in this order.
+        for &chunk in &cache {
+            scan(chunk * CHUNK, (chunk + 1) * CHUNK, &seen, &mut now, &mut lost);
+        }
         let look = start.elapsed();
         sums.lost = lost.iter().map(|l| count(&l.pages) * PAGE).sum();
         let free = available();
         if load {
-            read_back(&mut now, &lost, &mut sums, || available() >= FLOOR);
+            read_back(&mut now, &lost, &mut sums, || available() >= FLOOR, || world && available() >= KEEP_FLOOR);
         } else {
             lost.iter().for_each(|l| now.read_back(l));
         }
@@ -248,6 +322,7 @@ fn run(load: bool) {
                 lost_mb = sums.lost >> 20,
                 read_back_mb = sums.back >> 20,
                 from_disk_mb = sums.slow >> 20,
+                kept_mb = sums.kept >> 20,
                 refused_mb = sums.refused >> 20,
                 read_ms = sums.took.as_millis() as u64,
                 longest_ms = sums.longest.as_millis() as u64,
@@ -276,6 +351,41 @@ mod tests {
     fn off_unless_asked() {
         assert_eq!([None, Some(""), Some("0"), Some("off"), Some("x")].map(asked), [None; 5]);
         assert_eq!([Some(" 1 "), Some("on"), Some("Report")].map(asked), [Some(true), Some(true), Some(false)]);
+    }
+
+    /// `len` bytes from `start`, by chunk.
+    fn chunks_of(start: usize, len: usize) -> Vec<Lost> {
+        let mut out: Vec<Lost> = Vec::new();
+        for at in (start..start + len).step_by(PAGE) {
+            let (chunk, page) = (at / CHUNK, at % CHUNK / PAGE);
+            if out.last().is_none_or(|l| l.chunk != chunk) {
+                out.push(Lost { chunk, pages: Bits::default() });
+            }
+            if let Some(l) = out.last_mut() {
+                l.pages[page / 64] |= 1 << (page % 64);
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn a_batch_is_small_and_no_page_is_left_out_or_asked_twice() {
+        assert!(batches(&Bits::default()).is_empty());
+        assert_eq!(batches(&ALL).len(), CHUNK_PAGES / BATCH);
+        // Every other page: runs of one.
+        let holes = [0x5555_5555_5555_5555; WORDS];
+        assert_eq!(batches(&holes).len(), CHUNK_PAGES / 2 / BATCH_RUNS);
+        for pages in [ALL, holes, bits(&[0, 5, 6, 7, 300, 511])] {
+            let mut all = Bits::default();
+            for b in batches(&pages) {
+                assert!(count(&b) <= BATCH && runs(&b).len() <= BATCH_RUNS);
+                for i in 0..WORDS {
+                    assert_eq!(all[i] & b[i], 0);
+                    all[i] |= b[i];
+                }
+            }
+            assert_eq!(all, pages);
+        }
     }
 
     #[test]
@@ -330,17 +440,30 @@ mod tests {
             scan(start, end, &first, &mut second, &mut lost);
             assert_eq!(lost.iter().map(|l| count(&l.pages) * PAGE).sum::<usize>(), used, "only the used half");
             let mut sums = Sums::default();
-            read_back(&mut second, &lost, &mut sums, || false);
+            read_back(&mut second, &lost, &mut sums, || false, || false);
             assert_eq!(sums.back, 0, "no room, nothing read");
-            read_back(&mut second, &lost, &mut sums, || true);
-            assert_eq!((sums.back, sums.refused), (used, 0));
+            read_back(&mut second, &lost, &mut sums, || true, || false);
+            assert_eq!((sums.back, sums.kept, sums.refused), (used, 0, 0));
             let (mut third, mut lost) = (Seen::default(), Vec::new());
             scan(start, end, &second, &mut third, &mut lost);
             assert!(lost.is_empty(), "read back once");
+            // Kept: in the working set again without a touch of ours.
+            let resident = || {
+                let (mut now, mut lost) = (Seen::default(), Vec::new());
+                scan(start, end, &Seen::default(), &mut now, &mut lost);
+                now.0.values().map(count).sum::<usize>() * PAGE
+            };
+            assert_eq!(resident(), 0);
+            for one in chunks_of(start, used) {
+                assert!(prefetch(one.chunk, &one.pages));
+                take_in(one.chunk, &one.pages);
+            }
+            assert_eq!(resident(), used);
             assert!(std::slice::from_raw_parts(p, used).iter().all(|&b| b == 0xa5));
             assert_ne!(VirtualFree(p.cast(), 0, MEM_RELEASE), 0);
             // Released memory: refused or passed over, no fault.
-            prefetch(&Lost { chunk: start / CHUNK + 1, pages: ALL });
+            prefetch(start / CHUNK + 1, &ALL);
+            take_in(start / CHUNK + 1, &ALL);
         }
     }
 }

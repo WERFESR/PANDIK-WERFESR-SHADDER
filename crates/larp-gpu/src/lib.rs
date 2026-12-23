@@ -83,6 +83,7 @@ pub mod descriptor;
 pub mod device;
 mod draw;
 mod drivercache;
+pub use drivercache::driver_cache_used;
 pub mod dxgi;
 pub mod fence;
 pub mod frame;

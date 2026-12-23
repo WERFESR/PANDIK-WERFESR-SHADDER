@@ -221,6 +221,9 @@ fn run(every: u64, trim: bool) {
         let mut skipped = 0;
         if trim && !fresh.is_empty() {
             for &view in &fresh {
+                if look == 1 && std::env::var("LARP_RAM_PREFETCH").is_ok_and(|v| v.trim() == "1") {
+                    note_used(view);
+                }
                 let missed = take_out(view);
                 skipped += missed;
                 if missed == 0 {
@@ -251,6 +254,64 @@ fn run(every: u64, trim: bool) {
             skipped,
             t0.elapsed().as_millis(),
         );
+    }
+}
+
+/// Pages of the driver's cache in RAM right before the first trim, by 2 MiB of address space: what the
+/// start's pipelines used of it (a slow device creation's reads were taken out as they came).
+static USED: std::sync::Mutex<Vec<(usize, [u64; 8])>> = std::sync::Mutex::new(Vec::new());
+
+/// Those pages, once; none unless asked for (`LARP_RAM_PREFETCH=1`) and already trimmed.
+pub fn driver_cache_used() -> Option<Vec<(usize, [u64; 8])>> {
+    let mut used = USED.lock().unwrap_or_else(|e| e.into_inner());
+    (!used.is_empty()).then(|| std::mem::take(&mut *used))
+}
+
+/// The most of the cache worth looking after.
+const USED_MOST: usize = 1 << 30;
+
+fn note_used(view: &CacheView) {
+    use windows_sys::Win32::System::ProcessStatus::{K32QueryWorkingSetEx, PSAPI_WORKING_SET_EX_INFORMATION};
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+    const CHUNK: usize = 512 * PAGE;
+    let t0 = Instant::now();
+    // SAFETY: plain integers; all zero is a valid value.
+    let mut info: [PSAPI_WORKING_SET_EX_INFORMATION; 512] = unsafe { std::mem::zeroed() };
+    let (mut found, mut pages) = (Vec::new(), 0usize);
+    let (mut at, end) = (view.base, view.base + view.len);
+    while at < end {
+        let stop = end.min((at / CHUNK + 1) * CHUNK);
+        let n = (stop - at) / PAGE;
+        for (i, one) in info[..n].iter_mut().enumerate() {
+            one.VirtualAddress = (at + i * PAGE) as *mut _;
+            one.VirtualAttributes.Flags = 0;
+        }
+        let bytes = (n * size_of::<PSAPI_WORKING_SET_EX_INFORMATION>()) as u32;
+        // SAFETY: our own process and an array of the length given; no address in it is dereferenced.
+        if unsafe { K32QueryWorkingSetEx(GetCurrentProcess(), info.as_mut_ptr().cast(), bytes) } != 0 {
+            let mut bits = [0u64; 8];
+            for one in &info[..n] {
+                let page = one.VirtualAddress as usize % CHUNK / PAGE;
+                // SAFETY: the call filled the flags; bit 0 is `Valid`.
+                bits[page / 64] |= ((unsafe { one.VirtualAttributes.Flags } & 1) as u64) << (page % 64);
+            }
+            let set: usize = bits.iter().map(|w| w.count_ones() as usize).sum();
+            if set != 0 {
+                pages += set;
+                found.push((at / CHUNK, bits));
+            }
+        }
+        at = stop;
+    }
+    let looked_after = pages * PAGE <= USED_MOST;
+    tracing::info!(
+        used_mb = pages * PAGE >> 20,
+        looked_after,
+        ms = t0.elapsed().as_millis() as u64,
+        "driver shader cache: used by the start's pipelines, read back in the world while RAM is free (LARP_RAM_PREFETCH)"
+    );
+    if looked_after {
+        USED.lock().unwrap_or_else(|e| e.into_inner()).append(&mut found);
     }
 }
 

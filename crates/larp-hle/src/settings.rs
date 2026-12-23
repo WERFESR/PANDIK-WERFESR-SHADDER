@@ -912,6 +912,9 @@ pub unsafe fn applying(block: *mut u8) {
     // SAFETY: the caller's block, writable.
     unsafe { ui_layout(block, first) };
     if first {
+        // SAFETY: the caller's block of `BLOCK_SIZE` bytes; the byte of `vrs_enabled`.
+        let vrs = unsafe { block.cast::<u8>().add(0x619).read() };
+        println!("settings       variable-rate shading in the title's settings: {vrs}");
         println!(
             "settings       the title's first settings apply: {}",
             if ours.is_empty() {
