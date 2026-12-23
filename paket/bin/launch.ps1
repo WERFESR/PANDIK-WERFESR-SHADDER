@@ -86,7 +86,7 @@ if ($opt['console'] -notin 's', 'x') { throw "${ini}: console is s or x, not $($
 foreach ($k in 'skip_intro', 'keep_world_load', 'quad_prewarm', 'pipeline_frame_wait', 'audio_lock', 'fast_first_compile', 'cvv', 'no_tearing', 'inflate_cache', 'dxcache_warm', 'memory_saver', 'grow_counts_copies', 'trim_list_buffers', 'fps_cap_keep', 'vram_pack', 'copy_slab_reuse', 'rt_compact', 'visual_fixes', 'neural_rendering', 'drawn_preload_low_ram', 'ram_protect', 'achievements', 'detailed_logs', 'stability_guards', 'ram_v115', 'ram_lean', 'ram_prefetch', 'window_fence', 'hair_snapshot', 'gpu_times', 'xess_free_base', 'dlss_int8', 'discord') { if ($opt[$k] -notin '0', '1') { throw "${ini}: $k is 0 or 1, not $($opt[$k])" } }
 if ($opt['neural_rendering_scale'] -notin '1', '0.75', '0.5', '0.25') { throw "${ini}: neural_rendering_scale is 1, 0.75, 0.5 or 0.25, not $($opt['neural_rendering_scale'])" }
 if ($opt['dstorage_staging'] -notin 'default', '64', '128', '256') { throw "${ini}: dstorage_staging is default, 64, 128 or 256, not $($opt['dstorage_staging'])" }
-if ($opt['recording_threads'] -notin 'default', 'auto', '6', '7', '8') { throw "${ini}: recording_threads is default, auto, 6, 7 or 8, not $($opt['recording_threads'])" }
+if ($opt['recording_threads'] -notin 'default', 'auto', '5', '6', '7', '8') { throw "${ini}: recording_threads is default, auto, 5, 6, 7 or 8, not $($opt['recording_threads'])" }
 if ($opt['dlss_preset'] -notin 'default', 'K', 'M') { throw "${ini}: dlss_preset is default, K or M, not $($opt['dlss_preset'])" }
 if ($opt['mip_bias'] -notin 'off', 'auto', 'auto-soft') { throw "${ini}: mip_bias is off, auto or auto-soft, not $($opt['mip_bias'])" }
 foreach ($k in 'rt_sun_shadow_floor', 'range_allocator_fix', 'title_watchdog', 'mfg_unlocker', 'anisotropy16', 'ray_reconstruction', 'fg_low_latency', 'fast_inflate', 'cold_skip', 'short_pipeline_wait') { if ($opt[$k] -notin '0', '1') { throw "${ini}: $k is 0 or 1, not $($opt[$k])" } }
@@ -140,7 +140,8 @@ if ($opt['dlss_preset'] -ne 'default') { $env:LARP_DLSS_PRESET = $opt['dlss_pres
 # recording_threads: the title's command recording threads (LARP_SUBRENDER_WORKERS; larp adds up to 8 to its 5).
 # auto: half the logical processors, 6 to 8, as VODKA 0.7.3 does (6 on 6-core/12-thread CPUs: fewer threads
 # fighting for the cores on CPU-bound PCs; its test: +4.4% heavy-scene FPS, -14% p99 frame time together with
-# its other scheduling changes). default: larp's 8.
+# its other scheduling changes). default: half the logical processors, 5 to 8. 5: the title's own count, the only
+# one that leaves its async compute on (the engine turns it off for 6 and more: compute then runs between the draws).
 if ($opt['recording_threads'] -eq 'auto') { $env:LARP_SUBRENDER_WORKERS = [string][Math]::Min(8, [Math]::Max(6, [int][Math]::Floor([Environment]::ProcessorCount / 2))) }
 elseif ($opt['recording_threads'] -ne 'default') { $env:LARP_SUBRENDER_WORKERS = $opt['recording_threads'] }
 # Performance and stutter switches the engine reads, off unless options.ini turns them on (launcher: Ayarlar >

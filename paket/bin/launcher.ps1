@@ -859,7 +859,7 @@ function Test-OptValue([string]$Key, [string]$Value) {
         'title_watchdog' { return $Value -in '0', '1' }
         'mip_bias' { return $Value -in 'off', 'auto', 'auto-soft' }
         'dlss_preset' { return $Value -cin 'default', 'K', 'M' }
-        'recording_threads' { return $Value -cin 'default', 'auto', '6', '7', '8' }
+        'recording_threads' { return $Value -cin 'default', 'auto', '5', '6', '7', '8' }
         'skip_intro' { return $Value -in '0', '1' }
         'keep_world_load' { return $Value -in '0', '1' }
         'quad_prewarm' { return $Value -in '0', '1' }
@@ -2605,7 +2605,7 @@ function Invoke-SelfTest {
         Assert $script:HasRuntimes 'calisma.ps1 yuklu'
         Assert ((Test-OptValue 'fast_inflate' '1') -and (Test-OptValue 'cold_skip' '0') -and -not (Test-OptValue 'cold_skip' 'on')) 'ayar: fast_inflate, cold_skip 0/1'
         Assert ((@($script:PerfOptDefs | Where-Object { -not ((Test-OptValue $_.Key '1') -and (Test-OptValue $_.Key '0') -and -not (Test-OptValue $_.Key '2')) }).Count -eq 0) -and (Test-OptValue 'dstorage_staging' '128') -and -not (Test-OptValue 'dstorage_staging' '100')) 'ayar: performans anahtarlari 0/1, dstorage_staging'
-        Assert ((Test-OptValue 'recording_threads' 'auto') -and (Test-OptValue 'recording_threads' '6') -and -not (Test-OptValue 'recording_threads' '5') -and -not (Test-OptValue 'recording_threads' 'AUTO')) 'ayar: recording_threads default/auto/6-8'
+        Assert ((Test-OptValue 'recording_threads' 'auto') -and (Test-OptValue 'recording_threads' '6') -and (Test-OptValue 'recording_threads' '5') -and -not (Test-OptValue 'recording_threads' '4') -and -not (Test-OptValue 'recording_threads' 'AUTO')) 'ayar: recording_threads default/auto/5-8'
         Assert ((Test-OptValue 'dlss_preset' 'K') -and (Test-OptValue 'dlss_preset' 'default') -and -not (Test-OptValue 'dlss_preset' 'k') -and -not (Test-OptValue 'dlss_preset' 'X')) 'ayar: dlss_preset default/K/M'
         Assert ((Test-OptValue 'short_pipeline_wait' '1') -and -not (Test-OptValue 'short_pipeline_wait' '2')) 'ayar: short_pipeline_wait 0/1'
         Assert ((Test-OptValue 'fg_low_latency' '1') -and -not (Test-OptValue 'fg_low_latency' '2')) 'ayar: fg_low_latency 0/1'
@@ -3461,7 +3461,7 @@ $script:MainXaml = @'
                     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                     <StackPanel VerticalAlignment="Center" Margin="0,0,20,0">
                       <TextBlock Text="Çizim kayıt iş parçacıkları" FontSize="14" FontWeight="SemiBold"/>
-                      <TextBlock Style="{StaticResource Dim}" Text="Oyunun çizim komutlarını kaydeden iş parçacığı sayısı. Otomatik: işlemcinin yarısı (6 çekirdek / 12 iş parçacığında 6), VODKA 0.7.3 gibi; işlemcide tıkanan PC'lerde iş parçacıkları birbirini daha az bekler. Varsayılan: larp'ın 8'i."/>
+                      <TextBlock Style="{StaticResource Dim}" Text="Oyunun çizim komutlarını kaydeden iş parçacığı sayısı. Otomatik: işlemcinin yarısı (6 çekirdek / 12 iş parçacığında 6), VODKA 0.7.3 gibi; işlemcide tıkanan PC'lerde iş parçacıkları birbirini daha az bekler. Varsayılan: işlemcinin yarısı, 5 ile 8 arası. 5 (deneme): oyunun kendi sayısı; asenkron hesaplama yalnız bununla açık kalır (6 ve üstünde motor kapatır), kart hesaplamayı çizimle aynı anda yapabilir ama işlemciye bir iş parçacığı az düşer."/>
                     </StackPanel>
                     <ComboBox x:Name="OptRecThreads" Grid.Column="1" Width="220" VerticalAlignment="Center"/>
                   </Grid>
@@ -4754,7 +4754,7 @@ function Sync-Options {
         }
         [void](Select-ComboValue $u.OptDlssPreset ([string]$o['dlss_preset']))
         if ($u.OptRecThreads.Items.Count -eq 0) {
-            foreach ($p in @(@('default', ('Varsayılan ({0})' -f [Math]::Min(8, [Math]::Max(5, [int][Math]::Floor([Environment]::ProcessorCount / 2))))), @('auto', ('Otomatik ({0})' -f [Math]::Min(8, [Math]::Max(6, [int][Math]::Floor([Environment]::ProcessorCount / 2))))), @('6', '6'), @('7', '7'), @('8', '8'))) {
+            foreach ($p in @(@('default', ('Varsayılan ({0})' -f [Math]::Min(8, [Math]::Max(5, [int][Math]::Floor([Environment]::ProcessorCount / 2))))), @('auto', ('Otomatik ({0})' -f [Math]::Min(8, [Math]::Max(6, [int][Math]::Floor([Environment]::ProcessorCount / 2))))), @('5', '5 (asenkron hesaplama açık)'), @('6', '6'), @('7', '7'), @('8', '8'))) {
                 $i = New-Object Windows.Controls.ComboBoxItem; $i.Content = $p[1]; $i.Tag = $p[0]; [void]$u.OptRecThreads.Items.Add($i)
             }
         }
