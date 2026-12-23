@@ -26,6 +26,13 @@ Oyun dosyalarını kullanıcının kendisinin sağladığı bir Xbox Series uyum
 - **Logları analiz et ve ayarla:** son oyunun logundan takılma ve FPS düşüşünün sebebini bulur, çözecek ayarı tek tek sorar ve onaylanırsa uygular. PC kurulumu sayfası disk, RAM, sürücü ve eklenti sorunlarını da gösterir.
 - **Discord:** isteğe bağlı "GTA VI oynuyor" durumu; altında oyundan okunan bilgi (karakter, araç, hız, aranma, saat).
 
+**v2.5'te neler var**
+- **Gerçek konsol görüntüsü:** dört yeni hazır ayar. Gerçek Series S (720p çizim, 1080p çıkış), Gerçek Series X ve PS5 görüntüsü (1440p çizim, 4K çıkış), PS5 Pro görüntüsü (aynısı, ray tracing gölgelerle). Grafik ayarları oyunun kendi konsol değerleridir.
+- **Doku bütçesi:** dokular konsoldaki kadar yer alabilir (Series X 1.855 MB; 8-12 GB kademesinde 952 MB'tı). Uzaktaki çamurlu dokular için, 10 GB ve üstü kartlarda.
+- **Diske atılan belleği geri yükleme yenilendi (isteğe bağlı):** v2.4'teki hâli diske tek seferde çok istek basıp kendisi donma yapabiliyordu. Artık küçük parçalarla okur ve okuduğunu bellekte tutar.
+- **Shader hatlarını açılışta sürücüye tanıtma** ve **5 kayıt iş parçacığı** seçenekleri (isteğe bağlı, deneysel).
+- **Ölçüm araçları (isteğe bağlı):** ekran kartının süresini işe göre yazan ölçüm ve donma anında bütün iş parçacıklarının nerede beklediğini yazan kayıt.
+
 **v2.4'te neler var**
 - **F10 ve F4 menüleri fareyle kullanılır:** tekerlek kaydırır, tık seçer, `<` `>` okları değeri değiştirir, sağ tık geri döner. Sekmeler, kaydırma çubuğu ve kapatma da tıklanır.
 - **Başarımlar (isteğe bağlı):** oyunun kendi başarım bildirimleri internetsiz yakalanır; launcher'da 55 başarımlık Türkçe sayfa.
@@ -113,6 +120,10 @@ GPL-3.0-or-later ([LICENSE](LICENSE)).
 - **Self-updating launcher:** checks the GitHub releases of this repository at start, installs a release zip after checking its size and SHA-256 digest, backs up replaced files and keeps the player's settings, controls and saves; a Versions page switches to any release.
 - **Log analysis in the launcher:** reads the last game's log (world time, FPS, compile stalls, hitches, free RAM at the pipeline preload, frame generator, DLSS 5 GPU time, VRAM pressure, cache disk errors) and offers the setting that fixes each finding, applied only after the player confirms.
 - **Preload under low RAM (opt-in):** the pipelines earlier runs drew are preloaded with only the commit floor, not the 2 GB free-RAM floor; with 946 MB free at start this turned 229 in-world compile stalls into 0.
+- **Console picture presets (v2.5):** Series S (1280x720 to 1920x1080), Series X and PS5 (2560x1440 to 3840x2160) and PS5 Pro (the same with ray-traced shadows). Every graphics value is the title's own for that console. The game files are the Xbox build, so the PS5 presets use the Series X values.
+- **Console texture budget (v2.5, opt-in, cards of 10 GB and more):** streamed textures keep the console's own budget (Series X 1,855 MB, Series S 1,029 MB) while the VRAM tier lowers the rest; the 8-12 GB tier gave them 952 MB before.
+- **Paged-out memory read back in small reads (v2.5, opt-in):** 64 pages at most and one second of disk time a pass. v2.4 queued a whole chunk at once and could cause freezes on a hard disk. Pages read back go into the working set while 1.5 GB of RAM is free.
+- **Measuring tools (v2.5, opt-in):** GPU time per frame by program, and every thread's stack while a frame is late.
 - **Mouse in both in-game menus (F10 settings, F4 menu):** the overlay keeps the layout it drew (tabs, rows, value arrows, scroll bar) and hit-tests the cursor against it, so wheel, click, drag and right click work; presses made in a menu never reach the title.
 - **Offline achievements (opt-in):** the title's libHttpClient calls to the achievements service are observed and its unlock reports kept locally; the launcher matches them to the 55 trophies.
 - **Memory work (opt-in):** equal D3D12 pipeline state objects share one driver object, stored shader containers are read from a memory-mapped cache file, upload heaps come in smaller blocks: main menu 6,629 MB to 5,571 MB, private commit in the world 18.6 GB to 17.8 GB. Memory of the game that Windows paged out can be read back in the background while RAM is free.
@@ -140,6 +151,18 @@ GPL-3.0-or-later ([LICENSE](LICENSE)).
 
 ### Playtest and measurements
 
+Playtest of 2026-12-23, the Series X preset (RTX 3060 12 GB, Ryzen 5 5500, 16 GB RAM):
+
+| | |
+|---|---|
+| Length | 10.8 min, ended normally, no crash |
+| Settings | 2560x1440 render, 3840x2160 output, DLSS Quality, console texture budget, no frame generation |
+| Rendered frame rate | 10.7 fps median, 8.1 to 12.6 fps for the middle 80% |
+| Known problem | Freezes while driving: 26 frames of 400 ms or more. In 20 of them the hard disk holding the Windows page file was at least 80% busy |
+| Build | The engine just before v2.5. The new memory read-back is the answer to these freezes; it passes the unit tests and has not been measured in game yet |
+
+This preset is heavy: a mid-range card such as the RTX 3060 does not reach 30 fps with it. The older session below uses 1080p output.
+
 GTA VI loads from its own executable, boots through the intro to the main menu and loads story mode into the open world. There the player walks and drives with keyboard and mouse or a controller, with the HUD, the map and the pause menu working. How far the whole story can be finished has not been verified.
 
 Playtest of 2026-12-22, one session on an RTX 3060 12 GB, Ryzen 5 5500, 16 GB RAM, Windows 11:
@@ -165,7 +188,7 @@ cargo build --release -p larp
 cargo test --workspace
 ```
 
-Tests: `cargo test -p larp-gpu -p larp-hle -p larp` (1,056 tests passing) and `cargo test -p larp-shader` (186 tests passing, including the per-program shader rules).
+Tests: `cargo test -p larp-gpu -p larp-hle -p larp` (1,059 tests passing) and `cargo test -p larp-shader` (186 tests passing, including the per-program shader rules).
 
 The engine executable built under `target/release/` goes in the package as `bin\GTA6.exe`. Package scripts are in `paket/`.
 
