@@ -20,11 +20,21 @@ Oyun dosyalarını kullanıcının kendisinin sağladığı bir Xbox Series uyum
 - **Diğerleri:** tahmini FPS, sorun kontrolleri, tek tıkla log toplama, DLSS modeli seçimi, MFG Unlocker desteği (pakete dahil değil), Türkçe yama desteği.
 - **Kontroller:** 39 kontrolün hepsi Türkçe; launcher ile oyundaki F10 aynı tuş dosyasını (`bin\bindings.ini`) kullanır. Tuş resimleri sabit ya da son basılan cihaza göre anlık değişir.
 - **DLSS 5 ayarları:** MFG Unlocker'ın bütün DLSS 5 ayarları Türkçe, hazır görünümlerle.
-- **Performans ve takılma ayarları:** hepsi isteğe bağlı, kapalı gelir.
+- **Bilgisayarına göre otomatik ayar:** yeni kurulumda launcher ekran kartını, RAM'i, işlemciyi ve diskleri inceler; görüntüyü ve performans ayarlarını kendisi seçer. Sonradan tek tıkla yeniden yapılır.
+- **Performans ve takılma ayarları:** her biri ayrı ayrı açılıp kapanır.
 - **DLSS 5 seçimi:** motorun içindeki yerleşik DLSS 5 (MFG Unlocker ve ReShade olmadan, model boyutu %100/75/50/25) ya da DLSS 5 Uplift; tek kartta, ikisi aynı anda açılmaz.
 - **Güncellemeler ve sürümler:** launcher açılışta GitHub'daki yeni sürümü haber verir ve tek tıkla günceller (zip'in SHA-256'sı kontrol edilir, değişen dosyalar yedeklenir; ayarlar, tuşlar, kayıtlar ve modlar korunur). **Sürümler** sayfasından istenen sürüme geçilir; `SURUM-DEGISTIR.cmd` aynısını konsoldan yapar.
 - **Logları analiz et ve ayarla:** son oyunun logundan takılma ve FPS düşüşünün sebebini bulur, çözecek ayarı tek tek sorar ve onaylanırsa uygular. PC kurulumu sayfası disk, RAM, sürücü ve eklenti sorunlarını da gösterir.
 - **Discord:** isteğe bağlı "GTA VI oynuyor" durumu; altında oyundan okunan bilgi (karakter, araç, hız, aranma, saat).
+
+**v2.6'da neler var**
+- **Ayarlar kendiliğinden:** yeni kurulumda launcher bilgisayarı bir kez inceler ve akıcı kalan en güzel görüntüyü seçer. Eski kurulumlarda ayarlara dokunulmaz; "Otomatik (bu PC)" hazır ayarıyla istenince yapılır.
+- **Takılmalar (RAM'i 16 GB olan ve sayfa dosyası HDD'de duran bilgisayarlar):** beş yeni ayar, HDD'yi beklemeyi azaltır. Aynı 81 saniyelik yolda 150 ms'yi geçen kareler toplam 32,7 saniyeden 4-11 saniyeye indi.
+  - NVIDIA'nın shader deposunu SSD'de tut
+  - Shader hatlarını RAM'de tut
+  - RAM taşınca HDD yerine SSD kullan
+  - Üstüne yazılacak belleği diskten geri okuma
+  - Yalnızca son oyunlarda kullanılan shader'ları hazırla
 
 **v2.5'te neler var**
 - **Gerçek konsol görüntüsü:** dört yeni hazır ayar. Gerçek Series S (720p çizim, 1080p çıkış), Gerçek Series X ve PS5 görüntüsü (1440p çizim, 4K çıkış), PS5 Pro görüntüsü (aynısı, ray tracing gölgelerle). Grafik ayarları oyunun kendi konsol değerleridir.
@@ -113,7 +123,9 @@ GPL-3.0-or-later ([LICENSE](LICENSE)).
 
 - **F4 menu (MENU HUB):** an in-game menu that calls the game's own script natives: weapons, vehicle spawn, fly mode, teleport, god mode, wanted level, time, weather and traffic.
 - **PANDIK launcher:** one window for every engine setting, read from the engine itself (`GTA6.exe schema`), with VRAM-based tiers (6 GB / 8-12 GB / 16 GB+), presets, an FPS estimate, a game-files check and one-click log collection.
-- **Optional performance settings,** all off by default: pipeline wait limit, DirectStorage inflate cache, recording thread count, DLSS preset K/M.
+- **Settings chosen for the PC (v2.6):** on a new install the launcher looks at the card, RAM, CPU and disks once and sets output size, upscaler mode, console profile, frame generation and the memory options. An existing `options.ini` is left as it is; the same choice is one click away as a preset.
+- **Fewer hitches on PCs short of RAM (v2.6):** the NVIDIA driver's shader cache and three large guest memory blocks (2.3 GB) kept on an SSD instead of a hard disk, the driver's bind data for preloaded pipelines kept resident, streaming targets not read back before they are overwritten, and only the pipelines of the last three runs preloaded. Same 81 s route on a 16 GB PC with the page file on a hard disk: frames of 150 ms or more took 32.7 s before and 4.0 to 10.9 s with all five on (three runs).
+- **Optional performance settings,** each with its own switch: DirectStorage inflate cache, recording thread count, DLSS preset K/M.
 - **Built-in DLSS 5 (neural rendering, NGX Feature 18)** ported from VODKA: no MFG Unlocker or ReShade needed. RTX 50 uses NVIDIA's signed `nvngx_dlssnr.dll` through NGX (Authenticode signer checked); RTX 20/30/40 use the hash-pinned openNR 310.9.16 runtime through a direct route (driver 610.88+). The model can run at 100/75/50/25% of the output size.
 - **Shader recompiler fixes** (opt-in, per-program rules keyed by BLAKE3 hash, so only those programs are translated again): far streetlamp profiles sampled as cube arrays in the DXIL (`TextureCubeArray`, face + 8 x slice), point samples of the sun shadow min/max pyramid nudged as the RDNA2 sampler rounds (black 16x16 tiles on NVIDIA), sun tile flags packed whole.
 - **XeSS frame generation 3x/4x** on NVIDIA and AMD, with frame pacing.
@@ -151,6 +163,20 @@ GPL-3.0-or-later ([LICENSE](LICENSE)).
 
 ### Playtest and measurements
 
+Measured on 2026-12-24 with the settings the launcher picked by itself (RTX 3060 12 GB, Ryzen 5 5500, 16 GB RAM, a browser and Discord open):
+
+| | |
+|---|---|
+| Settings | Series X profile, 1707x960 render, 2560x1440 output, DLSS Quality, 2x DLSS frame generation |
+| Vice City, on foot | 14 to 20 fps rendered, before generated frames |
+| Under trees by the starting house | 14 fps rendered |
+| Rendered frame rate | 16.9 fps median, 13.6 to 18.9 fps for the middle 80% |
+| Hitches of 150 ms or more | 36 in the first 51 s after the world opened (17 s in all, longest 2.5 s), none in the next 4.5 min with three teleports and running, then two (0.8 and 1.4 s) at the end |
+| Length | 5.5 min in the world, no crash |
+| Build | The same engine source as v2.6, one session |
+
+RTX 30 frame generation used the DLSS INT8 runtime, which is not in the package; without it the launcher picks FSR frame generation, not measured in this session.
+
 Playtest of 2026-12-23, the Series X preset (RTX 3060 12 GB, Ryzen 5 5500, 16 GB RAM):
 
 | | |
@@ -159,7 +185,7 @@ Playtest of 2026-12-23, the Series X preset (RTX 3060 12 GB, Ryzen 5 5500, 16 GB
 | Settings | 2560x1440 render, 3840x2160 output, DLSS Quality, console texture budget, no frame generation |
 | Rendered frame rate | 10.7 fps median, 8.1 to 12.6 fps for the middle 80% |
 | Known problem | Freezes while driving: 26 frames of 400 ms or more. In 20 of them the hard disk holding the Windows page file was at least 80% busy |
-| Build | The engine just before v2.5. The new memory read-back is the answer to these freezes; it passes the unit tests and has not been measured in game yet |
+| Build | The engine just before v2.5. v2.6 is the answer to these freezes (see above) |
 
 This preset is heavy: a mid-range card such as the RTX 3060 does not reach 30 fps with it. The older session below uses 1080p output.
 
