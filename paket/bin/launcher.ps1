@@ -11,7 +11,7 @@ param(
     [string]$PackageRoot
 )
 $ErrorActionPreference = 'Stop'
-$script:LauncherVersion = '2.5'
+$script:LauncherVersion = '2.6'
 
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Xaml
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
@@ -558,9 +558,9 @@ function Split-Keys([string]$s) {
 function Join-Keys($arr) { return (@($arr) -join ', ') }
 
 $script:OptDefaults = [ordered]@{
-    frame_rate = '60'; stream_budget = 'tier'; mouse_keyboard = '1'; mouse_sensitivity = 'default'
+    auto_setup = '0'; frame_rate = '60'; stream_budget = 'tier'; mouse_keyboard = '1'; mouse_sensitivity = 'default'
     mouse_invert_y = '0'; tr_patch_update = '1'; werfesr_menu = '1'; cache_dir = 'default'; fullscreen = '1'
-    button_prompts = 'auto'; rt_sun_shadow_floor = '1'; range_allocator_fix = '1'; title_watchdog = '1'; mip_bias = 'off'; coop = 'off'; mfg_unlocker = '0'; console = 's'; anisotropy16 = '0'; ray_reconstruction = '0'; fg_low_latency = '0'; fast_inflate = '0'; cold_skip = '0'; short_pipeline_wait = '0'; dlss_preset = 'default'; recording_threads = 'default'; skip_intro = '0'; keep_world_load = '0'; quad_prewarm = '0'; pipeline_frame_wait = '0'; audio_lock = '0'; fast_first_compile = '0'; cvv = '0'; no_tearing = '0'; dxcache_warm = '0'; dlss_int8 = '0'; vram_pack = '0'; copy_slab_reuse = '0'; rt_compact = '0'; visual_fixes = '0'; neural_rendering = '0'; neural_rendering_scale = '0.5'; drawn_preload_low_ram = '0'; ram_protect = '0'; achievements = '0'; detailed_logs = '0'; stability_guards = '0'; ram_v115 = '0'; ram_lean = '0'; ram_prefetch = '0'; window_fence = '0'; hair_snapshot = '0'; gpu_times = '0'; hitch_stacks = '0'; texture_budget = 'tier'; pso_prebind = '0'; xess_free_base = '0'; memory_saver = '0'; grow_counts_copies = '0'; trim_list_buffers = '0'; fps_cap_keep = '0'; discord = '0'; discord_app_id = ''; inflate_cache = '0'; dstorage_staging = 'default'
+    button_prompts = 'auto'; rt_sun_shadow_floor = '1'; range_allocator_fix = '1'; title_watchdog = '1'; mip_bias = 'off'; coop = 'off'; mfg_unlocker = '0'; console = 's'; anisotropy16 = '0'; ray_reconstruction = '0'; fg_low_latency = '0'; fast_inflate = '0'; cold_skip = '0'; short_pipeline_wait = '0'; dlss_preset = 'default'; recording_threads = 'default'; skip_intro = '0'; keep_world_load = '0'; quad_prewarm = '0'; pipeline_frame_wait = '0'; audio_lock = '0'; fast_first_compile = '0'; cvv = '0'; no_tearing = '0'; dxcache_warm = '0'; dlss_int8 = '0'; vram_pack = '0'; copy_slab_reuse = '0'; rt_compact = '0'; visual_fixes = '0'; neural_rendering = '0'; neural_rendering_scale = '0.5'; drawn_preload_low_ram = '0'; ram_protect = '0'; achievements = '0'; detailed_logs = '0'; stability_guards = '0'; ram_v115 = '0'; ram_lean = '0'; ram_prefetch = '0'; window_fence = '0'; hair_snapshot = '0'; gpu_times = '0'; hitch_stacks = '0'; texture_budget = 'tier'; pso_prebind = '0'; recent_pipelines = '0'; fresh_writes = '0'; ssd_heap = '0'; pipeline_pin = '0'; driver_cache_ssd = '0'; xess_free_base = '0'; memory_saver = '0'; grow_counts_copies = '0'; trim_list_buffers = '0'; fps_cap_keep = '0'; discord = '0'; discord_app_id = ''; inflate_cache = '0'; dstorage_staging = 'default'
     shadder_tier = 'auto'; card_budget = 'tier'; kept_mips_mb = 'tier'; arena_keep_mb = 'tier'; anisotropy = 'tier'; rt_minimize_memory = 'tier'; rt_positions_mb = 'tier'; rt_fast_trace = 'tier'; dstorage_cache_gb = 'default'; fma_split = '1'; hair_tile_shadows = '1'; weather_fix = '1'; lazy_pipelines = '0'; parachute_guard = '1'; async_compute = '1'; perf_overlay_start = '0'; hide_pipeline_banner = '0'; gpu_crash_diag = '0'; above_normal_priority = '1'; vsync = '0'; fg_fps_cap = 'off'; ultrawide = 'auto'
 }
 
@@ -824,7 +824,12 @@ $script:PerfOptDefs = @(
     @{ Key = 'ram_v115'; Title = 'RAM tasarrufu (SHADDER v11.5)'; Text = 'Oyunun 6 GB''lık bellek blokları peşin değil kullanıldıkça ayrılır (Windows''un bellek yetmedi hatasını önler) ve açılmış veri tamponu 192 MB yerine 48 MB olur. 16 GB RAM için (LARP_XMEM_LAZY_COMMIT).' }
     @{ Key = 'detailed_logs'; Title = 'Ayrıntılı loglar (takılma avı)'; Text = 'Oyun açıkken saniyede bir boş RAM, diskten geri okunan bellek, disk, işlemci, ekran kartı ve en çok kaynak kullanan programları ayrı dosyalara yazar (logs\izleme). Oyundan sonra her takılmayı o saniyede PC''nin ne yaptığıyla eşleştirip rapor.txt yazar. Düşük öncelikte çalışır.' }
     @{ Key = 'gpu_times'; Title = 'Ekran kartı süre ölçümü (FPS avı)'; Text = 'Ekran kartının her karede hangi işe kaç milisaniye harcadığını 5 saniyede bir loga yazar (LARP_CARD_TIMES). FPS''i neyin düşürdüğünü bulmak içindir. Açıkken FPS biraz düşer, ölçümden sonra kapat.' }
-    @{ Key = 'pso_prebind'; Title = 'Shader hatlarını açılışta sürücüye tanıt (deneysel)'; Text = 'Her shader hattı açılışta bir kez sürücüye verilir (LARP_PSO_PREBIND). Yoksa sürücü bu işi şehirde ilk kullanımda yapar ve bütün çizim iş parçacıkları aynı kilitte bekler: hızlı sürerken donma. Açılış biraz uzayabilir.' }
+    @{ Key = 'pso_prebind'; Title = 'Shader hatlarını açılışta sürücüye tanıt (deneysel)'; Text = 'Her shader hattı açılışta bir kez sürücüye verilir (LARP_PSO_PREBIND). Ölçüm (23.12.2026, 16 GB RAM): oyun yaklaşık 1,2 GB fazla bellek istedi, sürüşteki donmalar geçmedi. 16 GB RAM''de kapalı kalsın; 32 GB ve üstünde denenebilir.' }
+    @{ Key = 'recent_pipelines'; Title = 'Yalnızca son oyunlarda kullanılan shader''ları hazırla'; Text = 'Oyun, bugüne kadar gezdiğin her yerin shader hattını menüde RAM''e yükler ve bu liste hep büyür (ölçümde 4.354 hat, bir oyunda kullanılan yaklaşık 1.500). Açıkken yalnızca son üç oyunda çizilenler yüklenir; 16 GB RAM''de yaklaşık 1 GB yer açılır ve takılmalar azalır. Hiçbir şey silinmez, eksik kalan hat görüldüğü an önbellekten gelir. İlk üç oyunda liste toplanır, sonra devreye girer. Görüntü değişmez (LARP_DRAWN_RUNS).' }
+    @{ Key = 'fresh_writes'; Title = 'Üstüne yazılacak belleği diskten geri okuma'; Text = 'Oyun şehir verisini daha önce kullandığı belleğe yazar. O bellek diske atılmışsa Windows, birazdan silinecek eski içeriği önce diskten geri okur ve veri geç gelir. Açıkken bu boş okuma atlanır; dokular ve binalar daha erken gelir. 16 GB RAM''li bilgisayarlar için. Görüntü değişmez (LARP_FRESH_WRITES).' }
+    @{ Key = 'ssd_heap'; Title = 'RAM taşınca HDD yerine SSD kullan'; Text = 'RAM yetmeyince Windows oyunun belleğini sayfa dosyasına yazar; o dosya HDD''deyse her parça 10-20 ms bekletir ve oyun takılır. Açıkken oyunun en büyük üç bellek bloğu (2,3 GB) önbellek klasörünün SSD''sindeki geçici bir dosyaya bağlanır. Yer baştan ayrılır, SSD''de en az 1,5 GB boş bırakılır, dosya oyun kapanınca kendiliğinden silinir. Yer yoksa, SSD yoksa ya da sayfa dosyası zaten SSD''deyse hiçbir şey değişmez. Görüntü değişmez (LARP_SSD_HEAP).' }
+    @{ Key = 'pipeline_pin'; Title = 'Sürüş takılmalarını önle (shader hatlarını RAM''de tut)'; Text = 'RAM dolunca Windows, ekran kartı sürücüsünün shader kayıtlarını diske atıyor; şehirde o shader''a sıra gelince oyun diski bekleyip takılıyor. Açıkken her hat menüde bir kez sürücüye verilir, sonra kullanılırken gereken küçük kısım (ölçümde 7.000 hat için yaklaşık 140 MB) bulunup RAM''e kilitlenir. Menüde bir kez, yaklaşık 5 saniye sürer. Görüntü değişmez (LARP_PSO_PIN).' }
+    @{ Key = 'driver_cache_ssd'; Title = 'NVIDIA''nın shader deposunu SSD''de tut'; Text = 'NVIDIA sürücüsü bu oyunun shader''larını AppData''daki kendi klasöründe tutar. O klasör HDD''deyse oyunun açılması 4 dakikayı bulabilir ve sürüşte her yeni shader diski bekletir. Açıkken yalnızca bu oyun için SSD''deki bir klasör kullanılır (AppData\LocalLow veya oyunun önbellek klasörü, boş yere bakılarak). Eski dosyalar silinmez ve taşınmaz, diğer oyunlar etkilenmez. Klasör zaten SSD''deyse hiçbir şey değişmez. SSD''de hazır depo yoksa ilk açılış uzun sürebilir (LARP_DRIVER_CACHE_HOME).' }
     @{ Key = 'hitch_stacks'; Title = 'Donma ölçümü (donma avı)'; Text = 'Bir kare 110 ms''yi geçince oyunun o anda neyi beklediğini logs\takilma-yigin.log dosyasına yazar (LARP_HITCH_STACKS). Donmaların sebebini bulmak içindir. Ağırdır: kendisi de donma ekler, normal oyunda açma.' }
     @{ Key = 'achievements'; Title = 'Başarımları kaydet'; Text = 'Oyun bir başarım kazandığında Xbox''a gönderdiği kaydı yakalar ve Başarımlar sayfasına yazar (data\7952987A\basarimlar.txt). Oyunun gönderdiği hiçbir şey değiştirilmez (LARP_ACHIEVEMENTS).' }
     @{ Key = 'ram_protect'; Title = 'Oyunun RAM''ini koru (arka planda program açıkken)'; Text = 'RAM dolunca Windows önce oyunun belleğini diske atıyordu; oyun o belleği geri beklerken yarım saniyelik, bazen saniyelerce donmalar oluyordu. Açıkken oyunun RAM''deki belleğine bir taban konur (RAM''in %45''i, 2-8 GB): sıkışınca Windows önce arka planda bekleyen programların (tarayıcı, Discord) belleğini diske atar. Programları kapatmana gerek kalmaz; onlara dönünce bir an geç açılabilirler (LARP_WORKING_SET_MIN_MB). Deneysel: etkisi henüz ölçümle kanıtlanmadı.' }
@@ -852,6 +857,7 @@ function Test-OptValue([string]$Key, [string]$Value) {
         'fg_fps_cap' { return $Value -ceq 'off' -or $Value -match '^[1-9][0-9]{1,2}$' }
         'ultrawide' { return $Value -cin 'auto', '0', '1' }
         'mouse_keyboard' { return $Value -in '0', '1' }
+        'auto_setup' { return $Value -in '0', '1' }
         'mouse_invert_y' { return $Value -in '0', '1' }
         'tr_patch_update' { return $Value -in '0', '1' }
         'werfesr_menu' { return $Value -in '0', '1' }
@@ -885,6 +891,11 @@ function Test-OptValue([string]$Key, [string]$Value) {
         'gpu_times' { return $Value -in '0', '1' }
         'hitch_stacks' { return $Value -in '0', '1' }
         'pso_prebind' { return $Value -in '0', '1' }
+        'recent_pipelines' { return $Value -in '0', '1' }
+        'fresh_writes' { return $Value -in '0', '1' }
+        'ssd_heap' { return $Value -in '0', '1' }
+        'pipeline_pin' { return $Value -in '0', '1' }
+        'driver_cache_ssd' { return $Value -in '0', '1' }
         'texture_budget' { return $Value -cin 'tier', 'console' }
         'stability_guards' { return $Value -in '0', '1' }
         'ram_v115' { return $Value -in '0', '1' }
@@ -1323,7 +1334,105 @@ $script:RtPresets = [ordered]@{
     console = @{ Label = 'Konsol (oyunun kendi)'; Values = @('default', 'default', 'default', 'default', 'default') }
 }
 
-function Get-Presets($Traits) {
+# ---- Bu bilgisayara göre otomatik ayar ("auto") --------------------------------------------------------------------------
+# Kartın gücü RTX 3060'a göre (3060 = 1.0; oyunlardaki genel sıralama, yaklaşık). Adı tanınmayan kart belleğinden tahmin edilir.
+$script:GpuPower = @(
+    @('RTX\s*5090', 4.2), @('RTX\s*4090', 3.3), @('RTX\s*5080', 2.8), @('RTX\s*4080', 2.5), @('RTX\s*5070\s*Ti', 2.5), @('RTX\s*4070\s*Ti', 2.0), @('RTX\s*5070', 2.0)
+    @('RTX\s*4070\s*S', 1.9), @('RTX\s*4070', 1.65), @('RTX\s*5060\s*Ti', 1.5), @('RTX\s*4060\s*Ti', 1.35), @('RTX\s*5060', 1.3), @('RTX\s*4060', 1.1), @('RTX\s*(5050|4050)', 0.85)
+    @('RTX\s*3090', 1.95), @('RTX\s*3080', 1.75), @('RTX\s*3070\s*Ti', 1.45), @('RTX\s*3070', 1.35), @('RTX\s*3060\s*Ti', 1.25), @('RTX\s*3060', 1.0), @('RTX\s*3050', 0.65)
+    @('RTX\s*2080\s*Ti', 1.35), @('RTX\s*2080', 1.1), @('RTX\s*2070', 0.95), @('RTX\s*2060', 0.8), @('GTX\s*1080\s*Ti', 0.95), @('GTX\s*1080', 0.75), @('GTX\s*(1070|1660)', 0.6), @('GTX', 0.4)
+    @('RX\s*9070\s*XT', 2.4), @('RX\s*9070', 2.1), @('RX\s*9060', 1.3), @('RX\s*7900\s*XTX', 2.7), @('RX\s*7900\s*XT', 2.3), @('RX\s*7900', 1.9), @('RX\s*7800', 1.7), @('RX\s*7700', 1.45), @('RX\s*7600', 1.05)
+    @('RX\s*69\d0', 1.9), @('RX\s*6800\s*XT', 1.8), @('RX\s*6800', 1.55), @('RX\s*67\d0', 1.2), @('RX\s*66\d0\s*XT', 1.0), @('RX\s*66\d0', 0.85), @('RX\s*6[45]\d0', 0.4), @('RX\s*5700', 0.9), @('RX\s*5[56]\d0', 0.6)
+    @('Arc.*B5[78]0', 1.0), @('Arc.*A7[57]0', 0.9), @('Arc', 0.4)
+)
+function Get-GpuPower([string]$Name, [double]$VramGB) {
+    $p = 0.0
+    foreach ($r in $script:GpuPower) { if ($Name -match $r[0]) { $p = [double]$r[1]; break } }
+    if ($p -le 0) { $p = if ($VramGB -ge 15) { 1.5 } elseif ($VramGB -ge 11) { 1.0 } elseif ($VramGB -ge 7.5) { 0.8 } else { 0.4 } }
+    if ($Name -match 'Laptop|Mobile|Max-Q') { $p *= 0.75 }
+    return $p
+}
+
+# Bir gerçek karenin süresi (ms), 2x kare üretimi açıkken: RTX 3060 ile Vice City'de ölçülen noktalar (Series X ayarları,
+# 2026-12-24): 960p çizim 56 ms (18 FPS), 1440p çizim ~79 ms. Arası düz çizgi, kartın gücüne bölünür; işlemci yüzünden
+# 22 ms'nin altına inmez. Kaba tahmindir: ağaçlık yerlerde 3060 14 FPS'ye indi.
+function Get-AutoFrameMs([double]$Pixels, [double]$Power) { return [math]::Max(22.0, (36.8 + 10.7 * $Pixels / 921600.0) / $Power) }
+
+# Görüntü: şehirde 17 gerçek FPS'nin altına inmeyen en büyük boyut, kare üretimi onu ekranda ikiye katlar. Sistem: RAM, ekran kartı
+# belleği, işlemci ve disklere göre yeni tasarruf ayarları (hiçbiri görüntüyü değiştirmez; bizim 16 GB'lık bilgisayarda denendi).
+function Get-AutoPlan($Sys, $Traits, [bool]$Wide10 = $false) {
+    $why = New-Object System.Collections.ArrayList
+    $vram = [double]$Traits.VramGB
+    $power = Get-GpuPower ([string]$Traits.Name) $vram
+    $ram = if ($Sys -and $Sys.Ram) { [double]$Sys.Ram.TotalGB } else { 16.0 }
+    $threads = if ($Sys -and ($Sys.PSObject.Properties.Name -contains 'Cpu') -and $Sys.Cpu) { [int]$Sys.Cpu.Threads } else { 12 }
+    # boyutlar: çıkış, çizilen genişlik x yükseklik (kalite modu 2/3), gereken bellek
+    $sizes = @(
+        @{ Out = '3840x2160'; W = 2560; H = 1440; Room = 11.5; Name = '4K' }
+        @{ Out = $(if ($Wide10) { '2560x1600' } else { '2560x1440' }); W = 1707; H = $(if ($Wide10) { 1067 } else { 960 }); Room = 9.5; Name = '1440p' }
+        @{ Out = $(if ($Wide10) { '1920x1200' } else { '1920x1080' }); W = 1280; H = $(if ($Wide10) { 800 } else { 720 }); Room = 0; Name = '1080p' }
+    )
+    $pick = $null
+    foreach ($s in $sizes) {
+        $ms = Get-AutoFrameMs ($s.W * $s.H) $power
+        if ($vram -ge $s.Room -and (1000.0 / $ms) -ge 17.0) { $pick = $s; break }
+    }
+    $mode = 'quality'
+    if (-not $pick) {
+        # 1080p'yi kalite modunda kaldıramayan kart: aynı çıkış, daha küçük çizim
+        $pick = $sizes[2]; $mode = if ($power -ge 0.6) { 'balanced' } else { 'performance' }
+    }
+    $f = @{ quality = 1.0; balanced = 0.757; performance = 0.5625 }[$mode]
+    $ms = Get-AutoFrameMs ($pick.W * $pick.H * $f) $power
+    $fps = [math]::Round(1000.0 / $ms)
+    $low = ($vram -gt 0 -and $vram -le 6.5)
+    $strong = ($power -ge 2.3 -and $vram -ge 15)
+    $console = if ($low -or $power -lt 0.6) { 's' } else { 'x' }
+    $rtx30 = ([string]$Traits.Name -match 'RTX\s*30\d{2}')
+    $int8 = ($rtx30 -and (Test-Path -LiteralPath (Join-Path $script:BinDir 'dlss-int8\dlssg_sm86.dll')))
+    $few = ($ram -lt 24); $on = { param($c) if ($c) { '1' } else { '0' } }
+    $gen = if ($fps -lt 55) { '2x' } else { 'off' }
+    $opt = [ordered]@{
+        frame_rate = '60'; console = $console; shadder_tier = 'auto'
+        stream_budget = 'tier'; card_budget = 'tier'; kept_mips_mb = 'tier'; arena_keep_mb = 'tier'; anisotropy = 'tier'; rt_minimize_memory = 'tier'; rt_positions_mb = 'tier'; rt_fast_trace = 'tier'
+        texture_budget = $(if ($vram -ge 9.5) { 'console' } else { 'tier' })
+        dlss_preset = $(if ($Traits.Rtx -and -not $Traits.Rtx40) { 'K' } else { 'default' }); dlss_int8 = (& $on $int8)
+        mip_bias = $(if ($low) { 'off' } else { 'auto' }); anisotropy16 = (& $on (-not $low)); ray_reconstruction = '0'; fg_low_latency = '1'; fps_cap_keep = '1'; visual_fixes = '1'
+        # 5 iş parçacığı oyunun kendi sayısı: ekran kartının ikinci kuyruğunu açık tutar (RTX 3060 + 6 çekirdekte +%8-11)
+        recording_threads = $(if ($Traits.Nvidia -and $threads -le 12) { '5' } else { 'default' })
+        # RAM
+        ram_lean = (& $on ($ram -lt 31)); memory_saver = (& $on $few); recent_pipelines = (& $on $few); fresh_writes = (& $on $few)
+        ssd_heap = (& $on $few); pipeline_pin = (& $on ($few -and $ram -ge 14)); drawn_preload_low_ram = (& $on ($few -and $ram -ge 14))
+        driver_cache_ssd = (& $on $Traits.Nvidia)
+        # Ekran kartı belleği
+        vram_pack = (& $on ($vram -le 12.5)); rt_compact = (& $on ($vram -le 12.5)); grow_counts_copies = (& $on ($vram -le 12.5)); trim_list_buffers = (& $on ($vram -le 12.5))
+    }
+    $f10 = [ordered]@{ resolution = $pick.Out; display_mode = 'borderless'; upscaler = $(if ($Traits.Rtx) { 'dlss' } else { 'fsr' }); upscaler_mode = $mode; upscaler_sharpening = 'default'
+        frame_generation = $gen; frame_generator = $(if ($Traits.Rtx40 -or $int8) { 'dlss' } else { 'fsr' }); reflex = $(if ($Traits.Nvidia) { 'on' } else { 'off' })
+        texture_detail = $(if ($low) { '1 level down' } else { 'full' }); motion_blur = 'off' }
+    if ($strong) { foreach ($k in 'global_illumination_quality', 'reflection_quality', 'particle_quality', 'water_quality', 'directional_shadow_quality') { $f10[$k] = 'high' } }
+    $gpuText = if ($Traits.Known) { "$($Traits.Name)$(if ($vram -gt 0) { ', {0:N0} GB' -f $vram })" } else { 'Ekran kartı henüz tanınmadı' }
+    [void]$why.Add(("{0}: {1} çıkış, {2} modu, Series {3} ayarları{4}." -f $gpuText, $pick.Name, $(@{ quality = 'kalite'; balanced = 'dengeli'; performance = 'performans' }[$mode]), $console.ToUpper(), $(if ($strong) { ', ışık/yansıma/su/gölge yüksek' } else { '' })))
+    [void]$why.Add(("Tahmini gerçek FPS şehirde {0} civarı{1}. Kaba tahmindir; ağaçlık yerlerde biraz düşer." -f $fps, $(if ($gen -eq '2x') { ', 2x kare üretimi ekranda yaklaşık ikiye katlar' } else { '' })))
+    if ($few) { [void]$why.Add(("RAM {0:N0} GB: oyunun belleğini azaltan ve takılmayı önleyen yeni ayarlar açılır (görüntü aynı kalır)." -f $ram)) }
+    elseif ($ram -lt 31) { [void]$why.Add(("RAM {0:N0} GB: tekrarlı kopyalar RAM'de tutulmaz." -f $ram)) }
+    if ($vram -gt 0 -and $vram -le 12.5) { [void]$why.Add('Ekran kartı belleği tasarrufu açılır; dokulara yer kalır.') }
+    return [pscustomobject]@{ Opt = $opt; F10 = $f10; Reasons = $why.ToArray(); Fps = $fps; Power = $power }
+}
+
+# İlk açılış: options.ini yeni oluştuysa (auto_setup = 1) analiz bitince bu bilgisayarın ayarı bir kez kendiliğinden yazılır.
+# Eski kurulumlarda bu satır yoktur; oyuncunun kendi seçtiği ayarlara dokunulmaz.
+function Set-FirstRunAuto {
+    if ([string]$script:St.OptCur['auto_setup'] -ne '1' -or -not $script:Sys -or -not $script:Sys.MainGpu) { return $false }
+    $p = $script:Presets | Where-Object { $_.Id -eq 'auto' } | Select-Object -First 1
+    if (-not $p) { return $false }
+    $res = Resolve-Preset $p $script:Schema $script:St.F10Cur $script:St.OptCur
+    foreach ($c in $res.Changes) { if ($c.Kind -eq 'f10') { $script:St.F10Cur[$c.Key] = $c.New } else { $script:St.OptCur[$c.Key] = $c.New } }
+    $script:St.OptCur['auto_setup'] = '0'
+    return $true
+}
+
+function Get-Presets($Traits, $Sys = $null) {
     $up = if ($Traits.Rtx) { 'dlss' } else { 'fsr' }
     # MFG Unlocker (Calisma dosyalari) downloaded and on: DLSS frame generation on RTX 30/20 too.
     $mfg = $script:St -and [string]$script:St.OptCur['mfg_unlocker'] -eq '1' -and (Test-Path -LiteralPath (Join-Path $script:BinDir 'mfg\MFGUnlocker.dll'))
@@ -1343,7 +1452,7 @@ function Get-Presets($Traits) {
     $list = @(
         [pscustomobject]@{ Id = 'smart'; Title = 'En iyi görüntü, en yüksek FPS'
             Desc = 'Ekran kartının boşta kalan gücünü görüntüye verir: yükseltici kalite modunda, dokular, ışık, yansıma, su ve efektler yüksek. FPS''i belirleyen ayarlara (mesafe, gölge, ayna) dokunmaz.'
-            Detail = $common + 'Bu portta FPS''i ekran kartı değil işlemci (emülasyon) belirliyor: kart karenin çoğunda bekliyor. Bu ayar o boş gücü netliğe ve efektlere verir: görüntü kalite modunda (%67 boyutta) çizilir, dokular yüksek, küresel aydınlatma, yansıma, parçacık ve su yüksek, hacimsel efektler orta. Çizilen nesne sayısını artıran ayarlar (nesne mesafesi, gölgeler, aynalar) orta/düşük kalır, kare üretimi 2x açık. FPS en fazla birkaç kare düşer; ağır sahnelerde ekran kartı zayıfsa daha çok. Kare hızı sınırı 60.'
+            Detail = $common + 'Kartın gücünü netliğe ve efektlere verir: görüntü kalite modunda (%67 boyutta) çizilir, dokular yüksek, küresel aydınlatma, yansıma, parçacık ve su yüksek, hacimsel efektler orta. Çizilen nesne sayısını artıran ayarlar (nesne mesafesi, gölgeler, aynalar) orta/düşük kalır, kare üretimi 2x açık. FPS en fazla birkaç kare düşer; ağır sahnelerde ekran kartı zayıfsa daha çok. Kare hızı sınırı 60.'
             Opt = [ordered]@{ frame_rate = '60' }
             F10 = [ordered]@{ upscaler = $up; upscaler_mode = 'quality'; upscaler_sharpening = '0.3'; frame_generation = '2x'; frame_generator = $fg
                 reflex = $rf; texture_detail = $tex; texture_quality = $texQ; motion_blur = 'off'; taa = '1'
@@ -1484,6 +1593,16 @@ function Get-Presets($Traits) {
             Detail = $common + $d.Desc + " Boyut: $($d.Size). Kare üretimi kapalı, sınır konsoldaki gibi 30 FPS, hareket bulanıklığı kapalı. FPS yetmezse F10'dan yükseltici kipini oyun içinde 'performance' yap: 1080p çizilir, 4K çıkış kalır."
             Opt = $opt; F10 = $f10 }
     }
+    # Bu bilgisayara göre: konsolun kendi görüntüsü üzerine Get-AutoPlan'ın seçtikleri.
+    $plan = Get-AutoPlan $Sys $Traits $shScreen16x10
+    $f10 = [ordered]@{}
+    foreach ($k in $own.Keys) { $f10[$k] = $own[$k] }
+    foreach ($k in $plan.F10.Keys) { $f10[$k] = $plan.F10[$k] }
+    if ($fg -eq 'dlss') { $f10['frame_generator'] = 'dlss' }
+    foreach ($k in $script:RtKeys) { $f10[$k] = 'default' }
+    $list = @([pscustomobject]@{ Id = 'auto'; Title = 'Otomatik (bu PC)'
+        Desc = 'Ekran kartını, RAM''ini, işlemcini ve disklerini inceleyip en güzel görüntüyü akıcı kalacak şekilde seçer; yeni bellek tasarrufu ve takılma ayarlarını da gerektiği kadar açar.'
+        Detail = ($plan.Reasons -join ' '); Reasons = $plan.Reasons; Opt = $plan.Opt; F10 = $f10 }) + $list
     # Patates dışındakiler onun kıstığı ayarları oyunun kendi değerine döndürür.
     foreach ($p in $list) { if ($p.Id -ne 'potato') { foreach ($k in $drawsDefault.Keys) { if (-not $p.F10.Contains($k)) { $p.F10[$k] = $drawsDefault[$k] } } } }
     # Yeni özellikler: ray tracing kalitesi (Oyna > Ray tracing kalitesi ile aynı tablo), net dokular (mip_bias),
@@ -1547,38 +1666,22 @@ function Resolve-Preset($Preset, $Schema, $F10Cur, $OptCur) {
         if (-not (Test-OptValue $k $v)) { [void]$skipped.Add([pscustomobject]@{ Key = $k; Value = $v; Reason = 'geçersiz' }); continue }
         $old = [string]$OptCur[$k]
         if ($old -ceq $v) { $same++; continue }
-        $label = switch ($k) { 'frame_rate' { 'Kare hızı (paket ayarı)' } 'mip_bias' { 'DLSS / FSR ile net dokular' } 'anisotropy16' { 'Net uzak zemin (16x filtre)' } 'fg_low_latency' { 'Az gecikmeli kare üretimi' } 'ray_reconstruction' { 'DLSS Ray Reconstruction' } 'shadder_tier' { 'Motor: ekran kartı kademesi' } 'card_budget' { 'Motor: ekran kartı bellek sınırı' } 'dlss_preset' { 'DLSS modeli' } 'texture_budget' { 'Doku bütçesi' } default { $k } }
+        $label = switch ($k) { 'frame_rate' { 'Kare hızı (paket ayarı)' } 'mip_bias' { 'DLSS / FSR ile net dokular' } 'anisotropy16' { 'Net uzak zemin (16x filtre)' } 'fg_low_latency' { 'Az gecikmeli kare üretimi' } 'ray_reconstruction' { 'DLSS Ray Reconstruction' } 'shadder_tier' { 'Motor: ekran kartı kademesi' } 'card_budget' { 'Motor: ekran kartı bellek sınırı' } 'dlss_preset' { 'DLSS modeli' } 'texture_budget' { 'Doku bütçesi' } 'console' { 'Konsol görüntüsü' } 'recording_threads' { 'Çizim iş parçacığı sayısı' } 'dlss_int8' { 'RTX 30: DLSS kare üretimi' } default { $d = $script:PerfOptDefs | Where-Object { $_.Key -eq $k } | Select-Object -First 1; if ($d) { $d.Title } else { $k } } }
         [void]$changes.Add([pscustomobject]@{ Kind = 'opt'; Key = $k; Label = $label; Page = 'paket'; Old = $old; New = $v })
     }
     return [pscustomobject]@{ Changes = $changes.ToArray(); Skipped = $skipped.ToArray(); Same = $same }
 }
 
 function Get-Recommendation($Sys, $Traits) {
-    $reasons = New-Object System.Collections.ArrayList
     $notes = New-Object System.Collections.ArrayList
+    if (-not $Sys) { return [pscustomobject]@{ Id = 'auto'; Reasons = @('Bilgisayarın inceleniyor...'); Notes = @(); Problems = 0 } }
     $problems = 0
-    $vram = $Traits.VramGB
-    if (-not $Sys) { return [pscustomobject]@{ Id = 'balanced'; Reasons = @('Sistem analizi henüz yok: Dengeli ayar öneriliyor.'); Notes = @(); Problems = 0 } }
-    if ($vram -gt 0) {
-        if ($vram -le 6) { $problems++; [void]$reasons.Add(("Ekran kartı belleğin {0:N0} GB (6 GB ve altı): doku ve gölgeler belleği doldurup takılma yapabilir." -f $vram)) }
-        else { [void]$notes.Add(("Ekran kartı belleği {0:N0} GB." -f $vram)) }
-    } else { [void]$notes.Add('Ekran kartı belleği okunamadı.') }
-    $ram = if ($Sys.Ram) { [double]$Sys.Ram.TotalGB } else { 0 }
-    if ($ram -gt 0) {
-        if ($ram -le 16.5) { $problems++; [void]$reasons.Add(("RAM {0:N0} GB (16 GB ve altı): oyun ve Windows birlikte belleği zorlar." -f $ram)) }
-        else { [void]$notes.Add(("RAM {0:N0} GB." -f $ram)) }
-    }
     if ($Sys.GameDrive) {
-        if ($Sys.GameDrive.Kind -eq 'HDD') { $problems++; [void]$reasons.Add(("Oyun klasörü HDD'de ({0}:): dünya yükleme ve doku akıtma yavaş olur; mümkünse SSD'ye taşı." -f $Sys.GameDrive.Letter)) }
+        if ($Sys.GameDrive.Kind -eq 'HDD') { $problems++; [void]$notes.Add(("Oyun klasörü HDD'de ({0}:): dünya yükleme ve doku akıtma yavaş olur; mümkünse SSD'ye taşı." -f $Sys.GameDrive.Letter)) }
         elseif ($Sys.GameDrive.Kind -eq 'SSD') { [void]$notes.Add('Oyun klasörü SSD''de.') }
     } else { [void]$notes.Add('Oyun klasörünün diski bilinmiyor (game-dir.txt yok).') }
     if ($Sys.CacheDrive -and $Sys.CacheDrive.Kind -eq 'HDD') { [void]$notes.Add("Cache klasörü HDD'de: Paket ayarlarından SSD'ye almak açılışı hızlandırır.") }
-    $id = 'balanced'
-    if (($vram -gt 0 -and $vram -le 4) -or ($vram -gt 0 -and $vram -le 6 -and $problems -ge 2)) { $id = 'weak' }
-    elseif ($problems -ge 1) { $id = 'fps' }
-    elseif ($vram -ge 12 -and $ram -ge 31) { $id = 'quality'; [void]$reasons.Add('Ekran kartı belleğin 12 GB ve üstü, RAM 32 GB ve üstü, oyun yavaş diskte değil: kaliteyi öne çıkarabilirsin.') }
-    else { [void]$reasons.Add('Belirgin bir zayıf nokta yok: Dengeli ayar iyi başlangıç.') }
-    return [pscustomobject]@{ Id = $id; Reasons = $reasons.ToArray(); Notes = $notes.ToArray(); Problems = $problems }
+    return [pscustomobject]@{ Id = 'auto'; Reasons = @((Get-AutoPlan $Sys $Traits).Reasons); Notes = $notes.ToArray(); Problems = $problems }
 }
 
 # =====================================================================================================
@@ -1710,7 +1813,7 @@ function Update-FpsView {
     }
     if ($p.GpuBound) { [void]$L.Add('Darboğaz: ekran kartı. Yükseltici modunu düşürmek (performans) ya da çözünürlüğü azaltmak FPS''i artırır.') }
     else {
-        [void]$L.Add('Darboğaz: işlemci (emülasyon). Çözünürlük ve grafik ayarları FPS''i az değiştirir; en çok kare üretimi etkiler.')
+        [void]$L.Add('FPS''i ekran kartı ve işlemci birlikte belirler. En çok kare üretimi ve çizim boyutu (çözünürlük, yükseltici modu) etkiler.')
         if ($p.GpuBoundHeavy) { [void]$L.Add('Kalabalık ve ağır sahnelerde ekran kartı da sınıra geliyor.') }
     }
     if ($p.FgN -gt 1 -and $p.TitleMid -lt 30) { [void]$L.Add('Oyunun kendi FPS''i 30''un altındayken kare üretimi akıcı gösterir ama tepki biraz gecikir.') }
@@ -2462,23 +2565,43 @@ function Invoke-SelfTest {
             [pscustomobject]@{ MainGpu = [pscustomobject]@{ Name = $name; Vendor = 'NVIDIA'; VramBytes = [double]($vram * 1GB) }; Ram = [pscustomobject]@{ TotalGB = $ram }
                 GameDrive = [pscustomobject]@{ Kind = $kind; Letter = 'D' }; CacheDrive = [pscustomobject]@{ Kind = 'SSD' } }
         }
+        # Get-Recommendation hep "auto" der; seçtikleri bilgisayara göre değişmeli.
         $cases = @(
-            @{ n = '24GB/64GB/SSD'; s = (Mk 24 63.9 'SSD' 'NVIDIA GeForce RTX 4090'); e = 'quality' }
-            @{ n = '12GB/16GB/SSD (bu PC: RTX 3060)'; s = (Mk 12 15.9 'SSD' 'NVIDIA GeForce RTX 3060'); e = 'fps' }
-            @{ n = '8GB/16GB/SSD (RAM)'; s = (Mk 8 15.9 'SSD' 'NVIDIA GeForce RTX 3060'); e = 'fps' }
-            @{ n = '12GB/32GB/SSD'; s = (Mk 12 31.9 'SSD' 'NVIDIA GeForce RTX 4070'); e = 'quality' }
-            @{ n = '10GB/24GB/SSD'; s = (Mk 10 23.9 'SSD' 'NVIDIA GeForce RTX 3080'); e = 'balanced' }
-            @{ n = '12GB/32GB/HDD'; s = (Mk 12 31.9 'HDD' 'NVIDIA GeForce RTX 4070'); e = 'fps' }
-            @{ n = '6GB/16GB/HDD'; s = (Mk 6 15.9 'HDD' 'NVIDIA GeForce GTX 1060'); e = 'weak' }
-            @{ n = '4GB/32GB/SSD'; s = (Mk 4 31.9 'SSD' 'NVIDIA GeForce GTX 1650'); e = 'weak' }
-            @{ n = '12GB/16GB/HDD (iyi GPU)'; s = (Mk 12 15.9 'HDD' 'NVIDIA GeForce RTX 3060'); e = 'fps' }
-            @{ n = '6GB/32GB/SSD'; s = (Mk 6 31.9 'SSD' 'NVIDIA GeForce GTX 1060'); e = 'fps' }
+            @{ n = 'RTX 4090, 64 GB'; s = (Mk 24 63.9 'SSD' 'NVIDIA GeForce RTX 4090'); res = '3840x2160'; mode = 'quality'; con = 'x'; ram = '0'; vr = '0'; gi = 'high' }
+            @{ n = 'RTX 3060 12 GB, 16 GB (bu PC)'; s = (Mk 12 15.9 'SSD' 'NVIDIA GeForce RTX 3060'); res = '2560x1440'; mode = 'quality'; con = 'x'; ram = '1'; vr = '1'; gi = 'default' }
+            @{ n = 'RTX 3060 Ti 8 GB, 16 GB'; s = (Mk 8 15.9 'SSD' 'NVIDIA GeForce RTX 3060 Ti'); res = '1920x1080'; mode = 'quality'; con = 'x'; ram = '1'; vr = '1'; gi = 'default' }
+            @{ n = 'RTX 4070 12 GB, 32 GB'; s = (Mk 12 31.9 'SSD' 'NVIDIA GeForce RTX 4070'); res = '3840x2160'; mode = 'quality'; con = 'x'; ram = '0'; vr = '1'; gi = 'default' }
+            @{ n = 'RTX 4060 8 GB, 16 GB'; s = (Mk 8 15.9 'SSD' 'NVIDIA GeForce RTX 4060'); res = '1920x1080'; mode = 'quality'; con = 'x'; ram = '1'; vr = '1'; gi = 'default' }
+            @{ n = 'GTX 1060 6 GB, 16 GB, HDD'; s = (Mk 6 15.9 'HDD' 'NVIDIA GeForce GTX 1060'); res = '1920x1080'; mode = 'performance'; con = 's'; ram = '1'; vr = '1'; gi = 'default' }
+            @{ n = 'RTX 4060 Laptop 8 GB, 16 GB'; s = (Mk 8 15.9 'SSD' 'NVIDIA GeForce RTX 4060 Laptop GPU'); res = '1920x1080'; mode = 'quality'; con = 'x'; ram = '1'; vr = '1'; gi = 'default' }
         )
         foreach ($c in $cases) {
-            $r = Get-Recommendation $c.s (Get-GpuTraits $c.s)
-            Assert ($r.Id -eq $c.e) ("oneri {0} -> {1}" -f $c.n, $c.e) ("bulunan=$($r.Id)")
-            Write-Host ("        {0}: {1}" -f $c.n, ($r.Reasons -join ' | '))
+            $t1 = Get-GpuTraits $c.s
+            $p = Get-AutoPlan $c.s $t1
+            $got = "$($p.F10['resolution'])/$($p.F10['upscaler_mode'])/$($p.Opt['console'])/ram$($p.Opt['fresh_writes'])/vram$($p.Opt['vram_pack'])/$(if ($p.F10.Contains('global_illumination_quality')) { $p.F10['global_illumination_quality'] } else { 'default' })"
+            Assert ($got -eq "$($c.res)/$($c.mode)/$($c.con)/ram$($c.ram)/vram$($c.vr)/$($c.gi)") ("otomatik ayar: {0}" -f $c.n) "bulunan=$got"
+            $full = (Get-Presets $t1 $c.s) | Where-Object { $_.Id -eq 'auto' }
+            $rs = Resolve-Preset $full $script:Schema @{} @{}
+            $dead = @($full.Opt.Keys | Where-Object { Test-DeadOnEngine ([string]$_) })
+            Assert ($rs.Skipped.Count -eq 0 -and $dead.Count -eq 0) ("otomatik ayar motorla esles: {0}" -f $c.n) ((@($rs.Skipped | ForEach-Object { $_.Key }) + $dead) -join ',')
+            Write-Host ("        {0}: {1}" -f $c.n, ($p.Reasons -join ' | '))
         }
+        $rx = [pscustomobject]@{ MainGpu = [pscustomobject]@{ Name = 'AMD Radeon RX 7800 XT'; Vendor = 'AMD'; VramBytes = [double](16GB) }; Ram = [pscustomobject]@{ TotalGB = 31.9 } }
+        $p = Get-AutoPlan $rx (Get-GpuTraits $rx)
+        Assert ($p.F10['upscaler'] -eq 'fsr' -and $p.F10['frame_generator'] -eq 'fsr' -and $p.F10['reflex'] -eq 'off' -and $p.Opt['driver_cache_ssd'] -eq '0' -and $p.Opt['dlss_int8'] -eq '0' -and $p.Opt['recording_threads'] -eq 'default') 'otomatik ayar: AMD kartta NVIDIA ozellikleri kapali'
+        # ilk acilis: yalniz auto_setup = 1 iken uygulanir, bir kez
+        $keepSys = $script:Sys; $keepPre = $script:Presets
+        $script:Sys = $cases[1].s; $script:Presets = Get-Presets (Get-GpuTraits $script:Sys) $script:Sys
+        Initialize-State
+        $script:St.OptCur['auto_setup'] = '0'; $script:St.OptCur['fresh_writes'] = '0'
+        Assert ((-not (Set-FirstRunAuto)) -and $script:St.OptCur['fresh_writes'] -eq '0') 'ilk acilis: oyuncunun mevcut ayarlarina dokunulmaz'
+        $script:St.OptCur['auto_setup'] = '1'
+        Assert ((Set-FirstRunAuto) -and $script:St.OptCur['auto_setup'] -eq '0' -and $script:St.OptCur['fresh_writes'] -eq '1' -and $script:St.F10Cur['resolution'] -eq '2560x1440' -and -not (Set-FirstRunAuto)) 'ilk acilis: yeni kurulumda bir kez kendiliginden ayarlanir'
+        $bad = @($script:St.OptCur.Keys | Where-Object { -not (Test-OptValue $_ ([string]$script:St.OptCur[$_])) })
+        Assert ($bad.Count -eq 0) 'ilk acilis: yazilacak butun paket ayarlari gecerli' ($bad -join ',')
+        Initialize-State; $script:Sys = $keepSys; $script:Presets = $keepPre
+        $dt = [IO.File]::ReadAllText((Join-Path $origRoot 'options.varsayilan.ini'))
+        Assert ($dt -match '(?m)^auto_setup = 1\s*$') 'options.varsayilan.ini: yeni kurulum otomatik ayarla baslar'
         $r = Get-Recommendation $sys $tr
         Write-Host ("   Bu bilgisayar icin oneri: {0}" -f $r.Id)
         foreach ($x in $r.Reasons) { Write-Host "        - $x" }
@@ -3465,7 +3588,7 @@ $script:MainXaml = @'
                     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                     <StackPanel VerticalAlignment="Center" Margin="0,0,20,0">
                       <TextBlock Text="Az gecikmeli kare üretimi (DLSS FG / MFG)" FontSize="14" FontWeight="SemiBold"/>
-                      <TextBlock Style="{StaticResource Dim}" Text="Ara kare açıkken ekran 4 yerine 2 tamponla çalışır: kuyrukta bekleyen kare azalır, gecikme düşer. VODKA 0.5.2'nin 'DLSS Frame Gen Pacing Fix'i (LARP_SL_BUFFERS=2). Kare üretimi kapalıyken etkisi yok."/>
+                      <TextBlock Style="{StaticResource Dim}" Text="Ara kare açıkken ekran 4 yerine 2 tamponla çalışır: kuyrukta bekleyen kare azalır, gecikme düşer. VODKA 0.5.2'nin 'DLSS Frame Gen Pacing Fix'i (LARP_SL_BUFFERS=2). Yalnız DLSS kare üretiminde işler; FSR ve XeSS'te etkisi yok. Oyunun kendi FPS'i düşükse (15 altı) hiçbir ayar gecikmeyi gideremez, 3x ve 4x yalnız görüntüyü akıcılaştırır."/>
                     </StackPanel>
                     <CheckBox x:Name="QcFgLat" Grid.Column="1" Style="{StaticResource Toggle}" VerticalAlignment="Center"/>
                   </Grid>
@@ -4930,7 +5053,7 @@ function Update-GameState {
 function Update-Presets {
     $u = $script:UI
     $traits = Get-GpuTraits $script:Sys
-    $script:Presets = Get-Presets $traits
+    $script:Presets = Get-Presets $traits $script:Sys
     $script:Rec = Get-Recommendation $script:Sys $traits
     $u.PresetPanel.Children.Clear()
     foreach ($p in $script:Presets) {
@@ -5079,8 +5202,11 @@ function Start-Analysis {
             $script:AnaBusy = $false
             Invoke-Guard {
                 Set-SystemResult $res
+                $auto = Set-FirstRunAuto
+                if ($auto) { Sync-F10Rows; Sync-Options; $auto = Save-All }
                 $nb = if ($res -and $res.GameCheck) { @($res.GameCheck.Broken).Count } else { 0 }
                 if ($nb -gt 0) { Set-Status ("Oyun klasöründe {0} kırık bağlantı var: Ana Sayfa > Oyun dosyaları." -f $nb) 'err' }
+                elseif ($auto) { Set-Status 'Bilgisayarın incelendi, sana en uygun ayarlar kendiliğinden yapıldı. Dilediğini değiştirebilirsin.' 'ok' }
                 else { Set-Status 'Sistem analizi tamam.' 'info' }
             }
         }
@@ -5101,9 +5227,10 @@ function Get-ShortAbout($Change) {
         switch ([string]$Change.Key) {
             'mip_bias' { return 'Büyütülen görüntüde dokular bir kademe net seçilir.' }
             'anisotropy16' { return 'Eğik açıdan görülen yol ve zemin dokuları netleşir (program v1.3.1 ve sonrası).' }
-            'fg_low_latency' { return 'Ara kare açıkken 2 tampon: gecikme düşer (VODKA 0.5.2 ile aynı).' }
+            'fg_low_latency' { return 'DLSS kare üretimi açıkken 2 tampon: gecikme düşer. FSR ve XeSS''te etkisi yok.' }
             'ray_reconstruction' { return 'Ray tracing gölge ve yansımalarını DLSS temizler; ekran kartını yorar (program v1.3.1 ve sonrası).' }
-            default { return 'Oyunun hedeflediği saniyedeki kare sayısı (paket ayarı, F10 değerinin önüne geçer).' }
+            'frame_rate' { return 'Oyunun hedeflediği saniyedeki kare sayısı (paket ayarı, F10 değerinin önüne geçer).' }
+            default { return '' }
         }
     }
     $t = $script:SettingText[[string]$Change.Key]
@@ -5194,6 +5321,7 @@ function Undo-All {
 # ---- Oyunu baslat -------------------------------------------------------------------------------------------------------
 function Start-Game([string]$Variant) {
     if (Get-GameRunning) { Update-GameState; Set-Status 'Oyun zaten açık. Ayarlar oyunun bir sonraki açılışında geçerli olur.' 'warn'; return }
+    if ([string]$script:St.OptCur['auto_setup'] -eq '1' -and $script:AnaBusy) { Set-Status 'Bilgisayarın inceleniyor, ayarların hazırlanıyor. Birkaç saniye sonra tekrar bas.' 'info'; return }
     if (Test-JobWriting 'Yine de başlat') { Set-Status 'Oyun başlatılmadı: önce kurulumun bitmesini bekle.' 'warn'; return }
     $cmd = Join-Path $script:Root ("series-{0}.cmd" -f $Variant)
     if (-not (Test-Path -LiteralPath $cmd)) {
