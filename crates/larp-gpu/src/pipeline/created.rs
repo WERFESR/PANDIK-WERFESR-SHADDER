@@ -396,6 +396,9 @@ pub(crate) fn save() -> Option<std::io::Result<(usize, usize)>> {
     if fresh.is_empty() && fresh_shaders.is_empty() && fresh_quads.is_empty() && fresh_drawn.is_empty() {
         return None;
     }
+    if !fresh_drawn.is_empty() {
+        super::recent::used(dir, &fresh_drawn);
+    }
     let new_shaders: Vec<_> = fresh_shaders.into_iter().filter(|s| !disk.shaders.contains(&s.hash)).collect();
     let new: Vec<_> = fresh.into_iter().filter(|(key, _)| !disk.keys.contains(key)).collect();
     let new_quads: Vec<_> = fresh_quads.into_iter().filter(|key| !disk.quads.contains(key)).collect();
@@ -847,10 +850,10 @@ pub(crate) fn quads() -> HashSet<String> {
     read_keys(&dir.join(QUADS_FILE))
 }
 
-/// The keys of the graphics pipelines actually drawn in earlier runs.
+/// The keys of the graphics pipelines actually drawn in earlier runs (`super::recent`: the last ones).
 pub(crate) fn drawn() -> HashSet<String> {
     let Some(dir) = super::blobs::dir() else { return HashSet::new() };
-    read_keys(&dir.join(DRAWN_FILE))
+    super::recent::keep(dir, read_keys(&dir.join(DRAWN_FILE)))
 }
 
 type Shaders = Vec<(&'static str, String)>;

@@ -1518,6 +1518,8 @@ fn read_file_bytes(request: &Request) -> Result<Vec<u8>, HRESULT> {
     bytes
         .try_reserve_exact(size)
         .map_err(|_| fail_with_read(request, E_OUTOFMEMORY, "allocating source", Some(0)))?;
+    // SAFETY: the vector's own room, nothing in it yet.
+    unsafe { larp_gpu::fresh::overwritten(bytes.as_mut_ptr(), size) };
     bytes.resize(size, 0);
     read_into(request, &mut bytes)?;
     Ok(bytes)
@@ -1612,6 +1614,8 @@ fn into_destination(
     // read beside first, see `execute`), so a block guarded again meanwhile
     // faults into the guard instead of failing the write.
     larp_gpu::kernel_write_begins(request.destination as usize, len);
+    // SAFETY: the request brings all of these bytes; until it completes nothing reads them.
+    unsafe { larp_gpu::fresh::overwritten(request.destination.cast(), len) };
     // SAFETY: the title's destination holds `destination_size` bytes, at
     // least `len`, and nothing else writes it until completion.
     let out = unsafe { std::slice::from_raw_parts_mut(request.destination.cast::<u8>(), len) };

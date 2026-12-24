@@ -781,7 +781,7 @@ impl BindTrace {
     /// Only the first caller marks completion. A shorter overlapping bind
     /// must not cause later callers to report a repeat while it is still in
     /// progress. This byte publishes no other data, so relaxed ordering suffices.
-    pub(crate) fn measure(&self, set_pipeline: impl FnOnce()) -> (&'static str, u64) {
+    pub(crate) fn measure(&self, set_pipeline: impl FnOnce()) -> (&'static str, u64, super::bindwhy::Why) {
         const UNSEEN: u8 = 0;
         const BINDING: u8 = 1;
         const DONE: u8 = 2;
@@ -791,8 +791,10 @@ impl BindTrace {
             self.first.compare_exchange(UNSEEN, BINDING, Relaxed, Relaxed).unwrap_or_else(|state| state)
         };
         let start = std::time::Instant::now();
+        super::bindwhy::begin(start);
         set_pipeline();
         let elapsed_us = start.elapsed().as_micros() as u64;
+        let why = super::bindwhy::end(elapsed_us);
         let class = match previous {
             UNSEEN => {
                 self.first.store(DONE, Relaxed);
@@ -801,7 +803,7 @@ impl BindTrace {
             BINDING => "concurrent_first",
             _ => "repeat",
         };
-        (class, elapsed_us)
+        (class, elapsed_us, why)
     }
 }
 
@@ -2050,7 +2052,7 @@ mod tests {
     fn pso_bind_trace_distinguishes_first_overlap_and_repeat_per_object() {
         let mut trace = BindTrace::with_threshold("same".into(), u64::MAX).unwrap();
         trace.prewarmed = true;
-        let (class, _) = trace.measure(|| {
+        let (class, ..) = trace.measure(|| {
             std::thread::scope(|scope| {
                 let other = scope.spawn(|| trace.measure(|| {}).0);
                 assert_eq!(other.join().unwrap(), "concurrent_first");

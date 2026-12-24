@@ -4147,11 +4147,20 @@ impl State {
             // SAFETY: an open list and a live pipeline.
             let set_pipeline = || unsafe { l.SetPipelineState(&p.pso) };
             if let Some(trace) = &p.bind_trace {
-                let (bind, elapsed_us) = trace.measure(set_pipeline);
+                let (bind, elapsed_us, why) = trace.measure(set_pipeline);
                 if elapsed_us >= trace.threshold_us {
                     tracing::info!(
                         elapsed_us,
                         bind,
+                        seen_disk = why.disk,
+                        seen_lock = why.lock,
+                        seen_cpu = why.cpu,
+                        seen_other = why.other,
+                        seen_no_free_ram = why.room,
+                        wait_reason = why.reason,
+                        met_file = why.met_file,
+                        met_own = why.met_own,
+                        pages_from_disk = why.faults,
                         kind = if compute { "compute" } else { "graphics" },
                         prewarmed = trace.prewarmed,
                         list = list_id,

@@ -2010,8 +2010,15 @@ fn checked_device(
     unsafe {
         let mut device: Option<ID3D12Device> = None;
         let watch = (vendor == 0x10de).then(crate::drivercache::watch_device);
+        if vendor == 0x10de {
+            static HOME: std::sync::Once = std::sync::Once::new();
+            HOME.call_once(crate::driverhome::prepare);
+        }
         let made = D3D12CreateDevice(adapter, D3D_FEATURE_LEVEL_12_0, &mut device);
         drop(watch);
+        if vendor == 0x10de {
+            crate::driverhome::report();
+        }
         made?;
         let device = device.ok_or_else(windows::core::Error::empty)?;
         let mut sm = D3D12_FEATURE_DATA_SHADER_MODEL { HighestShaderModel: D3D_SHADER_MODEL_6_6 };

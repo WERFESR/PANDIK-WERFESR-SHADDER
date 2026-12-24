@@ -198,7 +198,7 @@ fn serve_with_limit(request: &Request, limit: usize) -> Option<Result<Entry, HRE
     // successful results, and never remember uninitialised destination tails.
     Some((|| {
         let compressed = super::unpacked_source(request, 0)?;
-        let mut data = vec![0; size as usize];
+        let mut data = larp_gpu::fresh::zeroes(size as usize);
         // #820/#827: a decoder may have written part of a block when it
         // fails, with no reliable byte count. Replay the *same* source in
         // into_destination so the title sees those writes and the GPU is

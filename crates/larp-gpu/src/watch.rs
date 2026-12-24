@@ -2043,6 +2043,7 @@ fn is_view(start: usize, end: usize) -> bool {
             return false;
         }
         if info.Type == MEM_MAPPED {
+            crate::ssdmem::card_reads(start, end);
             return true;
         }
         // Committed memory that is no view (the title's heaps, ours).

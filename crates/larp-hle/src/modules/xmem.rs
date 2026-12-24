@@ -161,6 +161,15 @@ pub extern "system" fn XMemVirtualAlloc(
             kind |= MEM_WRITE_WATCH;
         }
     }
+    // A great block taken in one piece may be backed by a file on an SSD (`larp_gpu::ssdmem`).
+    let whole = MEM_RESERVE | MEM_COMMIT;
+    if constrained && !placeholder && kind & whole == whole && protect == PAGE_READWRITE {
+        if let Some(at) = larp_gpu::ssdmem::block(size, lowest, highest) {
+            larp_gpu::regions::reserved(at as usize, size, asked_kind, flags, asked_protect, false);
+            tracing::info!(size, kind = format_args!("{asked_kind:#x}"), flags = format_args!("{flags:#x}"), protect = format_args!("{asked_protect:#x}"), "XMemVirtualAlloc: a block on the SSD");
+            return at;
+        }
+    }
     // SAFETY: the title's own arguments, cleaned of console bits; the
     // parameter points at `requirements`, which outlives the call.
     let at = unsafe {

@@ -37,6 +37,12 @@ use std::time::{Duration, Instant};
 use super::Shader;
 use super::host::{GraphicsState, HostPipeline};
 
+mod bindset;
+
+/// Whether the page at this address is kept in RAM for binding (`LARP_PSO_PIN`).
+pub(super) fn pinned(at: usize) -> bool {
+    bindset::pinned(at)
+}
 mod prebind;
 
 /// Startup preload priority tiers for graphics pipelines kept resident in RAM.
@@ -1541,6 +1547,7 @@ pub(super) fn startup_active() -> bool {
 fn end_startup() {
     set_worker_phase(&HOLD, false);
     prebind::finish();
+    bindset::start();
 }
 
 const HOLD_EMPTY: Duration = Duration::from_secs(3);

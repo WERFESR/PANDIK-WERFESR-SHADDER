@@ -1181,12 +1181,14 @@ static FUNCTIONS: Table<24> = {
     Table(f)
 };
 
+mod bindwhy;
 mod blobs;
 mod created;
 pub(crate) mod host;
 pub(crate) mod samplers;
 mod make;
 mod manifest;
+mod recent;
 mod share;
 
 /// Has the blobs' writer append to the lists of the title's creations
@@ -1206,6 +1208,11 @@ pub(crate) fn removal_note() -> String {
 /// (`crate::stall`).
 pub fn stacks_at_stall(dump: fn()) {
     crate::stall::stacks_with(dump);
+}
+
+/// That folder, once it is set.
+pub(crate) fn cache_folder() -> Option<&'static std::path::PathBuf> {
+    blobs::dir()
 }
 
 /// Keeps compiled host pipelines, and the list of the pipelines the title
