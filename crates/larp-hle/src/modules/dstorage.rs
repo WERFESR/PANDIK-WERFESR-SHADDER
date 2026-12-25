@@ -34,6 +34,7 @@ use std::sync::{Condvar, Mutex, MutexGuard, OnceLock};
 use larp_formats::bcpack::{self, Tables};
 use larp_gpu::mips::Destination;
 
+mod direct;
 mod inflate_cache;
 mod stats;
 mod store;
@@ -278,11 +279,19 @@ struct File {
     length: Option<u64>,
     /// Per-worker reopened handles so concurrent `seek_read` calls don't
     /// serialize on Windows' kernel `FILE_OBJECT` lock (#3951, ~4x faster).
-    readers: Mutex<Vec<std::fs::File>>,
+    readers: Mutex<Vec<Reader>>,
     no_readers: AtomicBool,
+    /// No reader of this file past the cache any more ([`direct`]).
+    no_direct: AtomicBool,
     /// What the decoded-result store knows it by (`None`: its size and
     /// time could not be read; nothing of it is stored).
     id: Option<store::FileId>,
+}
+
+/// A worker's own handle on a file, and whether it reads past Windows' file cache.
+struct Reader {
+    file: std::fs::File,
+    direct: bool,
 }
 
 impl File {
@@ -291,6 +300,7 @@ impl File {
         Self {
             generation: NEXT_OPEN.fetch_add(1, Ordering::Relaxed),
             length: file.metadata().ok().map(|m| m.len()),
+            no_direct: AtomicBool::new(!(direct::on() && direct::fits(&file))),
             file,
             readers: Mutex::new(Vec::new()),
             no_readers: AtomicBool::new(false),
@@ -298,7 +308,7 @@ impl File {
         }
     }
 
-    fn reader(&self) -> Option<std::fs::File> {
+    fn reader(&self) -> Option<Reader> {
         if let Some(reader) = self.readers.lock().unwrap_or_else(|e| e.into_inner()).pop() {
             return Some(reader);
         }
@@ -307,18 +317,28 @@ impl File {
         }
         use std::os::windows::io::AsRawHandle;
         use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
-        use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, ReOpenFile};
+        use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_NO_BUFFERING, FILE_SHARE_READ, ReOpenFile};
         const GENERIC_READ: u32 = 0x8000_0000;
         // SAFETY: `self.file` is an open handle; the reopened handle is owned by us.
-        let handle = unsafe { ReOpenFile(self.file.as_raw_handle(), GENERIC_READ, FILE_SHARE_READ, 0) };
-        if handle.is_null() || handle == INVALID_HANDLE_VALUE {
+        let open = |flags| unsafe { ReOpenFile(self.file.as_raw_handle(), GENERIC_READ, FILE_SHARE_READ, flags) };
+        let failed = |handle: *mut c_void| handle.is_null() || handle == INVALID_HANDLE_VALUE;
+        if !self.no_direct.load(Ordering::Relaxed) {
+            let handle = open(FILE_FLAG_NO_BUFFERING);
+            if !failed(handle) {
+                // SAFETY: freshly opened handle owned exclusively by this `File`.
+                return Some(Reader { file: unsafe { std::fs::File::from_raw_handle(handle) }, direct: true });
+            }
+            self.no_direct.store(true, Ordering::Relaxed);
+        }
+        let handle = open(0);
+        if failed(handle) {
             if !self.no_readers.swap(true, Ordering::Relaxed) {
                 tracing::debug!(error = %std::io::Error::last_os_error(), "dstorage: ReOpenFile failed; using shared handle");
             }
             return None;
         }
         // SAFETY: freshly opened handle owned exclusively by this `File`.
-        Some(unsafe { std::fs::File::from_raw_handle(handle) })
+        Some(Reader { file: unsafe { std::fs::File::from_raw_handle(handle) }, direct: false })
     }
 }
 
@@ -1552,8 +1572,16 @@ fn read_from(request: &Request, out: &mut [u8]) -> Result<(), HRESULT> {
     }
     // SAFETY: a file object we created; the title keeps it open.
     let entry = &unsafe { &*request.source.cast::<Instance<File>>() }.state;
-    let owned = entry.reader();
-    let file = owned.as_ref().unwrap_or(&entry.file);
+    let mut owned = entry.reader();
+    if let Some(reader) = owned.take_if(|r| r.direct) {
+        if direct::read(&reader.file, out, request.offset) {
+            entry.readers.lock().unwrap_or_else(|e| e.into_inner()).push(reader);
+            return Ok(());
+        }
+        // This handle goes, and the file is read through the cache from now on.
+        entry.no_direct.store(true, Ordering::Relaxed);
+    }
+    let file = owned.as_ref().map_or(&entry.file, |r| &r.file);
     let result = read_exact_at(file, out, request.offset);
     if let Some(reader) = owned {
         entry.readers.lock().unwrap_or_else(|e| e.into_inner()).push(reader);

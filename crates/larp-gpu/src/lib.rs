@@ -84,6 +84,7 @@ pub mod device;
 mod draw;
 mod drivercache;
 mod driverhome;
+pub use driverhome::file_seeks;
 pub mod fresh;
 pub mod ssdmem;
 pub use drivercache::driver_cache_used;

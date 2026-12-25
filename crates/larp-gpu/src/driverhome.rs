@@ -111,6 +111,20 @@ pub(crate) fn seeks(path: &Path) -> Option<bool> {
     }
 }
 
+/// [`seeks`] of the disk an open file really is on, asked of each drive once.
+pub fn file_seeks(file: &std::fs::File) -> Option<bool> {
+    use std::os::windows::{ffi::OsStringExt, io::AsRawHandle};
+    static SAID: std::sync::Mutex<std::collections::BTreeMap<char, Option<bool>>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+    let mut name = [0u16; 2048];
+    // SAFETY: an open file and a buffer of the length given.
+    let len = unsafe {
+        windows_sys::Win32::Storage::FileSystem::GetFinalPathNameByHandleW(file.as_raw_handle(), name.as_mut_ptr(), name.len() as u32, 0)
+    } as usize;
+    let path = PathBuf::from(std::ffi::OsString::from_wide(name.get(..len).filter(|n| !n.is_empty())?));
+    let mut said = SAID.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    *said.entry(letter(&path)?).or_insert_with(|| seeks(&path))
+}
+
 pub(crate) fn free(path: &Path) -> u64 {
     let Some(at) = real(path) else { return 0 };
     let mut bytes = 0u64;
@@ -498,6 +512,10 @@ mod tests {
         assert!(letter(&real(&own.join("not").join("there")).unwrap()).is_some());
         assert!(free(&own) > 0);
         assert!(seeks(&own).is_some());
+        let exe = std::env::current_exe().unwrap();
+        let file = std::fs::File::open(&exe).unwrap();
+        assert_eq!(file_seeks(&file), seeks(&exe));
+        assert_eq!(file_seeks(&file), seeks(&exe));
     }
 
     #[test]

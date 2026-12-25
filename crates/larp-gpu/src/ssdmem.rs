@@ -6,8 +6,12 @@
 //!
 //! What: a block the title reserves and commits in one piece, of [`LEAST`] or more, is a view of a file of our
 //! own instead of private memory. Windows then writes that block's pages to the file and reads them from it. The
-//! file's room is taken at once, so a disk filling up later cannot hurt; the file goes when the program ends,
-//! however it ends. Such a block also no longer counts against the page files.
+//! file goes when the program ends, however it ends. Such a block also no longer counts against the page files.
+//!
+//! The file is sparse. In a plain one, the first page written far into it makes NTFS fill everything before it
+//! with zeroes: 768 MB and 1.7 s for one page (measured 2026-12-25), up to 2.3 GB in a run, just as the world
+//! loads, after which an SSD without its own memory stood still for 10 to 20 s. A sparse file takes its room as
+//! it is written, so the room of every block made is kept free by the count in [`ROOM`].
 //!
 //! - `auto`: only where a page file is on a disk with moving parts and the cache folder is on one without.
 //! - a folder: that one.
@@ -25,6 +29,8 @@ use windows_sys::Win32::Foundation::{CloseHandle, GENERIC_READ, GENERIC_WRITE, I
 use windows_sys::Win32::Storage::FileSystem::{
     CREATE_ALWAYS, CreateFileW, FILE_ATTRIBUTE_TEMPORARY, FILE_BEGIN, FILE_FLAG_DELETE_ON_CLOSE, SetEndOfFile, SetFilePointerEx,
 };
+use windows_sys::Win32::System::IO::DeviceIoControl;
+use windows_sys::Win32::System::Ioctl::FSCTL_SET_SPARSE;
 use windows_sys::Win32::System::Memory::{
     CreateFileMappingW, MEM_ADDRESS_REQUIREMENTS, MEM_EXTENDED_PARAMETER, MapViewOfFile3, MemExtendedParameterAddressRequirements,
     PAGE_READWRITE,
@@ -35,6 +41,9 @@ use windows_sys::Win32::System::Threading::GetCurrentProcess;
 const LEAST: usize = 256 << 20;
 /// Bytes left free on the disk.
 const SPARE: u64 = 3 << 29;
+
+/// Bytes of the blocks made, whose files may still grow to them.
+static ROOM: AtomicU64 = AtomicU64::new(0);
 
 /// The blocks made: address and size.
 static BLOCKS: Mutex<Vec<(usize, usize)>> = Mutex::new(Vec::new());
@@ -105,6 +114,11 @@ fn make(folder: &Path, name: &str, len: usize, lowest: usize, highest: usize) ->
             handles.iter().for_each(|&h| _ = CloseHandle(h));
             Err(error)
         };
+        let mut told = 0;
+        if DeviceIoControl(file, FSCTL_SET_SPARSE, std::ptr::null(), 0, std::ptr::null_mut(), 0, &mut told, std::ptr::null_mut()) == 0 {
+            // No sparse files there: what a plain one costs is said above.
+            return close(&[file]);
+        }
         if SetFilePointerEx(file, len as i64, std::ptr::null_mut(), FILE_BEGIN) == 0 || SetEndOfFile(file) == 0 {
             return close(&[file]);
         }
@@ -138,13 +152,14 @@ pub fn block(len: usize, lowest: usize, highest: usize) -> Option<*mut c_void> {
     let folder = folder()?;
     let free = crate::driverhome::free(folder);
     let mb = len >> 20;
-    if free < len as u64 + SPARE {
+    if free < len as u64 + ROOM.load(Relaxed) + SPARE {
         tracing::info!(mb, free_mb = free >> 20, "title memory on an SSD: too little room for this block (LARP_SSD_HEAP)");
         return None;
     }
     let name = format!("werfesr-bellek-{}.tmp", MADE.fetch_add(1, Relaxed));
     match make(folder, &name, len, lowest, highest) {
         Ok(at) => {
+            ROOM.fetch_add(len as u64, Relaxed);
             BLOCKS.lock().unwrap_or_else(PoisonError::into_inner).push((at, len));
             tracing::info!(mb, at = format_args!("{at:#x}"), free_mb = free >> 20, folder = %folder.display(), "title memory on an SSD: a block is backed by a file there, not the page file (LARP_SSD_HEAP)");
             Some(at as *mut c_void)
@@ -199,5 +214,29 @@ mod tests {
             VirtualUnlock(at as *const _, LEN);
             assert!(bytes[LEN - 5000..].iter().all(|&b| b == 7) && bytes[LEN - 5001] == 0);
         }
+    }
+    #[test]
+    fn a_page_at_the_end_does_not_write_the_file_before_it() {
+        use std::os::windows::fs::MetadataExt;
+        use windows_sys::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_SPARSE_FILE, GetCompressedFileSizeW};
+        use windows_sys::Win32::System::Memory::FlushViewOfFile;
+        let folder = std::env::temp_dir().join(format!("werfesr-ssdmem-sparse-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        const LEN: usize = 64 << 20;
+        let at = make(&folder, "b.tmp", LEN, 1 << 32, (1 << 40) - 1).unwrap();
+        // SAFETY: the view just made, which stays.
+        unsafe {
+            *((at + LEN - 1) as *mut u8) = 7;
+            assert_ne!(FlushViewOfFile((at + LEN - 4096) as *const _, 4096), 0);
+        }
+        let path = folder.join("b.tmp");
+        // The folder's own entry: nobody else opens the file.
+        let entry = std::fs::read_dir(&folder).unwrap().next().unwrap().unwrap().metadata().unwrap();
+        assert_ne!(entry.file_attributes() & FILE_ATTRIBUTE_SPARSE_FILE, 0);
+        let wide = crate::driverhome::wide(path.as_os_str());
+        let mut high = 0;
+        // SAFETY: a terminated path and a number of ours.
+        let taken = unsafe { GetCompressedFileSizeW(wide.as_ptr(), &mut high) };
+        assert!(high == 0 && taken <= 1 << 20, "{taken} bytes taken for one page");
     }
 }

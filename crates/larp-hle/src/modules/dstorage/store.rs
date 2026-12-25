@@ -69,6 +69,7 @@ const INDEX_CHUNK_RECORDS: usize = (64 << 10) / INDEX_RECORD;
 
 const FILE_SHARE_READ: u32 = 1;
 const FILE_SHARE_WRITE: u32 = 2;
+const FILE_FLAG_NO_BUFFERING: u32 = 0x2000_0000;
 
 /// Not opened yet, being read, serving, or failed to open (nothing served
 /// or stored).
@@ -576,6 +577,9 @@ pub(crate) fn wanted<'a>(request: &Request, file: Option<&'a FileId>) -> Option<
 /// Per-thread reader handle and reusable scratch buffer for cache hits.
 struct Reader {
     open: Option<(PathBuf, std::fs::File)>,
+    /// The same file, read past Windows' file cache (`super::direct`), and whether it was refused.
+    direct: Option<std::fs::File>,
+    no_direct: bool,
     scratch: Vec<u8>,
 }
 
@@ -583,6 +587,8 @@ impl Reader {
     const fn new() -> Self {
         Self {
             open: None,
+            direct: None,
+            no_direct: false,
             scratch: Vec::new(),
         }
     }
@@ -590,6 +596,7 @@ impl Reader {
     fn file_for(&mut self, path: &Path) -> Option<&std::fs::File> {
         let matches = self.open.as_ref().is_some_and(|(p, _)| p == path);
         if !matches {
+            self.direct = None;
             self.open = OpenOptions::new()
                 .read(true)
                 .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
@@ -598,6 +605,29 @@ impl Reader {
                 .map(|file| (path.to_path_buf(), file));
         }
         self.open.as_ref().map(|(_, file)| file)
+    }
+
+    /// Fills `out` from the data file, open already ([`Self::file_for`]), past the cache; false if it is to be
+    /// read as ever.
+    fn read_direct(&mut self, path: &Path, out: &mut [u8], at: u64) -> bool {
+        if self.no_direct {
+            return false;
+        }
+        if self.direct.is_none() {
+            self.direct = OpenOptions::new()
+                .read(true)
+                .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+                .custom_flags(FILE_FLAG_NO_BUFFERING)
+                .open(path)
+                .ok()
+                .filter(super::direct::fits);
+        }
+        let read = self.direct.as_ref().is_some_and(|file| super::direct::read(file, out, at));
+        if !read {
+            self.direct = None;
+            self.no_direct = true;
+        }
+        read
     }
 
     fn return_scratch(&mut self, buf: Vec<u8>) {
@@ -699,13 +729,19 @@ impl Wanted<'_> {
         let (mut record, read) = READER.with(|cell| {
             let mut reader = cell.borrow_mut();
             let mut record = std::mem::take(&mut reader.scratch);
-            let Some(file) = reader.file_for(&store.data) else {
+            if reader.file_for(&store.data).is_none() {
                 reader.return_scratch(record);
                 return (Vec::new(), None);
-            };
+            }
             if record.len() < need {
                 record.resize(need, 0);
             }
+            if super::direct::on() && reader.read_direct(&store.data, &mut record[..need], loc.offset) {
+                return (record, Some(true));
+            }
+            let Some(file) = reader.file_for(&store.data) else {
+                return (record, None);
+            };
             let ok = read_all_at(file, &mut record[..need], loc.offset).is_ok();
             (record, Some(ok))
         });
@@ -954,6 +990,32 @@ mod tests {
         assert_eq!(reloaded_files.data_end, expected_data_end);
         assert_eq!(w_small.get_from(&reloaded).expect("reloaded small").bytes(), small.as_slice());
         assert_eq!(w_large.get_from(&reloaded).expect("reloaded large").bytes(), large.as_slice());
+    }
+
+    #[test]
+    fn a_record_just_written_is_read_past_the_cache_and_a_refusal_lasts() {
+        let dir = TempDir::new("direct");
+        let store = Store::new(&dir.0, 64 << 20);
+        let mut files = load(&store, &dir.0).expect("load store");
+        let file = fake_file("G:\\data\\direct.rpf");
+        let mut write_buf = Vec::new();
+        let mut reader = Reader::new();
+        for (i, len) in [100, 4096, 300 << 10].into_iter().enumerate() {
+            let payload: Vec<u8> = (0..len).map(|b| (b * 7 + i) as u8).collect();
+            let entry = make_entry(&file, 0x100 * (i as u64 + 1), payload.clone());
+            append_entry(&store, &mut files, &entry, &mut write_buf).expect("write");
+            let loc = store.index.read().unwrap()[&entry.key];
+            if !super::super::direct::fits(reader.file_for(&store.data).expect("data file")) {
+                return; // This disk is read through the cache.
+            }
+            let mut record = vec![0; loc.record_len() as usize];
+            assert!(reader.read_direct(&store.data, &mut record, loc.offset));
+            assert_eq!(&record[record.len() - len..], payload.as_slice());
+        }
+        assert!(reader.direct.is_some());
+        assert!(!reader.read_direct(&store.data, &mut [0; 8], files.data_end));
+        assert!(reader.direct.is_none() && !reader.read_direct(&store.data, &mut [0; 8], 0));
+        assert!(reader.file_for(&store.data).is_some());
     }
 
     #[test]
