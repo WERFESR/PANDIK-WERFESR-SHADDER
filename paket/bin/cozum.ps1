@@ -149,6 +149,10 @@ function Get-LogFindings([string]$Bin, $M, [hashtable]$Opt, [hashtable]$F10, $Sy
             & $add 'nr' 'warn' 'Yerleşik DLSS 5 ekran kartını çok yoruyor' ("DLSS 5 her karede {0:0} ms ekran kartı süresi harcıyor (model boyutu %{1:0}). Bu, FPS'in büyük kısmını yiyor. Çözüm: model boyutunu %{2:0}'ye indir; görüntü biraz yumuşar, FPS belirgin artar (RTX 3060: %100'de 39 ms, %50'de 12 ms)." -f $ms, ($sc * 100), ([double]::Parse($to, $script:Inv) * 100)) @(@{ Kind = 'opt'; Key = 'neural_rendering_scale'; Value = $to })
         }
     }
+    # 5b. RAM'i az bilgisayarda oyun dosyaları Windows'un önbelleğinden okununca oyunun belleği diske gider: uzun donmalar.
+    if ($ramGB -gt 0 -and $ramGB -lt 24 -and $M.WorldSec -ge 60 -and $M.BigHitches -ge 2 -and (& $o 'direct_reads') -ne '1') {
+        & $add 'dosyaoku' 'warn' 'Oyun dosyaları RAM''i dolduruyor' ("Son oyunda yarım saniyeyi aşan {0} donma var ve bilgisayarda {1:0} GB RAM var. Oyun gezerken diskten sürekli okur; bu dosyalar RAM'i doldurunca Windows oyunun kendi belleğini diske atar ve oyun onu beklerken donar. Çözüm: 'Oyun dosyalarını RAM'i doldurmadan oku' ayarı. Görüntü değişmez." -f $M.BigHitches, $ramGB) @(@{ Kind = 'opt'; Key = 'direct_reads'; Value = '1' })
+    }
     # 6. RAM az ve hafıza tasarrufu kapalı (16-24 GB).
     if ($null -ne $M.Floor1Phys -and $M.Floor1Phys -lt 1500 -and $ramGB -gt 0 -and $ramGB -le 24.5 -and (& $o 'memory_saver') -ne '1') {
         & $add 'memsaver' 'warn' 'RAM sıkışıyor' ("Bilgisayarda {0:0} GB RAM var ve oyun açılırken boş RAM {1} MB'a inmişti. Çözüm: 'Hafıza tasarrufu': ekran kartının sistem RAM'inde tuttuğu boştaki kopyalar daha erken bırakılır." -f $ramGB, $M.Floor1Phys) @(@{ Kind = 'opt'; Key = 'memory_saver'; Value = '1' })

@@ -11,7 +11,7 @@ param(
     [string]$PackageRoot
 )
 $ErrorActionPreference = 'Stop'
-$script:LauncherVersion = '2.6'
+$script:LauncherVersion = '2.6.1'
 
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Xaml
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
@@ -560,7 +560,7 @@ function Join-Keys($arr) { return (@($arr) -join ', ') }
 $script:OptDefaults = [ordered]@{
     auto_setup = '0'; frame_rate = '60'; stream_budget = 'tier'; mouse_keyboard = '1'; mouse_sensitivity = 'default'
     mouse_invert_y = '0'; tr_patch_update = '1'; werfesr_menu = '1'; cache_dir = 'default'; fullscreen = '1'
-    button_prompts = 'auto'; rt_sun_shadow_floor = '1'; range_allocator_fix = '1'; title_watchdog = '1'; mip_bias = 'off'; coop = 'off'; mfg_unlocker = '0'; console = 's'; anisotropy16 = '0'; ray_reconstruction = '0'; fg_low_latency = '0'; fast_inflate = '0'; cold_skip = '0'; short_pipeline_wait = '0'; dlss_preset = 'default'; recording_threads = 'default'; skip_intro = '0'; keep_world_load = '0'; quad_prewarm = '0'; pipeline_frame_wait = '0'; audio_lock = '0'; fast_first_compile = '0'; cvv = '0'; no_tearing = '0'; dxcache_warm = '0'; dlss_int8 = '0'; vram_pack = '0'; copy_slab_reuse = '0'; rt_compact = '0'; visual_fixes = '0'; neural_rendering = '0'; neural_rendering_scale = '0.5'; drawn_preload_low_ram = '0'; ram_protect = '0'; achievements = '0'; detailed_logs = '0'; stability_guards = '0'; ram_v115 = '0'; ram_lean = '0'; ram_prefetch = '0'; window_fence = '0'; hair_snapshot = '0'; gpu_times = '0'; hitch_stacks = '0'; texture_budget = 'tier'; pso_prebind = '0'; recent_pipelines = '0'; fresh_writes = '0'; ssd_heap = '0'; pipeline_pin = '0'; driver_cache_ssd = '0'; xess_free_base = '0'; memory_saver = '0'; grow_counts_copies = '0'; trim_list_buffers = '0'; fps_cap_keep = '0'; discord = '0'; discord_app_id = ''; inflate_cache = '0'; dstorage_staging = 'default'
+    button_prompts = 'auto'; rt_sun_shadow_floor = '1'; range_allocator_fix = '1'; title_watchdog = '1'; mip_bias = 'off'; coop = 'off'; mfg_unlocker = '0'; console = 's'; anisotropy16 = '0'; ray_reconstruction = '0'; fg_low_latency = '0'; fast_inflate = '0'; cold_skip = '0'; short_pipeline_wait = '0'; dlss_preset = 'default'; recording_threads = 'default'; skip_intro = '0'; keep_world_load = '0'; quad_prewarm = '0'; pipeline_frame_wait = '0'; audio_lock = '0'; fast_first_compile = '0'; cvv = '0'; no_tearing = '0'; dxcache_warm = '0'; dlss_int8 = '0'; vram_pack = '0'; copy_slab_reuse = '0'; rt_compact = '0'; visual_fixes = '0'; neural_rendering = '0'; neural_rendering_scale = '0.5'; drawn_preload_low_ram = '0'; ram_protect = '0'; achievements = '0'; detailed_logs = '0'; stability_guards = '0'; ram_v115 = '0'; ram_lean = '0'; ram_prefetch = '0'; window_fence = '0'; hair_snapshot = '0'; gpu_times = '0'; hitch_stacks = '0'; texture_budget = 'tier'; pso_prebind = '0'; recent_pipelines = '0'; fresh_writes = '0'; ssd_heap = '0'; direct_reads = '0'; pipeline_pin = '0'; driver_cache_ssd = '0'; xess_free_base = '0'; memory_saver = '0'; grow_counts_copies = '0'; trim_list_buffers = '0'; fps_cap_keep = '0'; discord = '0'; discord_app_id = ''; inflate_cache = '0'; dstorage_staging = 'default'
     shadder_tier = 'auto'; card_budget = 'tier'; kept_mips_mb = 'tier'; arena_keep_mb = 'tier'; anisotropy = 'tier'; rt_minimize_memory = 'tier'; rt_positions_mb = 'tier'; rt_fast_trace = 'tier'; dstorage_cache_gb = 'default'; fma_split = '1'; hair_tile_shadows = '1'; weather_fix = '1'; lazy_pipelines = '0'; parachute_guard = '1'; async_compute = '1'; perf_overlay_start = '0'; hide_pipeline_banner = '0'; gpu_crash_diag = '0'; above_normal_priority = '1'; vsync = '0'; fg_fps_cap = 'off'; ultrawide = 'auto'
 }
 
@@ -827,7 +827,8 @@ $script:PerfOptDefs = @(
     @{ Key = 'pso_prebind'; Title = 'Shader hatlarını açılışta sürücüye tanıt (deneysel)'; Text = 'Her shader hattı açılışta bir kez sürücüye verilir (LARP_PSO_PREBIND). Ölçüm (23.12.2026, 16 GB RAM): oyun yaklaşık 1,2 GB fazla bellek istedi, sürüşteki donmalar geçmedi. 16 GB RAM''de kapalı kalsın; 32 GB ve üstünde denenebilir.' }
     @{ Key = 'recent_pipelines'; Title = 'Yalnızca son oyunlarda kullanılan shader''ları hazırla'; Text = 'Oyun, bugüne kadar gezdiğin her yerin shader hattını menüde RAM''e yükler ve bu liste hep büyür (ölçümde 4.354 hat, bir oyunda kullanılan yaklaşık 1.500). Açıkken yalnızca son üç oyunda çizilenler yüklenir; 16 GB RAM''de yaklaşık 1 GB yer açılır ve takılmalar azalır. Hiçbir şey silinmez, eksik kalan hat görüldüğü an önbellekten gelir. İlk üç oyunda liste toplanır, sonra devreye girer. Görüntü değişmez (LARP_DRAWN_RUNS).' }
     @{ Key = 'fresh_writes'; Title = 'Üstüne yazılacak belleği diskten geri okuma'; Text = 'Oyun şehir verisini daha önce kullandığı belleğe yazar. O bellek diske atılmışsa Windows, birazdan silinecek eski içeriği önce diskten geri okur ve veri geç gelir. Açıkken bu boş okuma atlanır; dokular ve binalar daha erken gelir. 16 GB RAM''li bilgisayarlar için. Görüntü değişmez (LARP_FRESH_WRITES).' }
-    @{ Key = 'ssd_heap'; Title = 'RAM taşınca HDD yerine SSD kullan'; Text = 'RAM yetmeyince Windows oyunun belleğini sayfa dosyasına yazar; o dosya HDD''deyse her parça 10-20 ms bekletir ve oyun takılır. Açıkken oyunun en büyük üç bellek bloğu (2,3 GB) önbellek klasörünün SSD''sindeki geçici bir dosyaya bağlanır. Yer baştan ayrılır, SSD''de en az 1,5 GB boş bırakılır, dosya oyun kapanınca kendiliğinden silinir. Yer yoksa, SSD yoksa ya da sayfa dosyası zaten SSD''deyse hiçbir şey değişmez. Görüntü değişmez (LARP_SSD_HEAP).' }
+    @{ Key = 'ssd_heap'; Title = 'RAM taşınca HDD yerine SSD kullan'; Text = 'RAM yetmeyince Windows oyunun belleğini sayfa dosyasına yazar; o dosya HDD''deyse her parça 10-20 ms bekletir ve oyun takılır. Açıkken oyunun en büyük üç bellek bloğu (2,3 GB) önbellek klasörünün SSD''sindeki geçici bir dosyaya bağlanır. Dosya yalnızca kullanıldığı kadar yer tutar, SSD''de en az 1,5 GB boş bırakılır, dosya oyun kapanınca kendiliğinden silinir. Yer yoksa, SSD yoksa ya da sayfa dosyası zaten SSD''deyse hiçbir şey değişmez. Görüntü değişmez (LARP_SSD_HEAP).' }
+    @{ Key = 'direct_reads'; Title = 'Oyun dosyalarını RAM''i doldurmadan oku (donma önleyici)'; Text = 'Oyun gezerken diskten saniyede 60-100 MB okur. Normalde bunların hepsi önce Windows''un dosya önbelleğine girer; RAM doluysa Windows yer açmak için oyunun kendi belleğini diske atar, sonra geri ister ve oyun donar. Açıkken dosyalar konsoldaki gibi önbelleğe girmeden okunur. Ölçüm (25.12.2026, 16 GB RAM, aynı yol): 8 donma / 3,6 sn yerine 1-3 donma / 0,2-0,5 sn. Oyun HDD''deyse kendiliğinden eski yolla okunur. Görüntü değişmez (LARP_DSTORAGE_DIRECT).' }
     @{ Key = 'pipeline_pin'; Title = 'Sürüş takılmalarını önle (shader hatlarını RAM''de tut)'; Text = 'RAM dolunca Windows, ekran kartı sürücüsünün shader kayıtlarını diske atıyor; şehirde o shader''a sıra gelince oyun diski bekleyip takılıyor. Açıkken her hat menüde bir kez sürücüye verilir, sonra kullanılırken gereken küçük kısım (ölçümde 7.000 hat için yaklaşık 140 MB) bulunup RAM''e kilitlenir. Menüde bir kez, yaklaşık 5 saniye sürer. Görüntü değişmez (LARP_PSO_PIN).' }
     @{ Key = 'driver_cache_ssd'; Title = 'NVIDIA''nın shader deposunu SSD''de tut'; Text = 'NVIDIA sürücüsü bu oyunun shader''larını AppData''daki kendi klasöründe tutar. O klasör HDD''deyse oyunun açılması 4 dakikayı bulabilir ve sürüşte her yeni shader diski bekletir. Açıkken yalnızca bu oyun için SSD''deki bir klasör kullanılır (AppData\LocalLow veya oyunun önbellek klasörü, boş yere bakılarak). Eski dosyalar silinmez ve taşınmaz, diğer oyunlar etkilenmez. Klasör zaten SSD''deyse hiçbir şey değişmez. SSD''de hazır depo yoksa ilk açılış uzun sürebilir (LARP_DRIVER_CACHE_HOME).' }
     @{ Key = 'hitch_stacks'; Title = 'Donma ölçümü (donma avı)'; Text = 'Bir kare 110 ms''yi geçince oyunun o anda neyi beklediğini logs\takilma-yigin.log dosyasına yazar (LARP_HITCH_STACKS). Donmaların sebebini bulmak içindir. Ağırdır: kendisi de donma ekler, normal oyunda açma.' }
@@ -894,6 +895,7 @@ function Test-OptValue([string]$Key, [string]$Value) {
         'recent_pipelines' { return $Value -in '0', '1' }
         'fresh_writes' { return $Value -in '0', '1' }
         'ssd_heap' { return $Value -in '0', '1' }
+        'direct_reads' { return $Value -in '0', '1' }
         'pipeline_pin' { return $Value -in '0', '1' }
         'driver_cache_ssd' { return $Value -in '0', '1' }
         'texture_budget' { return $Value -cin 'tier', 'console' }
@@ -1402,7 +1404,7 @@ function Get-AutoPlan($Sys, $Traits, [bool]$Wide10 = $false) {
         recording_threads = $(if ($Traits.Nvidia -and $threads -le 12) { '5' } else { 'default' })
         # RAM
         ram_lean = (& $on ($ram -lt 31)); memory_saver = (& $on $few); recent_pipelines = (& $on $few); fresh_writes = (& $on $few)
-        ssd_heap = (& $on $few); pipeline_pin = (& $on ($few -and $ram -ge 14)); drawn_preload_low_ram = (& $on ($few -and $ram -ge 14))
+        ssd_heap = (& $on $few); direct_reads = (& $on $few); pipeline_pin = (& $on ($few -and $ram -ge 14)); drawn_preload_low_ram = (& $on ($few -and $ram -ge 14))
         driver_cache_ssd = (& $on $Traits.Nvidia)
         # Ekran kartı belleği
         vram_pack = (& $on ($vram -le 12.5)); rt_compact = (& $on ($vram -le 12.5)); grow_counts_copies = (& $on ($vram -le 12.5)); trim_list_buffers = (& $on ($vram -le 12.5))
@@ -2306,6 +2308,9 @@ function Invoke-SelfTest {
         $fx2 = @(Get-LogFindings '' $lm @{ drawn_preload_low_ram = '1' } @{} $null ($fake -join "`n"))
         Assert (-not @($fx2 | Where-Object { $_.Id -eq 'lowram' }).Count) 'log analizi: acik ayar tekrar onerilmez'
         Assert ((Get-LogFindings '' (Get-LogMetrics '') @{} @{} $null '').Count -eq 0) 'log analizi: bos logda oneri yok'
+        $dm = Get-LogMetrics ''; $dm.WorldSec = 300.0; $dm.BigHitches = 4
+        $ds = { param($ram, $on) @((Get-LogFindings '' $dm @{ direct_reads = $on; memory_saver = '1' } @{} ([pscustomobject]@{ Ram = [pscustomobject]@{ TotalGB = $ram } }) '') | Where-Object { $_.Id -eq 'dosyaoku' }) }
+        Assert (@(& $ds 15.9 '0').Count -eq 1 -and @(& $ds 15.9 '1').Count -eq 0 -and @(& $ds 31.9 '0').Count -eq 0 -and (& $ds 15.9 '0')[0].Changes[0].Key -eq 'direct_reads') 'log analizi: uzun donmada onbellege girmeden okuma onerilir'
         Assert (Test-OptValue 'drawn_preload_low_ram' '1') 'log analizi: onerdigi ayar gecerli'
         $slow = @('2026-12-21T19:47:51.121249Z INFO larp_gpu::nvprofile: NVIDIA driver profile: the shader heap setting is set', '2026-12-21T19:51:54.121249Z INFO larp_gpu::host: host device: selected hardware adapter') -join "`n"
         $sm = Get-LogMetrics $slow
@@ -2580,6 +2585,7 @@ function Invoke-SelfTest {
             $p = Get-AutoPlan $c.s $t1
             $got = "$($p.F10['resolution'])/$($p.F10['upscaler_mode'])/$($p.Opt['console'])/ram$($p.Opt['fresh_writes'])/vram$($p.Opt['vram_pack'])/$(if ($p.F10.Contains('global_illumination_quality')) { $p.F10['global_illumination_quality'] } else { 'default' })"
             Assert ($got -eq "$($c.res)/$($c.mode)/$($c.con)/ram$($c.ram)/vram$($c.vr)/$($c.gi)") ("otomatik ayar: {0}" -f $c.n) "bulunan=$got"
+            Assert ($p.Opt['direct_reads'] -eq $c.ram) ("otomatik ayar, onbellege girmeden okuma: {0}" -f $c.n) "bulunan=$($p.Opt['direct_reads'])"
             $full = (Get-Presets $t1 $c.s) | Where-Object { $_.Id -eq 'auto' }
             $rs = Resolve-Preset $full $script:Schema @{} @{}
             $dead = @($full.Opt.Keys | Where-Object { Test-DeadOnEngine ([string]$_) })
