@@ -27,6 +27,11 @@ Oyun dosyalarını kullanıcının kendisinin sağladığı bir Xbox Series uyum
 - **Logları analiz et ve ayarla:** son oyunun logundan takılma ve FPS düşüşünün sebebini bulur, çözecek ayarı tek tek sorar ve onaylanırsa uygular. PC kurulumu sayfası disk, RAM, sürücü ve eklenti sorunlarını da gösterir.
 - **Discord:** isteğe bağlı "GTA VI oynuyor" durumu; altında oyundan okunan bilgi (karakter, araç, hız, aranma, saat).
 
+**v2.6.1'de neler var**
+- **Donmalar (RAM'i 24 GB'tan az olan bilgisayarlar):** oyun dosyaları artık konsoldaki gibi, Windows'un dosya önbelleğine girmeden okunabiliyor. Eskiden bu dosyalar dolu RAM'i sıkıştırıyor, Windows oyunun kendi belleğini diske atıyor ve oyun onu beklerken donuyordu. Aynı yolda, dünyaya girdikten sonra 150 ms'yi geçen kareler: 8 kare / 3,6 sn yerine üç turda 3 kare / 0,5 sn, 1 kare / 0,2 sn ve 0 kare (16 GB RAM).
+- Yeni kurulumda kendiliğinden açılır. Eski kurulumda "Oyun dosyalarını RAM'i doldurmadan oku" ayarını aç ya da "Logları analiz et ve ayarla" düğmesine bas.
+- **v2.6 hatası düzeltildi:** "RAM taşınca HDD yerine SSD kullan" açıkken dünyaya girerken SSD'ye 2,3 GB'a kadar gereksiz veri yazılabiliyor ve oyun donabiliyordu.
+
 **v2.6'da neler var**
 - **Ayarlar kendiliğinden:** yeni kurulumda launcher bilgisayarı bir kez inceler ve akıcı kalan en güzel görüntüyü seçer. Eski kurulumlarda ayarlara dokunulmaz; "Otomatik (bu PC)" hazır ayarıyla istenince yapılır.
 - **Takılmalar (RAM'i 16 GB olan ve sayfa dosyası HDD'de duran bilgisayarlar):** beş yeni ayar, HDD'yi beklemeyi azaltır. Aynı 81 saniyelik yolda 150 ms'yi geçen kareler toplam 32,7 saniyeden 4-11 saniyeye indi.
@@ -125,6 +130,7 @@ GPL-3.0-or-later ([LICENSE](LICENSE)).
 - **PANDIK launcher:** one window for every engine setting, read from the engine itself (`GTA6.exe schema`), with VRAM-based tiers (6 GB / 8-12 GB / 16 GB+), presets, an FPS estimate, a game-files check and one-click log collection.
 - **Settings chosen for the PC (v2.6):** on a new install the launcher looks at the card, RAM, CPU and disks once and sets output size, upscaler mode, console profile, frame generation and the memory options. An existing `options.ini` is left as it is; the same choice is one click away as a preset.
 - **Fewer hitches on PCs short of RAM (v2.6):** the NVIDIA driver's shader cache and three large guest memory blocks (2.3 GB) kept on an SSD instead of a hard disk, the driver's bind data for preloaded pipelines kept resident, streaming targets not read back before they are overwritten, and only the pipelines of the last three runs preloaded. Same 81 s route on a 16 GB PC with the page file on a hard disk: frames of 150 ms or more took 32.7 s before and 4.0 to 10.9 s with all five on (three runs).
+- **Files read past the file cache (v2.6.1, `direct_reads`):** DirectStorage reads and the decoded-texture store use `FILE_FLAG_NO_BUFFERING`, so streaming at 60 to 100 MB/s no longer pushes the title's own memory out of a full RAM. Files on a hard disk are still read through the cache. Same route on a 16 GB PC, frames of 150 ms or more after the world opened: 8 (3.61 s, longest 1197 ms) before, 3 (0.48 s, longest 168 ms), 1 (0.16 s) and none in three runs with it. The one long frame while the world loads is still there.
 - **Optional performance settings,** each with its own switch: DirectStorage inflate cache, recording thread count, DLSS preset K/M.
 - **Built-in DLSS 5 (neural rendering, NGX Feature 18)** ported from VODKA: no MFG Unlocker or ReShade needed. RTX 50 uses NVIDIA's signed `nvngx_dlssnr.dll` through NGX (Authenticode signer checked); RTX 20/30/40 use the hash-pinned openNR 310.9.16 runtime through a direct route (driver 610.88+). The model can run at 100/75/50/25% of the output size.
 - **Shader recompiler fixes** (opt-in, per-program rules keyed by BLAKE3 hash, so only those programs are translated again): far streetlamp profiles sampled as cube arrays in the DXIL (`TextureCubeArray`, face + 8 x slice), point samples of the sun shadow min/max pyramid nudged as the RDNA2 sampler rounds (black 16x16 tiles on NVIDIA), sun tile flags packed whole.
@@ -163,6 +169,18 @@ GPL-3.0-or-later ([LICENSE](LICENSE)).
 
 ### Playtest and measurements
 
+Playtest of 2026-12-25, the engine source of v2.6.1 (RTX 3060 12 GB, Ryzen 5 5500, 16 GB RAM, a browser and Discord open):
+
+| | |
+|---|---|
+| Settings | Series X profile, 2560x1440 render, 3840x2160 output, DLSS Quality, no frame generation |
+| Length | 9.3 min, 6.5 min of it in the open world, no crash |
+| Scene | Nine teleports across all seven regions, running, a short drive of about a minute |
+| Rendered frame rate | 13.4 fps median in the world; about 12 fps in the car |
+| Hitches of 150 ms or more | One of 258 ms once the world had opened; one frame of 1.25 s while it loaded |
+| Compared with the old way of reading, same day and route | 8 hitches, 3.61 s in all, longest 1.2 s. The frame rate is the same: the fix is for freezes |
+| Not tested | Long drives at speed, other PCs |
+
 Measured on 2026-12-24 with the settings the launcher picked by itself (RTX 3060 12 GB, Ryzen 5 5500, 16 GB RAM, a browser and Discord open):
 
 | | |
@@ -185,7 +203,7 @@ Playtest of 2026-12-23, the Series X preset (RTX 3060 12 GB, Ryzen 5 5500, 16 GB
 | Settings | 2560x1440 render, 3840x2160 output, DLSS Quality, console texture budget, no frame generation |
 | Rendered frame rate | 10.7 fps median, 8.1 to 12.6 fps for the middle 80% |
 | Known problem | Freezes while driving: 26 frames of 400 ms or more. In 20 of them the hard disk holding the Windows page file was at least 80% busy |
-| Build | The engine just before v2.5. v2.6 is the answer to these freezes (see above) |
+| Build | The engine just before v2.5. v2.6 and v2.6.1 are the answer to these freezes (see above) |
 
 This preset is heavy: a mid-range card such as the RTX 3060 does not reach 30 fps with it. The older session below uses 1080p output.
 
