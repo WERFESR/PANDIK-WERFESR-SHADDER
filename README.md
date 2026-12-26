@@ -27,6 +27,13 @@ Oyun dosyalarını kullanıcının kendisinin sağladığı bir Xbox Series uyum
 - **Logları analiz et ve ayarla:** son oyunun logundan takılma ve FPS düşüşünün sebebini bulur, çözecek ayarı tek tek sorar ve onaylanırsa uygular. PC kurulumu sayfası disk, RAM, sürücü ve eklenti sorunlarını da gösterir.
 - **Discord:** isteğe bağlı "GTA VI oynuyor" durumu; altında oyundan okunan bilgi (karakter, araç, hız, aranma, saat).
 
+**v2.7'de neler var**
+- **Güneş gölgeleri daha ucuz:** iki gölge programı ekran kartında üçte bir sürede bitiyor (Port Gellhorn'da 6,2 ms yerine 1,9 ms). Aynı yerde kare 76,7 ms'den 71,3 ms'ye indi. Ayarı yok, herkeste açık.
+- **Elle yazılmış hızlı shader'lar (isteğe bağlı):** sis, dolaylı ışık ve yansıma hesaplarından sekizi, Coroq projesinin elle yazılmış sürümleriyle çalışır. Sekizi karede 5,6-7,4 ms yerine 4,5 ms sürer; kartın toplam işi en çok 1 ms azalır, FPS farkı ölçülmedi.
+- **Dokuları beklemeden kopyala (isteğe bağlı):** sürüşte kart karede 7,9 ms yerine 5,3 ms boş durur; kare ortalama 1 ms kısaldı, bu fark ölçüm payı içinde.
+- **Shader önbelleği korunur:** v2.6.1'den gelenlerde çevrilmiş shader'lar baştan çevrilmez, yalnız değişen programlar yenilenir.
+- **F4 menüsündeki havalar düzeltildi:** listedeki dokuz havadan beşi oyunda yoktu, seçince bir şey olmuyordu. Artık hepsi oyunun kendi hava adları.
+
 **v2.6.1'de neler var**
 - **Donmalar (RAM'i 24 GB'tan az olan bilgisayarlar):** oyun dosyaları artık konsoldaki gibi, Windows'un dosya önbelleğine girmeden okunabiliyor. Eskiden bu dosyalar dolu RAM'i sıkıştırıyor, Windows oyunun kendi belleğini diske atıyor ve oyun onu beklerken donuyordu. Aynı yolda, dünyaya girdikten sonra 150 ms'yi geçen kareler: 8 kare / 3,6 sn yerine üç turda 3 kare / 0,5 sn, 1 kare / 0,2 sn ve 0 kare (16 GB RAM).
 - Yeni kurulumda kendiliğinden açılır. Eski kurulumda "Oyun dosyalarını RAM'i doldurmadan oku" ayarını aç ya da "Logları analiz et ve ayarla" düğmesine bas.
@@ -100,6 +107,8 @@ cargo build --release -p larp
 
 - **[SHADDER](https://github.com/shadder6/SHADDER)** (shadder6): motorun temeli.
 - **[larp / LarpCity](https://github.com/larpcity/larp)** ve katkıcıları: motorun temeli.
+- **Coroq** (GPL-3.0-or-later): `shaders/replace/by-hand/` altındaki elle yazılmış hesap programları.
+- **Whiskey** (VODKA üzerinden): güneş gölgesi programlarının hızlı hâli.
 - **[VODKA](https://github.com/skuza-oss/vodka)**, **VIctory**, **CptnTrainer**, **Z-ROX**, **mandy** (ProjectLeonida), **scripthook-vi** native veritabanı: menü özellikleri ve düzeltmeler. Alındıkları yer kaynak kodda yazılı.
 - Üçüncü taraf kütüphaneler: [CREDITS.md](CREDITS.md).
 
@@ -131,6 +140,11 @@ GPL-3.0-or-later ([LICENSE](LICENSE)).
 - **Settings chosen for the PC (v2.6):** on a new install the launcher looks at the card, RAM, CPU and disks once and sets output size, upscaler mode, console profile, frame generation and the memory options. An existing `options.ini` is left as it is; the same choice is one click away as a preset.
 - **Fewer hitches on PCs short of RAM (v2.6):** the NVIDIA driver's shader cache and three large guest memory blocks (2.3 GB) kept on an SSD instead of a hard disk, the driver's bind data for preloaded pipelines kept resident, streaming targets not read back before they are overwritten, and only the pipelines of the last three runs preloaded. Same 81 s route on a 16 GB PC with the page file on a hard disk: frames of 150 ms or more took 32.7 s before and 4.0 to 10.9 s with all five on (three runs).
 - **Files read past the file cache (v2.6.1, `direct_reads`):** DirectStorage reads and the decoded-texture store use `FILE_FLAG_NO_BUFFERING`, so streaming at 60 to 100 MB/s no longer pushes the title's own memory out of a full RAM. Files on a hard disk are still read through the cache. Same route on a 16 GB PC, frames of 150 ms or more after the world opened: 8 (3.61 s, longest 1197 ms) before, 3 (0.48 s, longest 168 ms), 1 (0.16 s) and none in three runs with it. The one long frame while the world loads is still there.
+- **Cheaper sun shadows (v2.7, always on):** the two checkerboard sun-shadow programs run on paired lanes, with one group barrier a pass for 144. Port Gellhorn 6.2 to 1.9 ms on an RTX 3060, the starting house 4.5 to 1.5 ms, Mount Kalaga 3.8 to 1.2 ms. From Whiskey, by way of VODKA 0.9.2.
+- **Hand-written compute programs (v2.7, `hand_shaders`, opt-in):** eight of the title's programs (fog, indirect light, reflections) as the Coroq project wrote them by hand. The eight take 4.5 ms a frame instead of 5.6 to 7.4; the card's whole work goes down by up to 1 ms, because the programs overlap. No frame rate change was measured.
+- **Texture copies without a wait (v2.7, `free_copies`, opt-in):** copies into textures no shader has seen yet do not wait for the compute queue. While driving the card stood idle 5.3 ms a frame instead of 7.9.
+- **Shader cache kept across the update (v2.7):** the translation cache keeps the identity of v2.6.1, except for the programs this version changed.
+- **F4 weathers (v2.7):** the menu offers the title's own weather names; five of the nine it offered before did not exist in this build.
 - **Optional performance settings,** each with its own switch: DirectStorage inflate cache, recording thread count, DLSS preset K/M.
 - **Built-in DLSS 5 (neural rendering, NGX Feature 18)** ported from VODKA: no MFG Unlocker or ReShade needed. RTX 50 uses NVIDIA's signed `nvngx_dlssnr.dll` through NGX (Authenticode signer checked); RTX 20/30/40 use the hash-pinned openNR 310.9.16 runtime through a direct route (driver 610.88+). The model can run at 100/75/50/25% of the output size.
 - **Shader recompiler fixes** (opt-in, per-program rules keyed by BLAKE3 hash, so only those programs are translated again): far streetlamp profiles sampled as cube arrays in the DXIL (`TextureCubeArray`, face + 8 x slice), point samples of the sun shadow min/max pyramid nudged as the RDNA2 sampler rounds (black 16x16 tiles on NVIDIA), sun tile flags packed whole.
@@ -168,6 +182,18 @@ GPL-3.0-or-later ([LICENSE](LICENSE)).
 | Full story completion | 🟡 Not verified |
 
 ### Playtest and measurements
+
+Measured on 2026-12-26, the engine source of v2.7 (RTX 3060 12 GB, Ryzen 5 5500, 16 GB RAM, a browser and Discord open; Series X profile, 2560x1440 render, 3840x2160 output, DLSS Quality, no frame generation):
+
+| | Before | v2.7 |
+|---|---|---|
+| Frame time, Port Gellhorn, fixed camera | 76.7 ms | 71.3 ms |
+| Frame time, Mount Kalaga, fixed camera | 73.8 ms | 71.5 ms |
+| Frame time while driving, mean of four runs each, `free_copies` off and on | 76.2 ms | 75.1 ms (within the noise) |
+| Card idle while driving, `free_copies` off and on | 7.9 ms a frame | 5.3 ms a frame |
+| The eight hand-written programs, `hand_shaders` off and on | 5.6 to 7.4 ms a frame | 4.5 ms a frame |
+
+At the starting house this comes to about 13.8 fps rendered. The pictures were compared at noon, evening, night and morning and in fog and storm, and no difference caused by these changes was seen. Not tested: other cards.
 
 Playtest of 2026-12-25, the engine source of v2.6.1 (RTX 3060 12 GB, Ryzen 5 5500, 16 GB RAM, a browser and Discord open):
 
@@ -232,7 +258,7 @@ cargo build --release -p larp
 cargo test --workspace
 ```
 
-Tests: `cargo test -p larp-gpu -p larp-hle -p larp` (1,059 tests passing) and `cargo test -p larp-shader` (186 tests passing, including the per-program shader rules).
+Tests: `cargo test -p larp-gpu -p larp-hle -p larp` (1,084 tests passing) and `cargo test -p larp-shader` (186 tests passing, including the per-program shader rules).
 
 The engine executable built under `target/release/` goes in the package as `bin\GTA6.exe`. Package scripts are in `paket/`.
 
