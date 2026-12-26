@@ -212,6 +212,7 @@ impl Staging {
     /// A piece of `piece` bytes (on 16) from the current arena, which has
     /// room for it.
     fn cut_current(&mut self, piece: u64) -> Piece {
+        crate::buscopies::wrote(crate::buscopies::Wrote::Staging, piece);
         let i = self.current.expect("an arena with room is current");
         let a = self.arenas[i].as_mut().unwrap();
         let at = a.used;
@@ -250,6 +251,9 @@ impl Want {
         let host = host()?;
         let bytes = if self.own { self.len } else { ARENA };
         let (buffer, data) = host.upload_buffer(crate::hostmem::Pool::Upload, bytes)?;
+        if self.own {
+            crate::buscopies::wrote(crate::buscopies::Wrote::Own, bytes);
+        }
         if !self.own {
             let name = self.name;
             crate::host::name(&buffer, || name.into());

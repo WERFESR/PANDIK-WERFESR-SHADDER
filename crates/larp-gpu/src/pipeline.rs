@@ -80,6 +80,14 @@ pub(crate) struct Shader {
     quad: OnceLock<Option<Translated>>,
 }
 
+impl Shader {
+    /// The name the title gave the program, if its container carries one
+    /// (`crate::cullfirst::program_name`).
+    pub(crate) fn title_name(&self) -> Option<&str> {
+        crate::cullfirst::program_name(&self.container)
+    }
+}
+
 impl std::fmt::Debug for Shader {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{} {}", self.stage, self.hash)

@@ -29,6 +29,16 @@
     (0xabd7a22106898c66, Rule::LanePairs), // CS_ShadowRenderTiledMiscHairAlphaPPPC
     (0xd7db57731ada919b, Rule::LanePairs), // CS_ShadowRenderTiledCascadesAlphaPPPC
 
+    // Adapted from @frizzynero (nerofrizzy/Whiskey v0.1.1) via VODKA 0.9.2. The sun's tiled
+    // shadows where the title draws them checkerboarded (Port Gellhorn, Mount Kalaga, Vice
+    // Beach), two of the six #432 routes, on paired lanes like the ten above. Their stripped
+    // form meets at 144 group barriers a pass (128 threads); paired lanes at 1 (64 threads,
+    // two console lanes each). Measured here on an RTX 3060 at 1440p, the two together, at the
+    // same places before and after: Port Gellhorn 6.2 and 1.9 ms a frame, home 4.5 and 1.5,
+    // Mount Kalaga 3.8 and 1.2.
+    (0x922e1d0ee1e19a85, Rule::LanePairs), // CS_ShadowRenderTiledCascadesAlphaCB
+    (0xbe6ce5d849d51127, Rule::LanePairs), // CS_ShadowRenderTiledCascadesCB
+
     // CS_GenerateShadowMasks_HairOnly (8 x 8 threads: one 8 x 8-pixel tile per console wave).
     // The wave is the tile, and its 64 lanes are also 64 workers on a list:
     // - 0x7128-0x7364: six reductions over all 64 lanes (`s_or_saveexec_b64 s16, -1`, DPP

@@ -522,6 +522,7 @@ impl State {
     /// used any more (the made buffer, or the one it replaced) is handed
     /// back, to be let go after the lock.
     fn cut(&mut self, len: u64, made: Option<Made>) -> Result<(Cut, Option<Made>), Want> {
+        crate::buscopies::wrote(crate::buscopies::Wrote::Pieces, len);
         if len > OWN_UPLOAD {
             return match made {
                 Some(Made::Own(buffer, data)) => Ok(((buffer, 0, data), None)),

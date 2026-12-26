@@ -264,7 +264,9 @@ fn take(kind: usize, taken: bool) -> windows::core::Result<Arc<Pooled>> {
 pub(crate) fn open(kind: usize, list: &ID3D12GraphicsCommandList) -> windows::core::Result<Lease> {
     // SAFETY: a closed list of ours, onto an allocator of its type no other
     // list is recording on.
-    open_with(kind, |allocator| unsafe { list.Reset(allocator, None) }).map(|(lease, ())| lease)
+    let lease = open_with(kind, |allocator| unsafe { list.Reset(allocator, None) }).map(|(lease, ())| lease)?;
+    crate::buscopies::watch(list);
+    Ok(lease)
 }
 
 /// A new list of `kind`, open for recording on one of this thread's
@@ -272,7 +274,11 @@ pub(crate) fn open(kind: usize, list: &ID3D12GraphicsCommandList) -> windows::co
 pub(crate) fn create(kind: usize, device: &ID3D12Device) -> windows::core::Result<(Lease, ID3D12GraphicsCommandList)> {
     // SAFETY: plain object creation, on an allocator of its type no other
     // list is recording on.
-    open_with(kind, |allocator| unsafe { device.CreateCommandList(0, KINDS[kind], allocator, None) })
+    let made = open_with(kind, |allocator| unsafe {
+        device.CreateCommandList::<_, _, ID3D12GraphicsCommandList>(0, KINDS[kind], allocator, None)
+    })?;
+    crate::buscopies::watch(&made.1);
+    Ok(made)
 }
 
 /// A new list of `kind`, closed, on no allocator ([`open`] opens it).

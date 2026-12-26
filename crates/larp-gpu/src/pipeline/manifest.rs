@@ -72,6 +72,10 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_MAP_SHADERS",
     // When idle workers give their heap pages back.
     "LARP_HEAP_REST",
+    // Which replacement shaders are used: `shader_replace::identity` has their bytes.
+    "LARP_HAND_SHADERS",
+    // Which copies wait for the compute queue.
+    "LARP_FREE_COPIES",
     // How large the heaps in the PC's memory are.
     "LARP_PC_HEAP_LEAN",
     // Reads the game's paged-out memory back in the background.

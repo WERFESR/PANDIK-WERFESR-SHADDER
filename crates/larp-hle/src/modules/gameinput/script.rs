@@ -10,11 +10,17 @@
 //! ```text
 //! <when> <what>
 //! <when>: <seconds>s since the process started | f<frame> (frames begun)
+//!         | w<seconds> since the player stood in the world (with
+//!         `LARP_WERFESR_MENU=1`, whose reading of the player tells it)
 //! <what>: press <button> [<ms>]   down, held <ms> (150), up
 //!         down <button> | up <button>
 //!         stick <l|r> <x> <y>     -1 to 1, up positive; held until the
 //!                                 next; 0 0 hands it back to the host
 //!         trigger <l|r> <v>       0 to 1; 0 hands it back to the host
+//!         teleport <x> <y> <z> | hour <h> | weather <name or number>
+//!         spawn <vehicle> | once <id> | god
+//!                                 what the F4 menu asks of the title
+//!         mark <word>             a line in the log, to read a run by
 //! ```
 //!
 //! Buttons: A, B, X, Y, MENU, VIEW, UP, DOWN, LEFT, RIGHT, LEFT_SHOULDER,
@@ -29,6 +35,7 @@ use super::{
     A, B, DOWN, LEFT, LEFT_SHOULDER, LEFT_STICK, MENU, PadState, RIGHT, RIGHT_SHOULDER,
     RIGHT_STICK, Source, UP, VIEW, X, Y,
 };
+use crate::werfesr::actions::Request;
 
 const BUTTONS: [(&str, u32); 14] = [
     ("A", A),
@@ -53,9 +60,11 @@ const PRESS: Duration = Duration::from_millis(150);
 enum When {
     Seconds(Duration),
     Frame(u64),
+    /// Since the player was in the world ([`in_world`]).
+    World(Duration),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 enum What {
     Press(u32, Duration),
     Down(u32),
@@ -63,9 +72,21 @@ enum What {
     /// Left (0) or right (1), x, y.
     Stick(usize, f32, f32),
     Trigger(usize, f32),
+    /// What the F4 menu asks of the title.
+    Ask(Request),
+    /// The weather by its name: its number is the title's, known when it runs.
+    Weather(String),
+    Mark(String),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// Whether the player stands in the world, as the F4 menu's reading of the
+/// player tells it.
+fn in_world() -> bool {
+    use crate::werfesr::actions as act;
+    act::status().is_some_and(|s| !s.loading) && act::position().is_some_and(|p| p.iter().any(|v| v.abs() > 1.0))
+}
+
+#[derive(Clone, Debug, PartialEq)]
 struct Step {
     when: When,
     what: What,
@@ -81,12 +102,15 @@ fn side_name(side: usize) -> &'static str {
 
 impl fmt::Display for What {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match *self {
-            What::Press(b, held) => write!(f, "press {} {} ms", button_name(b), held.as_millis()),
-            What::Down(b) => write!(f, "down {}", button_name(b)),
-            What::Up(b) => write!(f, "up {}", button_name(b)),
-            What::Stick(s, x, y) => write!(f, "stick {} {x} {y}", side_name(s)),
-            What::Trigger(s, v) => write!(f, "trigger {} {v}", side_name(s)),
+        match self {
+            What::Press(b, held) => write!(f, "press {} {} ms", button_name(*b), held.as_millis()),
+            What::Down(b) => write!(f, "down {}", button_name(*b)),
+            What::Up(b) => write!(f, "up {}", button_name(*b)),
+            What::Stick(s, x, y) => write!(f, "stick {} {x} {y}", side_name(*s)),
+            What::Trigger(s, v) => write!(f, "trigger {} {v}", side_name(*s)),
+            What::Ask(request) => write!(f, "ask {request:?}"),
+            What::Weather(name) => write!(f, "weather {name}"),
+            What::Mark(word) => write!(f, "mark {word}"),
         }
     }
 }
@@ -97,6 +121,14 @@ fn when(word: &str) -> Result<When, String> {
             .parse()
             .map(When::Frame)
             .map_err(|_| format!("bad frame `{word}`"))
+    } else if let Some(seconds) = word.strip_prefix('w') {
+        seconds
+            .parse::<f64>()
+            .ok()
+            .filter(|s| *s >= 0.0)
+            .and_then(|s| Duration::try_from_secs_f64(s).ok())
+            .map(When::World)
+            .ok_or_else(|| format!("bad time in the world `{word}`"))
     } else if let Some(seconds) = word.strip_suffix('s') {
         seconds
             .parse::<f64>()
@@ -106,7 +138,7 @@ fn when(word: &str) -> Result<When, String> {
             .map(When::Seconds)
             .ok_or_else(|| format!("bad time `{word}`"))
     } else {
-        Err(format!("`{word}` is no time (`<seconds>s` or `f<frame>`)"))
+        Err(format!("`{word}` is no time (`<seconds>s`, `w<seconds>` or `f<frame>`)"))
     }
 }
 
@@ -133,6 +165,10 @@ fn level(word: &str, low: f32) -> Result<f32, String> {
         .ok_or_else(|| format!("`{word}` is not a number from {low} to 1"))
 }
 
+fn metres(word: &str) -> Result<f32, String> {
+    word.parse::<f32>().ok().filter(|v| v.is_finite()).ok_or_else(|| format!("`{word}` is no place"))
+}
+
 fn what(words: &[&str]) -> Result<What, String> {
     Ok(match words {
         ["press", b] => What::Press(button(b)?, PRESS),
@@ -148,7 +184,20 @@ fn what(words: &[&str]) -> Result<What, String> {
         ["up", b] => What::Up(button(b)?),
         ["stick", s, x, y] => What::Stick(side(s)?, level(x, -1.0)?, level(y, -1.0)?),
         ["trigger", s, v] => What::Trigger(side(s)?, level(v, 0.0)?),
-        _ => return Err("not a step (press, down, up, stick, trigger)".into()),
+        ["teleport", x, y, z] => What::Ask(Request::Teleport([metres(x)?, metres(y)?, metres(z)?])),
+        ["hour", h] => {
+            let hour = h.parse().ok().filter(|h| (0..24).contains(h)).ok_or_else(|| format!("`{h}` is no hour"))?;
+            What::Ask(Request::Time { hour, minute: 0, second: 0 })
+        }
+        ["weather", name] => What::Weather((*name).to_owned()),
+        ["spawn", name] => What::Ask(Request::Spawn(crate::werfesr::actions::model_key(name))),
+        ["once", id] => {
+            let once = crate::werfesr::flags::oneshot(id).ok_or_else(|| format!("no one-shot `{id}`"))?;
+            What::Ask(Request::Oneshot(once.id))
+        }
+        ["god"] => What::Ask(Request::God(true)),
+        ["mark", word] => What::Mark((*word).to_owned()),
+        _ => return Err("not a step (press, down, up, stick, trigger, teleport, hour, weather, spawn, once, god, mark)".into()),
     })
 }
 
@@ -171,6 +220,8 @@ fn parse(text: &str) -> Result<Vec<Step>, (usize, String)> {
 struct Scripted {
     host: Box<dyn Source>,
     started: Instant,
+    /// When the player was first seen in the world; asked for while a step waits for it.
+    world: Option<Instant>,
     /// Steps still to happen, in file order.
     pending: Vec<Step>,
     buttons: u32,
@@ -198,9 +249,15 @@ impl Scripted {
         }
         let elapsed = now.saturating_duration_since(self.started);
         let frame = larp_gpu::frame::current();
+        if self.world.is_none() && self.pending.iter().any(|s| matches!(s.when, When::World(_))) && in_world() {
+            tracing::info!("input script: the player is in the world, {:.1} s after the start", elapsed.as_secs_f64());
+            self.world = Some(now);
+        }
+        let world = self.world.map(|at| now.saturating_duration_since(at));
         let due = |s: &Step| match s.when {
             When::Seconds(at) => elapsed >= at,
             When::Frame(at) => frame >= at,
+            When::World(at) => world.is_some_and(|w| w >= at),
         };
         let (due, left): (Vec<Step>, Vec<Step>) =
             std::mem::take(&mut self.pending).into_iter().partition(due);
@@ -220,6 +277,15 @@ impl Scripted {
                 What::Up(bit) => self.buttons &= !bit,
                 What::Stick(s, x, y) => self.sticks[s] = (x != 0.0 || y != 0.0).then_some((x, y)),
                 What::Trigger(s, v) => self.triggers[s] = (v != 0.0).then_some(v),
+                What::Ask(request) => crate::werfesr::actions::ask(request),
+                What::Weather(name) => match crate::werfesr::actions::weather_index(&name) {
+                    Some(at) => crate::werfesr::actions::ask(Request::Weather(at)),
+                    None => tracing::warn!(
+                        "input script: the title has no weather `{name}`; the hashes of its own, by number: {:08x?}",
+                        crate::werfesr::actions::weathers()
+                    ),
+                },
+                What::Mark(word) => tracing::info!("input script: mark {word}"),
             }
         }
     }
@@ -328,6 +394,7 @@ pub(super) fn wrap(host: Box<dyn Source>) -> Box<dyn Source> {
             Box::new(Scripted {
                 host,
                 started,
+                world: None,
                 pending: steps,
                 buttons: 0,
                 releases: Vec::new(),

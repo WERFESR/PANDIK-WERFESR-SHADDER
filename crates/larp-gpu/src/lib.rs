@@ -37,6 +37,8 @@ mod hostmem;
 mod poolheap;
 mod ownedslab;
 pub mod heapfeed;
+mod buscopies;
+mod freecopies;
 /// What ends the host's render passes, counted.
 #[cfg(feature = "diagnostics")]
 mod passes;
@@ -71,6 +73,7 @@ pub mod console;
 pub mod copyback;
 #[cfg(feature = "diagnostics")]
 mod constcheck;
+mod kept_sources;
 #[cfg(feature = "diagnostics")]
 pub mod passrec;
 #[cfg(feature = "diagnostics")]

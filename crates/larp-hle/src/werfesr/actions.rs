@@ -340,8 +340,8 @@ fn spawn_call_target(code: &[u8], at: usize) -> Option<usize> {
 }
 
 /// The weather names the menu offers, looked up in the title's table of weather types by their hash.
-/// RAIN and THUNDER are confirmed by the title's code; the others are GTA V's names (mandy).
-pub const WEATHER_NAMES: [&str; 9] = ["EXTRASUNNY", "CLEAR", "CLOUDS", "OVERCAST", "FOGGY", "RAIN", "THUNDER", "SMOG", "WINDY"];
+/// All nine are in the 1.0.2.1 title's table (its first 14 of 168; GTA V's EXTRASUNNY, CLEAR, FOGGY, SMOG and WINDY are not).
+pub const WEATHER_NAMES: [&str; 9] = ["SUNNY", "CLOUDS", "OVERCAST", "MISTY", "FOG", "DRIZZLE", "RAIN", "SHOWER", "THUNDER"];
 
 /// The title's cheat for health, armour and the vehicle's repair.
 pub const CHEAT_HEALTH: u32 = 2;
@@ -1621,10 +1621,18 @@ pub fn last() -> (String, u32) {
     (LAST.lock().unwrap_or_else(|e| e.into_inner()).clone(), LAST_AT.load(Ordering::Relaxed))
 }
 
-/// The index of a weather name in the title's table, when it has one.
+/// The index of a weather name in the title's table, when it has one; a number is that index.
 pub fn weather_index(name: &str) -> Option<u32> {
-    let w = GAME.get()?.weather()?;
-    w.hashes.iter().position(|&h| h == joaat(name)).map(|i| i as u32)
+    let hashes = GAME.get()?.weather()?.hashes;
+    if let Ok(at) = name.parse::<u32>() {
+        return ((at as usize) < hashes.len()).then_some(at);
+    }
+    hashes.iter().position(|&h| h == joaat(name)).map(|i| i as u32)
+}
+
+/// The name hashes of the title's weathers, in its order; empty while it has no table.
+pub fn weathers() -> Vec<u32> {
+    GAME.get().and_then(|g| g.weather()).map(|w| w.hashes).unwrap_or_default()
 }
 
 /// With `LARP_WERFESR_MENU=1`: finds the title's code in the image just mapped and hooks its cheat update.

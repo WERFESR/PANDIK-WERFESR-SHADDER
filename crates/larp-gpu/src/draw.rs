@@ -4080,8 +4080,12 @@ impl State {
         if !compute {
             self.flush_replay(list);
         }
-        if compute || crate::cardzones::draws_by_pipeline() {
+        if compute {
             crate::cardzones::mark(list, p.pso.as_raw() as u64, || crate::cardzones::pipeline(p));
+        } else if crate::cardzones::draws_by_pipeline() {
+            crate::cardzones::mark_draws(list, p.pso.as_raw() as u64, self.targets_key, || crate::cardzones::pipeline(p), || {
+                self.targets_name()
+            });
         } else {
             crate::cardzones::mark(list, self.targets_key | 2, || self.targets_name());
         }

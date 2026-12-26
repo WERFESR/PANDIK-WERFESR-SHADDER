@@ -38,6 +38,11 @@
 //! replacement comes with `<hash>.<stage>.interface` ([`Interface`]): the
 //! interface is made from the console's layout and that file
 //! ([`without_translation`]).
+//!
+//! `by-hand` in the folder holds programs written by hand for speed (from Coroq,
+//! `shaders/replace/by-hand`): the title's results with less work on the card. They are used,
+//! over the folder's own file for the same program, only with `LARP_HAND_SHADERS=1`
+//! ([`ByHand`]).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -384,7 +389,80 @@ fn retired(name: &str) -> bool {
     RETIRED.iter().any(|r| name.strip_prefix(r).is_some_and(|rest| rest.starts_with('.')))
 }
 
+/// The folder of the programs written by hand, in the replacements' folder.
+const BY_HAND: &str = "by-hand";
+
+/// What `LARP_HAND_SHADERS` asks for: nothing (unset or `0`), every program written by hand
+/// (`1`), or the named ones (their hashes, for a measurement).
+#[derive(Debug, PartialEq, Eq)]
+enum ByHand {
+    None,
+    All,
+    Named(Vec<ReplacementHash>),
+}
+
+impl ByHand {
+    fn of(value: Option<&str>) -> Self {
+        match value.map(str::trim) {
+            None | Some("" | "0") => Self::None,
+            Some("1") => Self::All,
+            Some(names) => {
+                let named: Vec<_> = names.split([',', ';', ' ']).filter_map(ReplacementHash::parse).collect();
+                if named.is_empty() { Self::None } else { Self::Named(named) }
+            }
+        }
+    }
+
+    fn wants(&self, hash: ReplacementHash) -> bool {
+        match self {
+            Self::None => false,
+            Self::All => true,
+            Self::Named(named) => named.contains(&hash),
+        }
+    }
+}
+
+/// The folder's files, and over them the programs written by hand that are asked for.
 fn read(dir: &Path) -> Result<Replacements, String> {
+    let mut read = read_folder(dir)?;
+    let asked = ByHand::of(std::env::var("LARP_HAND_SHADERS").ok().as_deref());
+    if asked != ByHand::None {
+        let used = put_by_hand(&mut read.files, &dir.join(BY_HAND), &asked);
+        tracing::info!(?asked, used, "shader replacements: programs written by hand are used (LARP_HAND_SHADERS)");
+    }
+    Ok(read)
+}
+
+/// Puts the wanted programs of the folder `dir` in `files`, over a file already there for the
+/// same program; how many. A file that is not usable leaves what was there.
+fn put_by_hand(files: &mut HashMap<ReplacementKey, File>, dir: &Path, asked: &ByHand) -> usize {
+    let mut paths: Vec<PathBuf> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|e| e == "dxil"))
+        .collect();
+    paths.sort();
+    let mut used = 0;
+    for path in paths {
+        match load(&path) {
+            // The tiled shadows have a choice of their own ([`SHADOW`]).
+            Ok((key, _)) if key == SHADOW || !asked.wants(key.0) => {}
+            Ok((key, file)) => {
+                files.insert(key, file);
+                used += 1;
+            }
+            Err(why) => {
+                REFUSED.fetch_add(1, Relaxed);
+                tracing::warn!(file = %path.display(), "shader replacement refused: {why}; the program of before is used");
+            }
+        }
+    }
+    used
+}
+
+fn read_folder(dir: &Path) -> Result<Replacements, String> {
     let mut files = HashMap::new();
     let mut refused = 0u64;
     let entries = std::fs::read_dir(dir)
@@ -1008,7 +1086,9 @@ pub(crate) fn report() {
 
 #[cfg(test)]
 mod tests {
-    use super::{File, ReplacementHash, Replacements, SHADOW, key, needs_shadow_od, retired};
+    use super::{
+        BY_HAND, ByHand, File, Path, ReplacementHash, Replacements, SHADOW, key, needs_shadow_od, put_by_hand, read_folder, retired,
+    };
     use std::sync::OnceLock;
 
     #[test]
@@ -1157,6 +1237,43 @@ mod tests {
         assert!(!retired("adc5c689b0552cc2.meshx.dxil"));
         assert!(!retired("adc5c689b0552cc2.pixel.dxil"));
         assert!(!retired("0000caed66eea3b1.compute.dxil"));
+    }
+
+    #[test]
+    fn programs_by_hand_are_asked_for_by_one_or_by_name() {
+        let hash = |h: &str| ReplacementHash::parse(h).unwrap();
+        let (fog, gather) = (hash("8bbcbda6008eaa37"), hash("2dc364df5d3278b8"));
+        for off in [None, Some(""), Some("0"), Some(" 0 "), Some("yes"), Some("8bbc")] {
+            assert_eq!(ByHand::of(off), ByHand::None, "{off:?}");
+        }
+        assert_eq!(ByHand::of(Some("1")), ByHand::All);
+        let named = ByHand::of(Some("8bbcbda6008eaa37, nothing"));
+        assert!(named.wants(fog) && !named.wants(gather));
+        assert!(ByHand::All.wants(gather) && !ByHand::None.wants(fog));
+    }
+
+    /// Every program written by hand is usable, and takes the place of the folder's own only
+    /// when asked for.
+    #[test]
+    fn programs_by_hand_take_the_place_of_the_folders() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/shader-replace");
+        let sources = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shaders/replace/by-hand");
+        let written = std::fs::read_dir(sources)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.path().extension().is_some_and(|e| e == "hlsl"))
+            .count();
+        if !dir.join(BY_HAND).is_dir() {
+            return; // no program built here yet
+        }
+        let mut files = read_folder(&dir).unwrap().files;
+        let before = files.len();
+        assert_eq!(put_by_hand(&mut files, &dir.join(BY_HAND), &ByHand::None), 0);
+        assert!(files.values().all(|f| f.path.parent() == Some(dir.as_path())));
+        assert_eq!(put_by_hand(&mut files, &dir.join(BY_HAND), &ByHand::All), written);
+        let by_hand = files.values().filter(|f| f.path.parent() != Some(dir.as_path()));
+        assert_eq!(by_hand.count(), written);
+        assert!(files.len() > before, "the fog has no other replacement");
     }
 
     #[test]

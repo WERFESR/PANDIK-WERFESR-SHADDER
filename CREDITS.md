@@ -9,6 +9,7 @@ PANDİK is distributed under the **GNU General Public License v3.0 or later** (`
 - **AMD FidelityFX CAS (MIT):** `crates/larp-gpu/src/cas/`
 - **NVIDIA Image Scaling (MIT):** `crates/larp-gpu/src/nis/`
 - **VI-Ultrawide (MIT):** `crates/larp-ultrawide/`
+- **Coroq 1.5.1 (GPL-3.0-or-later):** the compute programs written by hand in `shaders/replace/by-hand/`, adapted to this layer's descriptors
 - Built upon the open-source GPL-3.0 GTA VI PC compatibility runtime ecosystem.
 
 ## PANDİK

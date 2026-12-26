@@ -86,10 +86,10 @@ pub fn stats() -> (u64, u64) {
 /// the package version, and of the translation settings it runs with (the loop limit, the view heap's null slot and the
 /// end of the title's slots there, the clean-up passes, and every
 /// `LARP_` switch a translation reads, `larp_shader::SWITCHES`).
-/// Feeds a Rust source file into `hash` with comments (`//...`, `/*...*/`) and
+/// Puts a Rust source file behind `out` (its length first) with comments (`//...`, `/*...*/`) and
 /// inconsequential whitespace stripped so comment-only edits never invalidate
 /// the translated shader cache.
-fn hash_source_normalized(hash: &mut blake3::Hasher, source: &str) {
+pub(crate) fn normalized(out: &mut Vec<u8>, source: &str) {
     let bytes = source.as_bytes();
     let mut norm = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -175,22 +175,37 @@ fn hash_source_normalized(hash: &mut blake3::Hasher, source: &str) {
     while norm.last() == Some(&b' ') {
         norm.pop();
     }
-    hash.update(&(norm.len() as u64).to_le_bytes());
-    hash.update(&norm);
+    out.extend((norm.len() as u64).to_le_bytes());
+    out.extend(norm);
+}
+
+/// The sources that make a translation and keep it, as they are hashed ([`build`]).
+pub(crate) fn sources() -> Vec<u8> {
+    let mut out = Vec::new();
+    for source in larp_shader::sources().iter().copied().chain([include_str!("shader_cache.rs")]) {
+        normalized(&mut out, source);
+    }
+    out
 }
 
 // Shared by the translation cache and the warm pipeline manifest.
 // Include the *effective* kill policy, which varies by Radeon generation
 // even when the environment is identical (vodka-rdna 48f5910).
 pub(crate) fn hash_amd_settings(hash: &mut blake3::Hasher) {
+    hash.update(&amd_settings());
+}
+
+fn amd_settings() -> Vec<u8> {
+    let mut out = Vec::new();
     if larp_shader::emit::host_is_amd() {
-        hash.update(b"amd");
+        out.extend(b"amd");
         if let Some(value) = larp_shader::emit::kills_go_on_key() {
-            hash.update(b"LARP_KILLS_GO_ON=");
-            hash.update(value.as_bytes());
-            hash.update(&[0]);
+            out.extend(b"LARP_KILLS_GO_ON=");
+            out.extend(value.as_bytes());
+            out.push(0);
         }
     }
+    out
 }
 
 fn build() -> &'static [u8; 32] {
@@ -203,42 +218,39 @@ fn build() -> &'static [u8; 32] {
                 "LARP_SHADER_LOOP_LIMIT: translated loops stop sooner"
             );
         }
-        let mut hash = blake3::Hasher::new();
-        for source in larp_shader::sources().iter().copied().chain([include_str!("shader_cache.rs")]) {
-            hash_source_normalized(&mut hash, source);
-        }
-        hash.update(&limit.to_le_bytes());
+        let mut settings = limit.to_le_bytes().to_vec();
         // So are the view heap's null slot (it differs by host GPU) and the
         // null slot that ends the title's slots there (it follows from the
         // host's own regions, `descriptor/host.rs`): a translation cached
         // with another clamp must not be served.
         crate::descriptor::host::probe_view_limit();
-        hash.update(&larp_shader::emit::view_heap_limit().to_le_bytes());
-        hash.update(&larp_shader::emit::view_title_limit().to_le_bytes());
+        settings.extend(larp_shader::emit::view_heap_limit().to_le_bytes());
+        settings.extend(larp_shader::emit::view_title_limit().to_le_bytes());
         // And whether the host runs waves of 32 (wave64 programs are made
         // for them then) plus its reported max wave size for wave-bound folds:
         // known once the host is made, as it is now.
-        hash.update(&[u8::from(larp_shader::emit::host_uses_wave32())]);
-        hash.update(&larp_shader::emit::host_max_wave().to_le_bytes());
-        hash.update(&larp_shader::emit::host_float_bits().to_le_bytes());
-        hash_amd_settings(&mut hash);
+        settings.push(u8::from(larp_shader::emit::host_uses_wave32()));
+        settings.extend(larp_shader::emit::host_max_wave().to_le_bytes());
+        settings.extend(larp_shader::emit::host_float_bits().to_le_bytes());
+        settings.extend(amd_settings());
         // And whether the host is NVIDIA's, whose graphics stages read user
         // data at rows the driver cannot know (`larp_shader::emit::USER_ZERO`).
-        hash.update(&[u8::from(larp_shader::emit::host_nvidia())]);
+        settings.push(u8::from(larp_shader::emit::host_nvidia()));
         // So are the switches a translation reads: without them here a
         // run with a translator switch set is served the translations an
         // earlier run of the same executable cached with the switch unset.
         for name in larp_shader::SWITCHES {
-            hash.update(name.as_bytes());
-            hash.update(b"=");
+            settings.extend(name.as_bytes());
+            settings.extend(b"=");
             if let Some(value) = std::env::var_os(name) {
-                hash.update(value.as_encoded_bytes());
+                settings.extend(value.as_encoded_bytes());
             }
-            hash.update(&[0]);
+            settings.push(0);
         }
         // And which clean-up passes ran over the translated code.
-        hash.update(&larp_shader::emit::shader_opt().to_le_bytes());
-        *hash.finalize().as_bytes()
+        settings.extend(larp_shader::emit::shader_opt().to_le_bytes());
+        // An earlier translator's name where this one makes the same (`crate::kept_sources`).
+        crate::kept_sources::identity(&sources(), &settings)
     })
 }
 

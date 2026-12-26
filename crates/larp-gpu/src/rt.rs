@@ -1083,6 +1083,7 @@ struct LiveGpu {
 
 fn upload_live_tables(table: &[u64], offsets: &[u32]) -> Option<LiveGpu> {
     let (offsets_at, total) = live_table_layout(table.len(), offsets.len());
+    crate::buscopies::wrote(crate::buscopies::Wrote::RayTracing, total);
     let existing = {
         let mut cur = LIVE_SLAB.lock().unwrap_or_else(|e| e.into_inner());
         cur.as_mut().and_then(|c| {

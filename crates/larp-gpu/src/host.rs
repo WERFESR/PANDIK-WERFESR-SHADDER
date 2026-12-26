@@ -537,23 +537,30 @@ pub(crate) fn copy_line(frames: f64) {
     let mb = |v: u64| v as f64 / 1e6 / frames;
     let class = |k: CopyClass| (n(c[2 * k as usize]), mb(c[2 * k as usize + 1]));
     let [h, o, t, w] = [CopyClass::Heap, CopyClass::Object, CopyClass::Taken, CopyClass::Pieces].map(class);
-    tracing::debug!(
-        "the copy queue per frame: copies sent (MB) of the fed graphics heap {:.1} ({:.2}), of buffer objects {:.1} \
-         ({:.2}), of taken buffers {:.1} ({:.2}), of pieces {:.1} ({:.2}); {:.1} lists, {:.1} fence \
-         signals; host submissions put behind it {:.1}, of them {:.1} it had not reached",
-        h.0,
-        h.1,
-        o.0,
-        o.1,
-        t.0,
-        t.1,
-        w.0,
-        w.1,
-        n(c[COPY_LIST_COUNT]),
-        n(c[COPY_SIGNAL_COUNT]),
-        n(waits[0]),
-        n(waits[1]),
-    );
+    let line = || {
+        format!(
+            "the copy queue per frame: copies sent (MB) of the fed graphics heap {:.1} ({:.2}), of buffer objects {:.1} \
+             ({:.2}), of taken buffers {:.1} ({:.2}), of pieces {:.1} ({:.2}); {:.1} lists, {:.1} fence \
+             signals; host submissions put behind it {:.1}, of them {:.1} it had not reached",
+            h.0,
+            h.1,
+            o.0,
+            o.1,
+            t.0,
+            t.1,
+            w.0,
+            w.1,
+            n(c[COPY_LIST_COUNT]),
+            n(c[COPY_SIGNAL_COUNT]),
+            n(waits[0]),
+            n(waits[1]),
+        )
+    };
+    if crate::cardzones::times() {
+        tracing::info!("{}", line());
+    } else {
+        tracing::debug!("{}", line());
+    }
 }
 
 /// A retired object, dropped on whatever thread finishes the submission.
@@ -8490,7 +8497,11 @@ impl Host {
         if !textures.is_empty() {
             // These textures may be named by views in heaps, which are
             // not tracked per flight.
-            self.graphics_send(crate::queues::SEND_EVENT_TEXTURES, |_| false);
+            if crate::freecopies::events(textures.iter().map(|(h, _)| *h)) {
+                self.sends_made.store(true, Ordering::Relaxed);
+            } else {
+                self.graphics_send(crate::queues::SEND_EVENT_TEXTURES, |_| false);
+            }
             let read = crate::texevents::shader_read();
             let Some((lease, list)) = self.small_list() else {
                 fail(format_args!("no host list for the texture events' uploads"));
@@ -8619,14 +8630,23 @@ impl Host {
             seen_idx.insert(key, i);
             Some(i)
         }
-        fn move_to(seen: &mut [Seen], i: usize, state: D3D12_RESOURCE_STATES, barriers: &mut Vec<D3D12_RESOURCE_BARRIER>) {
+        let sources_rest = crate::freecopies::on();
+        let move_to = |seen: &mut [Seen], i: usize, state: D3D12_RESOURCE_STATES, barriers: &mut Vec<D3D12_RESOURCE_BARRIER>| {
+            // (A source is read where it rests, if that holds a copy's read.)
+            if sources_rest && state == D3D12_RESOURCE_STATE_COPY_SOURCE && crate::freecopies::rests_as_source(seen[i].state) {
+                return;
+            }
             if seen[i].state != state {
                 barriers.push(transition(&seen[i].texture, seen[i].state, state));
                 seen[i].state = state;
             }
-        }
+        };
         let ahead = coalesce.is_none();
-        self.graphics_send(crate::queues::SEND_MIP_HANDLES, |_| false);
+        if crate::freecopies::mips(&ops) {
+            self.sends_made.store(true, Ordering::Relaxed);
+        } else {
+            self.graphics_send(crate::queues::SEND_MIP_HANDLES, |_| false);
+        }
         let Some((lease, list)) = self.small_list() else {
             fail(format_args!("no host list for the mip handles' copies"));
         };
@@ -9318,6 +9338,7 @@ impl Host {
                         allocator.Reset()?;
                         list.Reset(allocator, None)
                     })?;
+                    crate::buscopies::watch(list);
                     crate::cardzones::layer(list, true, "layer: card copies brought up to date");
                     let record_uploads = |shadow: &crate::shadow::Shadow, staging: &ID3D12Resource, ranges: &[(usize, usize)]| {
                         for &(a, b) in ranges {
@@ -9428,6 +9449,7 @@ impl Host {
                         allocator.Reset()?;
                         list.Reset(allocator, None)
                     })?;
+                    crate::buscopies::watch(list);
                     crate::cardzones::layer(list, true, "layer: copies between card copies");
                     for c in &copies {
                         list.CopyBufferRegion(&c.dst.buffer, c.to, &c.src.buffer, c.from, c.len);
@@ -10357,6 +10379,7 @@ impl Host {
         waited[queue] = value;
         crate::queues::waited(queue, why);
         crate::cardzones::behind(queue, crate::cardzones::WAIT_OTHER);
+        crate::cardzones::because(queue, why);
         // For the card's clock: the queue stands at this wait once what
         // was sent to it so far has run, until the other reaches `value`.
         if let Some(clock) = self.card_clock() {
@@ -10520,8 +10543,15 @@ impl Host {
         });
         if let Some(Some((latest, named))) = decided {
             let why = if named { crate::queues::WHY_SEND } else { crate::queues::WHY_UNTOLD };
-            if self.order(crate::queues::GRAPHICS, latest, why) && !named {
-                crate::queues::untold_send(kind);
+            if self.order(crate::queues::GRAPHICS, latest, why) {
+                crate::cardzones::because(crate::queues::GRAPHICS, match kind {
+                    crate::queues::SEND_MIP_HANDLES => 5,
+                    crate::queues::SEND_EVENT_TEXTURES | crate::queues::SEND_OBJECT_TEXTURES => 6,
+                    _ => 7,
+                });
+                if !named {
+                    crate::queues::untold_send(kind);
+                }
             }
         }
     }
@@ -13356,6 +13386,7 @@ impl HostList {
     /// shortcut: one buffer per copy; pool them once uploads are frequent.
     pub(crate) fn upload(&self, host: &Host, size: u64) -> Option<(ID3D12Resource, *mut u8)> {
         let (buffer, data) = host.upload_buffer(Pool::Upload, size)?;
+        crate::buscopies::wrote(crate::buscopies::Wrote::Own, size);
         name(&buffer, || format!("list upload {size:#x}"));
         self.deferred().hold_upload(buffer.clone(), size);
         Some((buffer, data))
@@ -13410,6 +13441,7 @@ impl HostList {
         self.mark_dirty(DIRTY_SCRATCH);
         let mut s = self.scratch.lock().unwrap_or_else(|e| e.into_inner());
         let len = len.max(1).next_multiple_of(align);
+        crate::buscopies::wrote(crate::buscopies::Wrote::Scratch, len);
         if len > SCRATCH_CHUNK {
             let (buffer, data) = scratch_buffer(host, len.next_multiple_of(256))?;
             name(&buffer, || format!("list scratch {len:#x}"));

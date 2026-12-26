@@ -684,7 +684,13 @@ impl Hosted {
 
     /// For the levels of a mip handle's `shape` (`crate::mips`): described,
     /// not made yet. `None`: the description is no texture's.
+    ///
+    /// With `crate::freecopies` it rests as a loaded handle's does
+    /// ([`Hosted::for_loaded`]).
     pub(crate) fn for_handle(shape: &Shape) -> Option<Arc<Hosted>> {
+        if crate::freecopies::on() {
+            return Hosted::for_loaded(shape);
+        }
         Hosted::make(shape, MIP_HANDLE).map(Arc::new)
     }
 
@@ -896,6 +902,20 @@ impl Hosted {
     pub(crate) fn set_sent(&self, number: u64) {
         let _ = self.sent.compare_exchange(0, number, Relaxed, Relaxed);
         self.ready.store(true, Relaxed);
+    }
+
+    /// One that rests in `rest`, for a test: described, never made.
+    #[cfg(test)]
+    pub(crate) fn resting(rest: D3D12_RESOURCE_STATES) -> Arc<Hosted> {
+        let mut hosted = Hosted::described(Default::default(), [0; 14], MIP_HANDLE);
+        hosted.rest = rest;
+        Arc::new(hosted)
+    }
+
+    /// Whether no drain that shows it was sent yet ([`Hosted::set_sent`]):
+    /// no slot was made of a mip handle's texture before that.
+    pub(crate) fn never_sent(&self) -> bool {
+        self.sent.load(Relaxed) == 0
     }
 
     /// Whether every list that runs after a write of a slot now is ordered
@@ -1329,6 +1349,7 @@ impl Queue {
     /// (the made arena, or the one it replaced) is handed back, to be let go
     /// after the lock.
     fn cut(&mut self, len: u64, made: Option<Made>) -> Result<(Cut, Option<Made>), Want> {
+        crate::buscopies::wrote(crate::buscopies::Wrote::Textures, len);
         if len > OWN_UPLOAD {
             return match made {
                 Some(Made::Own(buffer, data)) => Ok(((buffer, 0, data), None)),

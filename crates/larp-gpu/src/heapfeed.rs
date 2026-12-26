@@ -3203,6 +3203,41 @@ pub(crate) fn line(frames: f64) {
         Event::Layer,
     ]
     .map(e);
+    if crate::cardzones::times() {
+        tracing::info!(
+        "the fed graphics heap per frame: copies queued (MB) at cache write-backs {:.1} ({:.2}), the frame heaps' flip \
+         {:.1} ({:.2}), transient releases {:.1} ({:.2}), transient kicks {:.1} ({:.2}), retired transient pages still held at an \
+         enqueue {:.1} ({:.2}), the material constants {:.1} \
+         ({:.2}), the record pool {:.1} ({:.2}), views' instance lists {:.1} ({:.2}), writes of ours {:.1} ({:.2}); ranges refused in the card's own \
+         memory {:.2} ({:.3} MB), dropped before \
+         the card buffer was made {:.2} ({:.3} MB); the feed's lock held by announcements {:.0} microseconds; reads of \
+         title memory that faulted {:.2}",
+        w.0,
+        w.1,
+        f.0,
+        f.1,
+        r.0,
+        r.1,
+        k.0,
+        k.1,
+        t.0,
+        t.1,
+        m.0,
+        m.1,
+        p.0,
+        p.1,
+        i.0,
+        i.1,
+        l.0,
+        l.1,
+        n(c[REFUSED]),
+        mb(c[REFUSED + 1]),
+        n(c[DROPPED]),
+        mb(c[DROPPED + 1]),
+        n(c[HELD_US]),
+        n(c[FAULTED]),
+    );
+    }
     tracing::debug!(
         "the fed graphics heap per frame: copies queued (MB) at cache write-backs {:.1} ({:.2}), the frame heaps' flip \
          {:.1} ({:.2}), transient releases {:.1} ({:.2}), transient kicks {:.1} ({:.2}), retired transient pages still held at an \

@@ -183,6 +183,9 @@ struct Stamps {
 struct Mark {
     scope: Option<&'static str>,
     name: Cow<'static, str>,
+    /// Of draws marked by their pipeline ([`mark_draws`]): the targets they
+    /// go to, what [`BY_TARGETS`] sums them under.
+    targets: Option<Cow<'static, str>>,
 }
 
 #[derive(Default)]
@@ -276,7 +279,26 @@ pub(crate) fn mark(list: &HostList, what: u64, name: impl FnOnce() -> Cow<'stati
     let scope = SCOPE.get();
     let key = (what ^ scope.map_or(0, |s| (s.as_ptr() as u64).rotate_left(32))) | 1;
     if list.zones.key.load(Ordering::Relaxed) != key {
-        marked(&list.list, &list.zones, key, scope, name());
+        marked(&list.list, &list.zones, key, scope, name(), None);
+    }
+}
+
+/// [`mark`] for draws by their pipeline `pso`, summed by their targets
+/// (`set`, named by `targets`) as well.
+pub(crate) fn mark_draws(
+    list: &HostList,
+    pso: u64,
+    set: u64,
+    name: impl FnOnce() -> Cow<'static, str>,
+    targets: impl FnOnce() -> Cow<'static, str>,
+) {
+    if !on() {
+        return;
+    }
+    let scope = SCOPE.get();
+    let key = (pso ^ set.rotate_left(23) ^ scope.map_or(0, |s| (s.as_ptr() as u64).rotate_left(32))) | 1;
+    if list.zones.key.load(Ordering::Relaxed) != key {
+        marked(&list.list, &list.zones, key, scope, name(), Some(targets()));
     }
 }
 
@@ -293,6 +315,7 @@ fn marked(
     key: u64,
     scope: Option<&'static str>,
     name: Cow<'static, str>,
+    targets: Option<Cow<'static, str>>,
 ) {
     zones.key.store(key, Ordering::Relaxed);
     let mut m = zones.marks();
@@ -315,7 +338,7 @@ fn marked(
         // SAFETY: an open list and its own heap.
         unsafe { list.EndQuery(&stamps.heap, D3D12_QUERY_TYPE_TIMESTAMP, at) };
     }
-    m.marks.push(Mark { scope, name });
+    m.marks.push(Mark { scope, name, targets });
 }
 
 /// At the close of `list`, behind everything recorded into it: the last
@@ -425,7 +448,7 @@ pub(crate) fn layer(list: &ID3D12GraphicsCommandList, ahead: bool, name: &'stati
     (layer.list, layer.queue, layer.ahead, layer.prepended, layer.at) =
         (list.as_raw() as usize, crate::queues::GRAPHICS, ahead, false, None);
     layer.sent = Sending::default();
-    marked(list, &layer.zones, name.as_ptr() as u64 | 1, None, Cow::Borrowed(name));
+    marked(list, &layer.zones, name.as_ptr() as u64 | 1, None, Cow::Borrowed(name), None);
     LAYERS.with(|l| l.borrow_mut().push(layer));
 }
 
@@ -474,6 +497,36 @@ pub(crate) fn behind(queue: usize, what: u8) {
     }
 }
 
+/// Why each host queue was told to wait for the other since a submission's first lists were
+/// last sent to it: a bit by reason ([`OTHER_WHYS`]).
+static OTHER_WHY: [AtomicU8; 2] = [const { AtomicU8::new(0) }; 2];
+
+/// The reasons of [`because`]: `crate::queues`' `WHY_` places up to the setup's, then what the
+/// layer sent, where a send of its own asked for the wait.
+const OTHER_WHYS: [&str; 8] = [
+    "the title's own wait",
+    "a texture or range both touch",
+    "a send touching what a flight names",
+    "could not tell",
+    "a setup list",
+    "sent: mip handles",
+    "sent: textures",
+    "sent: copies, readbacks, tiles",
+];
+
+/// The wait for the other queue just put on `queue` is for reason `why` ([`OTHER_WHYS`]).
+pub(crate) fn because(queue: usize, why: usize) {
+    if times() {
+        OTHER_WHY[queue].fetch_or(1 << why.min(7), Ordering::Relaxed);
+    }
+}
+
+/// The reason bits `whys` in words.
+fn why_name(whys: usize) -> String {
+    let named: Vec<&str> = OTHER_WHYS.iter().enumerate().filter(|(i, _)| whys >> i & 1 != 0).map(|(_, name)| *name).collect();
+    if named.is_empty() { "no reason noted".into() } else { named.join(" + ") }
+}
+
 /// What a submission stood behind, for the report: the waits `behind`
 /// (`WAIT_` bits) put on its queue ahead of it.
 fn behind_name(behind: u8) -> &'static str {
@@ -500,6 +553,8 @@ pub(crate) struct Sending {
     submission: u64,
     clock: u64,
     behind: u8,
+    /// Why, of a wait for the other queue ([`because`]).
+    why: u8,
 }
 
 impl Sending {
@@ -510,6 +565,7 @@ impl Sending {
             submission: SUBMISSIONS.fetch_add(1, Ordering::Relaxed) + 1,
             clock: host.queue_clock(queue).map_or(0, |(now, _)| now),
             behind: WAITS[queue].swap(0, Ordering::Relaxed),
+            why: OTHER_WHY[queue].swap(0, Ordering::Relaxed),
         }
     }
 }
@@ -517,7 +573,7 @@ impl Sending {
 thread_local! {
     /// How the submission this thread prepares was sent, from its first
     /// lists' send on.
-    static SENT: Cell<Sending> = const { Cell::new(Sending { submission: 0, clock: 0, behind: 0 }) };
+    static SENT: Cell<Sending> = const { Cell::new(Sending { submission: 0, clock: 0, behind: 0, why: 0 }) };
 }
 
 /// Before lists of the submission this thread prepares go to host queue
@@ -533,6 +589,7 @@ pub(crate) fn sending(host: &crate::host::Host, queue: usize) {
         // A wait put between a submission's sends holds lists inside it,
         // not the next submission.
         WAITS[queue].store(0, Ordering::Relaxed);
+        OTHER_WHY[queue].store(0, Ordering::Relaxed);
     }
 }
 
@@ -734,12 +791,43 @@ struct Sum {
 /// [`Sum`]s by mark name, per host queue.
 static SUMS: [Mutex<Option<std::collections::HashMap<String, Sum>>>; 2] = [const { Mutex::new(None) }; 2];
 
+/// The same stretches by where the work goes: draws by their targets, all
+/// dispatches together, the layer's own work together. Per host queue.
+static BY_TARGETS: [Mutex<Option<std::collections::HashMap<String, Sum>>>; 2] = [const { Mutex::new(None) }; 2];
+
+/// What a mark's stretch is summed under in [`BY_TARGETS`].
+fn target_group(mark: &Mark) -> &str {
+    match &mark.targets {
+        Some(targets) => targets,
+        None if mark.name.starts_with("layer: ") => "the layer's own work",
+        None if mark.name == START => START,
+        None => "dispatches",
+    }
+}
+
+/// Whether every kind of work is told, not the heaviest forty alone
+/// (`LARP_CARD_TIMES=2`).
+fn every_kind() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("LARP_CARD_TIMES").is_ok_and(|value| value == "2"))
+}
+
 /// Adds a landed list's stretches to the sums of `queue`.
 fn sum(queue: usize, marks: &[Mark], t: &[u64]) {
     let mut sums = SUMS[queue].lock().unwrap_or_else(|e| e.into_inner());
     let sums = sums.get_or_insert_with(Default::default);
+    let mut groups = BY_TARGETS[queue].lock().unwrap_or_else(|e| e.into_inner());
+    let groups = groups.get_or_insert_with(Default::default);
     for (k, mark) in marks.iter().enumerate() {
         let ticks = t[k + 1].saturating_sub(t[k]);
+        let group = target_group(mark);
+        let s = match groups.get_mut(group) {
+            Some(s) => s,
+            None => groups.entry(group.to_owned()).or_default(),
+        };
+        s.stretches += 1;
+        s.ticks += ticks;
+        s.longest = s.longest.max(ticks);
         let s = match sums.get_mut(mark.name.as_ref()) {
             Some(s) => s,
             None => sums.entry(mark.name.as_ref().to_owned()).or_default(),
@@ -797,6 +885,9 @@ struct Gaps {
     /// By the same waits: how long a submission had been sent when the
     /// list ahead of it ended, of those sent before that.
     sent_lead: [Sum; 32],
+    /// Of `sent_behind`, those with a wait for the other queue, by its reasons
+    /// ([`because`]).
+    sent_why: std::collections::BTreeMap<u8, Sum>,
     /// Before a submission's first list, when it was sent not read.
     unknown: Sum,
     /// `inside` and `sent`, by the last kind of work before the stretch.
@@ -846,6 +937,9 @@ fn between(queue: usize, late: u64) -> Gaps {
                 gaps.sent.add(s.start - cut);
                 let behind = usize::from(s.sent.behind & 31);
                 gaps.sent_behind[behind].add(s.start - cut);
+                if s.sent.behind & WAIT_OTHER != 0 {
+                    gaps.sent_why.entry(s.sent.why).or_default().add(s.start - cut);
+                }
                 let lead = spans.reach.saturating_sub(s.sent.clock);
                 gaps.sent_lead[behind].add(lead);
                 if lead < late {
@@ -940,6 +1034,9 @@ pub(crate) fn report() {
             }
             gap(s, format!("{BETWEEN}: a submission sent and not begun, {}{tag}", behind_name(behind as u8)));
         }
+        for (why, s) in gaps.sent_why {
+            gap(s, format!("wait for the other queue, {}{tag}", why_name(usize::from(why))));
+        }
         gap(gaps.unknown, format!("{BETWEEN}: when a submission was sent not read{tag}"));
         // What the read-backs of all the lists took, by those measured.
         let mut read = std::mem::take(&mut *READ_BACKS[queue].lock().unwrap_or_else(|e| e.into_inner()));
@@ -973,6 +1070,30 @@ pub(crate) fn report() {
         last_stage.len(),
         draws.join("; ")
     );
+    let mut groups: Vec<(f64, f64, String)> = Vec::new();
+    for queue in 0..2 {
+        let hz = crate::host::host().and_then(|h| h.queue_clock(queue)).map(|(_, hz)| hz).filter(|&hz| hz != 0);
+        let sums = BY_TARGETS[queue].lock().unwrap_or_else(|e| e.into_inner()).take();
+        let tag = ["", " (compute queue)"][queue];
+        if let (Some(hz), Some(sums)) = (hz, sums) {
+            groups.extend(sums.into_iter().map(|(name, s)| {
+                (s.ticks as f64 * 1e3 / hz as f64 / frames, s.stretches as f64 / frames, format!("{name}{tag}"))
+            }));
+        }
+    }
+    groups.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let groups: Vec<String> = groups.iter().take(60).map(|(ms, n, name)| format!("{name} {ms:.3} ({n:.1})")).collect();
+    tracing::info!(
+        "the card's time by where the work goes (LARP_CARD_TIMES), per frame over {frames:.0} frames, as ms a frame \
+         (stretches a frame): {}",
+        groups.join("; ")
+    );
+    if every_kind() {
+        let every: Vec<String> = all.iter().map(|(ms, n, longest, name)| format!("{name} {ms:.4} ({n:.1}, {longest:.3})")).collect();
+        tracing::info!("the card's time, every kind (LARP_CARD_TIMES=2), per frame over {frames:.0} frames: {}", every.join("; "));
+    }
+    crate::buscopies::report(frames);
+    crate::freecopies::report(frames);
     crate::framewaits::report(frames);
     crate::tablefill::report(frames);
     crate::descriptor::stage::ways::report(frames);
@@ -993,7 +1114,14 @@ const DRAWS: &str = "draws: ";
 /// and joined by " + ". Made once per pipeline and kept.
 pub(crate) fn pipeline(p: &crate::pipeline::host::HostPipeline) -> Cow<'static, str> {
     Cow::Borrowed(p.card_name.get_or_init(|| {
-        let programs: Vec<Cow<'static, str>> = p.stages.iter().map(|s| program(s.shader.stage, &s.shader.hash)).collect();
+        let programs: Vec<Cow<'static, str>> = p
+            .stages
+            .iter()
+            .map(|s| match s.shader.title_name() {
+                Some(name) if times() => Cow::Owned(format!("{name} [{} {}]", s.shader.stage, s.shader.hash)),
+                _ => program(s.shader.stage, &s.shader.hash),
+            })
+            .collect();
         let text = match (p.compute, programs.is_empty()) {
             (true, true) => "dispatches".to_owned(),
             (true, false) => programs.join(" + "),

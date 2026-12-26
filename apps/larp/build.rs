@@ -152,6 +152,11 @@ fn stage_replacements(out: &Path, built: &[PathBuf]) {
         true
     };
     if stage(&dir, built) {
+        let by_hand: Vec<PathBuf> = std::fs::read_dir(out.join("by-hand")).into_iter().flatten().flatten()
+            .map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "dxil")).collect();
+        if !by_hand.is_empty() {
+            stage(&dir.join("by-hand"), &by_hand);
+        }
         let sidecar = out.join("nvidia-od").join("191ecaed66eea3b1.compute.dxil");
         if sidecar.is_file() {
             stage(&dir.join("nvidia-od"), &[sidecar]);
@@ -251,6 +256,27 @@ fn replacements() {
             let od = dir.join(format!("{name}.dxil"));
             if !fresh(&od) {
                 jobs.push((path.as_path(), od, profile, "-Od"));
+            }
+        }
+    }
+    // Programs written by hand for speed (`shaders/replace/by-hand`): a folder of their own beside the
+    // others, which the layer reads only when asked (`LARP_HAND_SHADERS`).
+    let mut by_hand: Vec<PathBuf> = std::fs::read_dir(sources.join("by-hand")).into_iter().flatten().flatten()
+        .map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "hlsl")).collect();
+    by_hand.sort();
+    if !by_hand.is_empty() {
+        let dir = out.join("by-hand");
+        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
+        println!("cargo:rerun-if-changed={}", dir.display());
+        for path in &by_hand {
+            let name = path.file_stem().and_then(|s| s.to_str()).unwrap_or_default();
+            let Some(profile) = profile(name) else {
+                failed.push(format!("{}: not named <16 hex digits>.<compute|pixel|vertex|mesh>.hlsl", path.display()));
+                continue;
+            };
+            let to = dir.join(format!("{name}.dxil"));
+            if !modified(&to).is_some_and(|made| Some(made) >= modified(path) && Some(made) >= include) {
+                jobs.push((path.as_path(), to, profile, "-O3"));
             }
         }
     }

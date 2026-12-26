@@ -257,6 +257,13 @@ translation over the wave's textures (the console compiler's loop that serves on
 Others started from the translation without an entry, its walks left in: the starting point of a replacement
 converted by hand, as `6d7fe7745ab9c6d8`'s was.
 
+## Programs written by hand
+
+`by-hand/` holds programs written by hand for speed, from Coroq (GPL-3.0-or-later; each file names its source): the
+title's results with less work on the card. Their math is Coroq's; only the way they find their constants and
+views is changed to the rule above. They are built into `shader-replace/by-hand/` and used, over this folder's
+own file for the same program, only with `LARP_HAND_SHADERS`: `1` for all, or the hashes of those wanted.
+
 ## Compiling
 
 The program's build compiles this folder into `target/shader-replace/` and copies the `.views` declarations
