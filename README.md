@@ -210,7 +210,7 @@ Playtest of 2026-12-27, the PC (Native) version (RTX 3060 12 GB, Ryzen 5 5500, 1
 | | |
 |---|---|
 | Settings | 1920x1080 render, 3840x2160 output, DLSS Performance, no frame generation; other settings were changed during the session |
-| Length | 18.5 min, ended normally, no crash |
+| Length | 18.5 min, ended normally, no crash. The session before it ended in the ray-tracing crash that v3.0 fixes |
 | Rendered frame rate | 22.9 fps median, 18.7 to 29.9 fps for the middle 80% (85 log lines, one every 5 to 20 s) |
 | Build | The native engine just before v3.0's texture, distance and ray-tracing changes |
 
