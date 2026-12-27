@@ -18,7 +18,7 @@ GEREKENLER
 
 KURULUM (bir kere)
   1. Zip'i SSD'de bir klasöre çıkar (örnek: D:\PANDIK). Yolunda Türkçe harf olmasa iyi olur.
-  2. İstediğin başlatıcıyı aç. Oyunun klasörünü kendisi arar; bulamazsa sorar: game_scarlett_master.exe'nin olduğu klasörü seç.
+  2. İstediğin başlatıcıyı aç. Oyunun klasörünü kendisi arar; bulamazsa configure.cmd'yi aç ve game_scarlett_master.exe'yi seç.
   3. Oyna sayfasında "Shader'ları hazırla"ya bas. Eksik shader'ları oyunu açmadan derler, kalan süreyi gösterir.
   4. Oyna.
   Shader'lar hazırken basarsan sorar, sonra hepsini baştan yapar. Hazırlamadan oynarsan oyun onları ilk açılışta kendisi derler.
