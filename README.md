@@ -6,6 +6,8 @@ Oyun dosyalarını kullanıcının kendisinin sağladığı bir Xbox Series uyum
 
 **English:** [what it is and how it works](#english) · [status](#status) · [playtest and measurements](#playtest-and-measurements)
 
+**Oyun bitirildi:** hikaye sonuna kadar oynandı (PANDİK'in kendi bildirimi; hangi sürümde bitirildiği henüz yazılmadı).
+
 ## Neler var
 
 **Motor:** DLSS, FSR ve XeSS ile görüntü büyütme ve kare üretimi (XeSS kare üretimi NVIDIA ve AMD kartlarda da 3x/4x). Ekran kartı belleğine göre ayarlanan doku ve ray tracing bütçeleri, kalabalık ve trafik yoğunluğu, ekran efektleri ve birinci şahıs görüş açısı. Mavi tema ve logo.
@@ -201,7 +203,7 @@ GPL-3.0-or-later ([LICENSE](LICENSE)).
 | XeSS frame generation 3x | ✅ |
 | Long session stability | ✅ 4 h 10 min in the open world without a crash (one session, RTX 3060) |
 | Performance | 🟡 See the measurements below |
-| Full story completion | 🟡 Not verified |
+| Full story completion | ✅ Finished, as reported by the maintainer. The build it was finished on is not noted yet |
 
 ### Playtest and measurements
 
@@ -264,7 +266,7 @@ Playtest of 2026-12-23, the Series X preset (RTX 3060 12 GB, Ryzen 5 5500, 16 GB
 
 This preset is heavy: a mid-range card such as the RTX 3060 does not reach 30 fps with it. The older session below uses 1080p output.
 
-GTA VI loads from its own executable, boots through the intro to the main menu and loads story mode into the open world. There the player walks and drives with keyboard and mouse or a controller, with the HUD, the map and the pause menu working. How far the whole story can be finished has not been verified.
+GTA VI loads from its own executable, boots through the intro to the main menu and loads story mode into the open world. There the player walks and drives with keyboard and mouse or a controller, with the HUD, the map and the pause menu working. The maintainer reports that the whole story has been finished; the build it was finished on is not noted yet.
 
 Playtest of 2026-12-22, one session on an RTX 3060 12 GB, Ryzen 5 5500, 16 GB RAM, Windows 11:
 
