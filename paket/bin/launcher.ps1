@@ -8,10 +8,11 @@
 param(
     [switch]$SelfTest,
     [string]$RenderPng,
-    [string]$PackageRoot
+    [string]$PackageRoot,
+    [switch]$AsLibrary   # yalnız işlevler ve görünüm: launcher-native.ps1 böyle yükler
 )
 $ErrorActionPreference = 'Stop'
-$script:LauncherVersion = '2.7'
+$script:LauncherVersion = '3.0'
 
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Xaml
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
@@ -46,6 +47,7 @@ if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'cozum.ps1')) { . (Join-Path
 # Başarımlar sayfası: bin\basarim.ps1 (kupa listesi, oyunun gönderdiği kayıtlar).
 $script:HasTrophies = $false
 if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'basarim.ps1')) { . (Join-Path $PSScriptRoot 'basarim.ps1'); $script:HasTrophies = $true }
+# Ayar sayfaları ve hazır görüntü seviyeleri: bin\grafik.ps1. Shader analizi ve hazırlama: bin\shader.ps1. (İkisini native launcher da kullanır.)
 $script:HasTrainer = $false
 if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'trainer.ps1')) { . (Join-Path $PSScriptRoot 'trainer.ps1'); $script:HasTrainer = $true }
 
@@ -308,7 +310,7 @@ fur_display_quality|Tüy kalitesi|Tüylerin kalitesi.
 grass_lod|Çim detay mesafesi|Çim detayının mesafe ölçeği.
 hair_gpu_memory_budget|Saç bellek bütçesi|Saçlar için ekran kartı bellek bütçesi.
 hair_simulation_quality|Saç simülasyon kalitesi|Saç simülasyonunun kalitesi.
-lod_scale|Nesne detay mesafesi|Nesne detayının mesafe ölçeği.
+lod_scale|Objelerin belirme mesafesi|Objelerin ne kadar uzaktan yüklendiği. Gözünün önünde beliriyorlarsa 1.25 ya da 1.5 yap. FPS'i biraz düşürür, biraz daha RAM ve kart belleği ister.
 tex_lod_scale_global|Doku mesafesi: tümü|Bütün dokuların detay mesafe ölçeği.
 tex_lod_scale_mat_high|Doku mesafesi: yüksek malzeme|Yüksek detaylı malzemelerin doku mesafe ölçeği.
 tex_lod_scale_mat_med|Doku mesafesi: orta malzeme|Orta detaylı malzemelerin doku mesafe ölçeği.
@@ -322,7 +324,7 @@ tex_lod_scale_slod1|Doku mesafesi: çok uzak 1|Çok uzak modellerin doku mesafe 
 tex_lod_scale_slod2|Doku mesafesi: çok uzak 2|Çok uzak modellerin doku mesafe ölçeği, seviye 2.
 tex_lod_scale_slod3|Doku mesafesi: çok uzak 3|Çok uzak modellerin doku mesafe ölçeği, seviye 3.
 tex_lod_scale_slod4|Doku mesafesi: çok uzak 4|Çok uzak modellerin doku mesafe ölçeği, seviye 4.
-small_cull_threshold|Küçük nesne kırpma boyutu|Bu boyutun altındaki küçük nesneler çizilmez.
+small_cull_threshold|Küçük nesneleri gizleme|Ekranda bu boyuttan küçük kalan nesneler çizilmez. 0.5 yaparsan küçük objeler daha uzaktan görünür, büyük değer daha çok FPS verir.
 max_tex_upgrades_per_frame|Kare başına doku yükseltme|Doku akıtıcısının bir karede yapabileceği en çok doku detay yükseltmesi.
 texture_streaming_quality|Doku akıtma kalitesi|Doku akıtmanın kalitesi.
 lens_flares_screen_res_div_exponent|Lens parlaması çözünürlüğü|Lens parlamalarının çözünürlüğü; ekranın 2'nin kuvvetine bölümü.
@@ -501,6 +503,7 @@ foreach ($k in @($script:RenamedKeys.Keys)) {
 }
 
 function Get-SettingText($Set) {
+    if ($Set.PSObject.Properties['label_tr'] -and [string]$Set.label_tr) { return @{ Label = [string]$Set.label_tr; About = [string]$Set.about_tr } }
     $t = $script:SettingText[[string]$Set.key]
     if ($t) { return $t }
     $old = $script:RenamedKeys[[string]$Set.key]
@@ -560,7 +563,7 @@ function Join-Keys($arr) { return (@($arr) -join ', ') }
 $script:OptDefaults = [ordered]@{
     auto_setup = '0'; frame_rate = '60'; stream_budget = 'tier'; mouse_keyboard = '1'; mouse_sensitivity = 'default'
     mouse_invert_y = '0'; tr_patch_update = '1'; werfesr_menu = '1'; cache_dir = 'default'; fullscreen = '1'
-    button_prompts = 'auto'; rt_sun_shadow_floor = '1'; range_allocator_fix = '1'; title_watchdog = '1'; mip_bias = 'off'; coop = 'off'; mfg_unlocker = '0'; console = 's'; anisotropy16 = '0'; ray_reconstruction = '0'; fg_low_latency = '0'; fast_inflate = '0'; cold_skip = '0'; short_pipeline_wait = '0'; dlss_preset = 'default'; recording_threads = 'default'; skip_intro = '0'; keep_world_load = '0'; quad_prewarm = '0'; pipeline_frame_wait = '0'; audio_lock = '0'; fast_first_compile = '0'; cvv = '0'; no_tearing = '0'; dxcache_warm = '0'; dlss_int8 = '0'; vram_pack = '0'; copy_slab_reuse = '0'; rt_compact = '0'; visual_fixes = '0'; neural_rendering = '0'; neural_rendering_scale = '0.5'; drawn_preload_low_ram = '0'; ram_protect = '0'; achievements = '0'; detailed_logs = '0'; stability_guards = '0'; ram_v115 = '0'; ram_lean = '0'; ram_prefetch = '0'; window_fence = '0'; hair_snapshot = '0'; gpu_times = '0'; hitch_stacks = '0'; texture_budget = 'tier'; pso_prebind = '0'; recent_pipelines = '0'; fresh_writes = '0'; ssd_heap = '0'; direct_reads = '0'; hand_shaders = '0'; free_copies = '0'; pipeline_pin = '0'; driver_cache_ssd = '0'; xess_free_base = '0'; memory_saver = '0'; grow_counts_copies = '0'; trim_list_buffers = '0'; fps_cap_keep = '0'; discord = '0'; discord_app_id = ''; inflate_cache = '0'; dstorage_staging = 'default'
+    button_prompts = 'auto'; rt_sun_shadow_floor = '1'; range_allocator_fix = '1'; title_watchdog = '1'; mip_bias = 'off'; coop = 'off'; mfg_unlocker = '0'; console = 's'; anisotropy16 = '0'; ray_reconstruction = '0'; fg_low_latency = '0'; fast_inflate = '0'; cold_skip = '0'; short_pipeline_wait = '0'; dlss_preset = 'default'; recording_threads = 'default'; skip_intro = '0'; keep_world_load = '0'; quad_prewarm = '0'; pipeline_frame_wait = '0'; audio_lock = '0'; fast_first_compile = '0'; cvv = '0'; no_tearing = '0'; dxcache_warm = '0'; dlss_int8 = '0'; vram_pack = '0'; copy_slab_reuse = '0'; rt_compact = '0'; visual_fixes = '0'; driver_check = '0'; neural_rendering = '0'; neural_rendering_scale = '0.5'; drawn_preload_low_ram = '0'; ram_protect = '0'; achievements = '0'; detailed_logs = '0'; stability_guards = '0'; ram_v115 = '0'; ram_lean = '0'; ram_prefetch = '0'; window_fence = '0'; hair_snapshot = '0'; gpu_times = '0'; hitch_stacks = '0'; texture_budget = 'tier'; pso_prebind = '0'; recent_pipelines = '0'; fresh_writes = '0'; ssd_heap = '0'; direct_reads = '0'; hand_shaders = '0'; free_copies = '0'; fast_textures = '0'; crash_catch = '1'; cpu_patch = '1'; card_reserve = '0'; known_variants = '0'; direct_writes = '0'; amd_fixes = '0'; sticky_keys_guard = '0'; pipeline_pin = '0'; driver_cache_ssd = '0'; xess_free_base = '0'; memory_saver = '0'; grow_counts_copies = '0'; trim_list_buffers = '0'; fps_cap_keep = '0'; discord = '0'; discord_app_id = ''; inflate_cache = '0'; dstorage_staging = 'default'
     shadder_tier = 'auto'; card_budget = 'tier'; kept_mips_mb = 'tier'; arena_keep_mb = 'tier'; anisotropy = 'tier'; rt_minimize_memory = 'tier'; rt_positions_mb = 'tier'; rt_fast_trace = 'tier'; dstorage_cache_gb = 'default'; fma_split = '1'; hair_tile_shadows = '1'; weather_fix = '1'; lazy_pipelines = '0'; parachute_guard = '1'; async_compute = '1'; perf_overlay_start = '0'; hide_pipeline_banner = '0'; gpu_crash_diag = '0'; above_normal_priority = '1'; vsync = '0'; fg_fps_cap = 'off'; ultrawide = 'auto'
 }
 
@@ -814,6 +817,7 @@ $script:PerfOptDefs = @(
     @{ Key = 'copy_slab_reuse'; Title = 'Kopya belleğini yeniden kullan (VODKA 0.7.7)'; Text = 'Oyunun küçük GPU kopyaları için ayrılan bellek parçaları, kopya bitince ekran kartında sıfırlanıp yeniden kullanılır; birkaç uzun ömürlü kopya artık koca bir yığını tutmaz. VODKA''nın 8 GB kartta ölçümünde kopyaların tepe belleği 1.194 MB''tan 746 MB''a indi (LARP_COPY_SLAB_REUSE). Deneysel.' }
     @{ Key = 'rt_compact'; Title = 'Ray tracing yapılarını sıkıştır (VODKA 0.7.7)'; Text = 'Oyunun hazır gelen ray tracing yapıları kurulduktan sonra ekran kartında sıkıştırılmış bir kopyaya taşınır; aynı görüntü daha az bellek. VODKA''nın 8 GB kartta ölçümünde ray tracing belleğinin tepesi 729 MB''tan 391 MB''a indi (LARP_RT_COMPACT). Deneysel; ray tracing kapalıyken etkisi yok.' }
     @{ Key = 'visual_fixes'; Title = 'Görüntü düzeltmeleri (VODKA 0.8)'; Text = 'Uzaktaki sokak lambaları yeniden ışık verir (ışık profilleri küp dizisi olarak okunur); güneşli zeminde çıkan siyah 16x16 kareler düzelir (güneş gölgesi örnekleri konsoldaki gibi yuvarlanır, karo bayrakları tam paketlenir). Sadece ilgili birkaç shader yeniden çevrilir (LARP_CUBE_ARRAYS, LARP_ROUNDED_POINT_SAMPLES, LARP_SUN_TILE_PACK).' }
+    @{ Key = 'driver_check'; Title = 'Sürücü değişince shader''ları baştan hazırla'; Text = 'Ekran kartı sürücüsü güncellenince eski shader''lar geçersiz olur. Açıkken motor bunu oyun açılırken fark eder ve hepsini oynamadan önce derler; kapalıyken her biri oynarken derlenir ve o an takılır. Ana sayfadaki Shader''ları hazırla düğmesi aynı işi oyunu açmadan yapar (LARP_DRIVER_CHECK).' }
     @{ Key = 'window_fence'; Title = 'Gece uzak pencereler titremesin (VODKA 0.9)'; Text = 'Geceleri uzaktaki bina pencereleri bembeyaz kalıyor veya yanıp sönüyorsa aç. Ekran kartı, pencereleri çizmeden önce hangilerinin görüneceği hesabının bitmesini bekler. Sadece bu çizimlere dokunur (LARP_WINDOW_FENCE). Deneysel.' }
     @{ Key = 'hair_snapshot'; Title = 'Saçlar bir an griye dönmesin (VODKA 0.9)'; Text = 'Karakterlerin saçı bir anlığına gri parlıyorsa aç; en çok 30 FPS''te olur. Oyun saç renklerinin yerine bir sonraki karenin renklerini yazmadan önce motor onları hemen kopyalar (LARP_HAIR_SNAPSHOT). Deneysel.' }
     @{ Key = 'neural_rendering'; Title = 'DLSS 5 yerleşik (VODKA, MFG ve ReShade olmadan)'; Text = 'DLSS 5 doğrudan motorun içinden çalışır: MFG Unlocker ve ReShade (Uplift) gerekmez, oyunda F10 > Picture > DLSS 5 (built-in) ile açılıp kapanır. DLSS büyütme açık olmalı. RTX 20/30/40 kartlar için bin\dlss-nr-compat\nvngx_dlssnr.dll gerekir (openNR 310.9.16; DLSS 5 indirmesiyle veya Uplift ile gelen dosya, oyun açılırken kendiliğinden kopyalanır). Uplift ile aynı anda açma (LARP_NEURAL_RENDERING). Deneysel.' }
@@ -831,6 +835,14 @@ $script:PerfOptDefs = @(
     @{ Key = 'direct_reads'; Title = 'Oyun dosyalarını RAM''i doldurmadan oku (donma önleyici)'; Text = 'Oyun gezerken diskten saniyede 60-100 MB okur. Normalde bunların hepsi önce Windows''un dosya önbelleğine girer; RAM doluysa Windows yer açmak için oyunun kendi belleğini diske atar, sonra geri ister ve oyun donar. Açıkken dosyalar konsoldaki gibi önbelleğe girmeden okunur. Ölçüm (25.12.2026, 16 GB RAM, aynı yol): 8 donma / 3,6 sn yerine 1-3 donma / 0,2-0,5 sn. Oyun HDD''deyse kendiliğinden eski yolla okunur. Görüntü değişmez (LARP_DSTORAGE_DIRECT).' }
     @{ Key = 'hand_shaders'; Title = 'Elle yazılmış hızlı shader''lar'; Text = 'Oyunun sis, dolaylı ışık ve yansıma hesaplarından sekizi, aynı sonucu daha az işle veren elle yazılmış sürümleriyle çalışır (Coroq projesinden). Ölçüm (26.12.2026, RTX 3060, sabit kamera): bu sekizi karede 5,6-7,4 ms yerine 4,5 ms sürüyor; kartın toplam işi en çok 1 ms azalıyor. Görüntü değişmez (LARP_HAND_SHADERS).' }
     @{ Key = 'free_copies'; Title = 'Dokuları beklemeden kopyala'; Text = 'Gezerken yüklenen dokular, kartın ikinci kuyruğundaki ilgisiz işlerin bitmesi beklenmeden kopyalanır; yalnız henüz hiçbir işin okuyamayacağı dokularda. Ölçüm (26.12.2026, RTX 3060, sürüş, dörder tur): kart karede 7,9 ms yerine 5,3 ms boş duruyor, kare ortalama 1 ms kısaldı. Görüntü değişmez (LARP_FREE_COPIES).' }
+    @{ Key = 'fast_textures'; Title = 'Dokular daha çabuk netleşsin'; Text = 'Araçla giderken yolun ve binaların bir süre bulanık kalmasına karşı. Oyun bir karede en çok 5 dokuyu netleştirir; bu sayı konsolun 30 FPS''ine göredir, 15-20 FPS''te yetişmez. Açıkken sayı FPS''e ve ekran kartındaki boş belleğe göre kendiliğinden artar, bellek daralınca oyunun kendi sayısına döner. Dokular oyunun istediği sırayla okunur ve karta kareye bölünerek yüklenir. F10''da elle verdiğin "kare başına doku yükseltme" değeri her zaman önce gelir. 10 GB ve üstü kartlar içindir; oyun içinde ne kazandırdığı daha ölçülmedi (LARP_FAST_TEXTURES).' }
+    @{ Key = 'crash_catch'; Title = 'Kesin çökmeleri yakala'; Text = 'Oyunun kapanacağı kesin olan üç yerde (dolan çizim kayıtları, modeli olmayan nesne, türü bulunamayan dosya kaydı) oyun kapanmak yerine o parçayı atlar. O yere hiç gelinmezse hiçbir şey değişmez. Varsayılan: açık (LARP_RECORD_POOL_CATCH, LARP_MODEL_NONE_GUARD, LARP_ENTRY_TYPE_GUARD).'; Check = $true }
+    @{ Key = 'cpu_patch'; Title = 'Intel işlemci hızlandırması'; Text = 'Oyun, konsol işlemcisinin Intel''de olmayan birkaç komutunu sürekli çalıştırır; her biri hata verip taklit edilir. Açıkken bu komutlar ilk hatada yerinde değiştirilir ve bir daha hata vermez. O komutları tanıyan işlemcilerde (Ryzen) hiçbir şey değişmez. Varsayılan: açık (LARP_CONSOLE_INSN_PATCH).'; Check = $true }
+    @{ Key = 'card_reserve'; Title = 'Ekran kartı belleğini oyuna ayır (3-12 GB kartlar)'; Text = 'Windows''a, kart belleğinin ayrılabilir kısmının oyunda kalması istenir. Arkada tarayıcı veya Discord açıkken oyunun dokuları karttan RAM''e daha zor atılır; özellikle 8 GB kartlar içindir. Windows bunu bir istek olarak alır, belleği artırmaz (LARP_CARD_RESERVE).' }
+    @{ Key = 'known_variants'; Title = 'Oyunda ilk kez çıkan shader''ları önceden hazırla'; Text = 'Oyunun yalnızca gezerken oluşturduğu yaklaşık 600 shader hattı bilinen bir listeden açılışta hazırlanır; ilk göründükleri anda takılma olmaz. Açtıktan sonraki ilk açılış bir kez biraz uzun sürer. Yeni kurulumda ikinci açılıştan itibaren işler (LARP_KNOWN_VARIANTS).' }
+    @{ Key = 'direct_writes'; Title = 'Veriyi doğrudan ekran kartına yaz (Resizable BAR)'; Text = 'İşlemcinin karta gönderdiği veri kopya kuyruğunda beklemeden doğrudan kart belleğine yazılır. Resizable BAR açık olmalı ve Windows 11 24H2 veya üstü gerekir; yoksa eski yol kullanılır. Deneysel (LARP_HEAP_DIRECT, LARP_OBJECT_DIRECT).' }
+    @{ Key = 'amd_fixes'; Title = 'AMD kart düzeltmeleri'; Text = 'AMD sürücüsünün yanlış derlediği görülen iki shader biçimi başka türlü yazılır: güneş ışığının kaybolması ve RX 6000''de ilk ara sahnede çökme. Yalnız AMD kartlarda çalışır; açınca shader''lar bir kez yeniden çevrilir. Bizde AMD kart olmadığı için kendimiz deneyemedik (LARP_AMD_PLAIN_BRANCHES, LARP_HEAP_NONUNIFORM).' }
+    @{ Key = 'sticky_keys_guard'; Title = 'Shift''e çok basınca Windows sorusu çıkmasın'; Text = 'Koşarken Shift''e beş kez basınca Windows "Yapışkan Tuşlar" sorusunu açıp klavyeyi alır. Açıkken oyun penceresi öndeyken bu kısayollar bekletilir, oyundan çıkınca veya başka pencereye geçince geri konur. Yapışkan Tuşlar''ı gerçekten kullananlarda dokunulmaz (LARP_STICKY_KEYS_GUARD).' }
     @{ Key = 'pipeline_pin'; Title = 'Sürüş takılmalarını önle (shader hatlarını RAM''de tut)'; Text = 'RAM dolunca Windows, ekran kartı sürücüsünün shader kayıtlarını diske atıyor; şehirde o shader''a sıra gelince oyun diski bekleyip takılıyor. Açıkken her hat menüde bir kez sürücüye verilir, sonra kullanılırken gereken küçük kısım (ölçümde 7.000 hat için yaklaşık 140 MB) bulunup RAM''e kilitlenir. Menüde bir kez, yaklaşık 5 saniye sürer. Görüntü değişmez (LARP_PSO_PIN).' }
     @{ Key = 'driver_cache_ssd'; Title = 'NVIDIA''nın shader deposunu SSD''de tut'; Text = 'NVIDIA sürücüsü bu oyunun shader''larını AppData''daki kendi klasöründe tutar. O klasör HDD''deyse oyunun açılması 4 dakikayı bulabilir ve sürüşte her yeni shader diski bekletir. Açıkken yalnızca bu oyun için SSD''deki bir klasör kullanılır (AppData\LocalLow veya oyunun önbellek klasörü, boş yere bakılarak). Eski dosyalar silinmez ve taşınmaz, diğer oyunlar etkilenmez. Klasör zaten SSD''deyse hiçbir şey değişmez. SSD''de hazır depo yoksa ilk açılış uzun sürebilir (LARP_DRIVER_CACHE_HOME).' }
     @{ Key = 'hitch_stacks'; Title = 'Donma ölçümü (donma avı)'; Text = 'Bir kare 110 ms''yi geçince oyunun o anda neyi beklediğini logs\takilma-yigin.log dosyasına yazar (LARP_HITCH_STACKS). Donmaların sebebini bulmak içindir. Ağırdır: kendisi de donma ekler, normal oyunda açma.' }
@@ -848,7 +860,7 @@ $script:PerfOptDefs = @(
 
 function Test-OptValue([string]$Key, [string]$Value) {
     switch ($Key) {
-        'frame_rate' { return $Value -in '30', '40', '60' }
+        'frame_rate' { return $Value -in '20', '30', '40', '60' }
         'stream_budget' { return $Value -ceq 'default' -or $Value -ceq 'tier' -or $Value -match '^[1-9][0-9]{2,5}$' }
         { $_ -in 'card_budget', 'kept_mips_mb', 'arena_keep_mb', 'rt_positions_mb' } { return $Value -ceq 'tier' -or $Value -ceq 'default' -or $Value -match '^[1-9][0-9]{2,5}$' }
         'shadder_tier' { return $Value -cin 'auto', '6gb_smooth', '6gb_max_fps', '8gb_high', '16gb_ultra' }
@@ -886,6 +898,7 @@ function Test-OptValue([string]$Key, [string]$Value) {
         'copy_slab_reuse' { return $Value -in '0', '1' }
         'rt_compact' { return $Value -in '0', '1' }
         'visual_fixes' { return $Value -in '0', '1' }
+        'driver_check' { return $Value -in '0', '1' }
         'neural_rendering' { return $Value -in '0', '1' }
         'drawn_preload_low_ram' { return $Value -in '0', '1' }
         'ram_protect' { return $Value -in '0', '1' }
@@ -900,6 +913,14 @@ function Test-OptValue([string]$Key, [string]$Value) {
         'direct_reads' { return $Value -in '0', '1' }
         'hand_shaders' { return $Value -in '0', '1' }
         'free_copies' { return $Value -in '0', '1' }
+        'fast_textures' { return $Value -in '0', '1' }
+        'crash_catch' { return $Value -in '0', '1' }
+        'cpu_patch' { return $Value -in '0', '1' }
+        'card_reserve' { return $Value -in '0', '1' }
+        'known_variants' { return $Value -in '0', '1' }
+        'direct_writes' { return $Value -in '0', '1' }
+        'amd_fixes' { return $Value -in '0', '1' }
+        'sticky_keys_guard' { return $Value -in '0', '1' }
         'pipeline_pin' { return $Value -in '0', '1' }
         'driver_cache_ssd' { return $Value -in '0', '1' }
         'texture_budget' { return $Value -cin 'tier', 'console' }
@@ -1062,6 +1083,7 @@ function Get-GameRunning {
     try {
         $bin = $script:BinDir.TrimEnd('\') + '\'
         foreach ($p in @(Get-CimInstance Win32_Process -Filter "Name='GTA6.exe'" -ErrorAction Stop)) {
+            if ([string]$p.CommandLine -match '^("[^"]*"|\S+)\s+(shaders|schema)\b') { continue }   # shader hazırlama ve şema: oyun değil
             if ($p.ExecutablePath -and $p.ExecutablePath.StartsWith($bin, [StringComparison]::OrdinalIgnoreCase)) { return $true }
         }
     } catch { }
@@ -1412,8 +1434,10 @@ function Get-AutoPlan($Sys, $Traits, [bool]$Wide10 = $false) {
         driver_cache_ssd = (& $on $Traits.Nvidia)
         # İkisi de yalnız NVIDIA kartta ölçüldü
         hand_shaders = (& $on $Traits.Nvidia); free_copies = (& $on $Traits.Nvidia)
+        fast_textures = (& $on ($vram -ge 9.5))
+        known_variants = '1'; amd_fixes = (& $on ([string]$Traits.Name -match 'AMD|Radeon'))
         # Ekran kartı belleği
-        vram_pack = (& $on ($vram -le 12.5)); rt_compact = (& $on ($vram -le 12.5)); grow_counts_copies = (& $on ($vram -le 12.5)); trim_list_buffers = (& $on ($vram -le 12.5))
+        vram_pack = (& $on ($vram -le 12.5)); rt_compact = (& $on ($vram -le 12.5)); grow_counts_copies = (& $on ($vram -le 12.5)); trim_list_buffers = (& $on ($vram -le 12.5)); card_reserve = (& $on ($vram -ge 3 -and $vram -le 12.5))
     }
     $f10 = [ordered]@{ resolution = $pick.Out; display_mode = 'borderless'; upscaler = $(if ($Traits.Rtx) { 'dlss' } else { 'fsr' }); upscaler_mode = $mode; upscaler_sharpening = 'default'
         frame_generation = $gen; frame_generator = $(if ($Traits.Rtx40 -or $int8) { 'dlss' } else { 'fsr' }); reflex = $(if ($Traits.Nvidia) { 'on' } else { 'off' })
@@ -1652,6 +1676,9 @@ function Get-Presets($Traits, $Sys = $null) {
 }
 
 # Hazir ayari su anki degerlere karsi cozer: sadece sema secenekleri; olmayanlar atlanir.
+# Başlatma ayarının adı (Native kendi listesinden verir).
+function Get-OptLabel([string]$Key) { return $Key }
+
 function Resolve-Preset($Preset, $Schema, $F10Cur, $OptCur) {
     $changes = New-Object System.Collections.ArrayList
     $skipped = New-Object System.Collections.ArrayList
@@ -1674,7 +1701,7 @@ function Resolve-Preset($Preset, $Schema, $F10Cur, $OptCur) {
         if (-not (Test-OptValue $k $v)) { [void]$skipped.Add([pscustomobject]@{ Key = $k; Value = $v; Reason = 'geçersiz' }); continue }
         $old = [string]$OptCur[$k]
         if ($old -ceq $v) { $same++; continue }
-        $label = switch ($k) { 'frame_rate' { 'Kare hızı (paket ayarı)' } 'mip_bias' { 'DLSS / FSR ile net dokular' } 'anisotropy16' { 'Net uzak zemin (16x filtre)' } 'fg_low_latency' { 'Az gecikmeli kare üretimi' } 'ray_reconstruction' { 'DLSS Ray Reconstruction' } 'shadder_tier' { 'Motor: ekran kartı kademesi' } 'card_budget' { 'Motor: ekran kartı bellek sınırı' } 'dlss_preset' { 'DLSS modeli' } 'texture_budget' { 'Doku bütçesi' } 'console' { 'Konsol görüntüsü' } 'recording_threads' { 'Çizim iş parçacığı sayısı' } 'dlss_int8' { 'RTX 30: DLSS kare üretimi' } default { $d = $script:PerfOptDefs | Where-Object { $_.Key -eq $k } | Select-Object -First 1; if ($d) { $d.Title } else { $k } } }
+        $label = switch ($k) { 'frame_rate' { 'Kare hızı (paket ayarı)' } 'mip_bias' { 'DLSS / FSR ile net dokular' } 'anisotropy16' { 'Net uzak zemin (16x filtre)' } 'fg_low_latency' { 'Az gecikmeli kare üretimi' } 'ray_reconstruction' { 'DLSS Ray Reconstruction' } 'shadder_tier' { 'Motor: ekran kartı kademesi' } 'card_budget' { 'Motor: ekran kartı bellek sınırı' } 'dlss_preset' { 'DLSS modeli' } 'texture_budget' { 'Doku bütçesi' } 'console' { 'Konsol görüntüsü' } 'recording_threads' { 'Çizim iş parçacığı sayısı' } 'dlss_int8' { 'RTX 30: DLSS kare üretimi' } default { $d = $script:PerfOptDefs | Where-Object { $_.Key -eq $k } | Select-Object -First 1; if ($d) { $d.Title } else { Get-OptLabel $k } } }
         [void]$changes.Add([pscustomobject]@{ Kind = 'opt'; Key = $k; Label = $label; Page = 'paket'; Old = $old; New = $v })
     }
     return [pscustomobject]@{ Changes = $changes.ToArray(); Skipped = $skipped.ToArray(); Same = $same }
@@ -1914,6 +1941,11 @@ function Export-Logs([string]$OutDir = '') {
         @('mfg/surum.txt', (Join-Path $script:BinDir 'mfg\surum.txt')),
         @('trainer.ini', (Join-Path $script:Root 'trainer.ini')), @('logs/trainer.log', (Join-Path $script:Root 'logs\trainer.log')),
         @('mfg/dlss5-surum.txt', (Join-Path $script:BinDir 'mfg\dlss5-surum.txt')))
+    # Native sürümünki (kuruluysa): başlatma, motor, oyunun kendisi, shader hazırlama, ayarlar.
+    foreach ($f in 'baslat.log', 'baslat.log.err', 'tequila.log', 'tequila-native.log', 'shader.log', 'shader.log.err') { $items += , @("native/$f", (Join-Path $script:Root "logs\native\$f")) }
+    $items += , @('native/options-native.ini', (Join-Path $script:Root 'options-native.ini'))
+    $items += , @('native/settings.ini', (Join-Path $script:Root 'data-native\7952987A\settings.ini'))
+    $items += , @('native/bindings.ini', (Join-Path $script:Root 'data-native\bindings.ini'))
     # The opt-in features' own logs of the last run (logs\ozellikler\*.log, LARP_FEATURE_LOG_DIR).
     foreach ($f in @(Get-ChildItem -LiteralPath (Join-Path $script:Root 'logs\ozellikler') -Filter '*.log' -File -ErrorAction SilentlyContinue)) {
         $items += , @(('logs/ozellikler/' + $f.Name), $f.FullName)
@@ -2593,6 +2625,8 @@ function Invoke-SelfTest {
             Assert ($got -eq "$($c.res)/$($c.mode)/$($c.con)/ram$($c.ram)/vram$($c.vr)/$($c.gi)") ("otomatik ayar: {0}" -f $c.n) "bulunan=$got"
             Assert ($p.Opt['direct_reads'] -eq $c.ram) ("otomatik ayar, onbellege girmeden okuma: {0}" -f $c.n) "bulunan=$($p.Opt['direct_reads'])"
             Assert ($p.Opt['hand_shaders'] -eq '1' -and $p.Opt['free_copies'] -eq '1') ("otomatik ayar, hizli shader ve serbest kopya: {0}" -f $c.n) "bulunan=$($p.Opt['hand_shaders'])/$($p.Opt['free_copies'])"
+            Assert ($p.Opt['known_variants'] -eq '1' -and $p.Opt['amd_fixes'] -eq '0' -and $p.Opt['card_reserve'] -eq $c.vr -and -not $p.Opt.Contains('direct_writes')) ("otomatik ayar, hazir shader listesi ve kart bellegi: {0}" -f $c.n) "bulunan=$($p.Opt['known_variants'])/$($p.Opt['amd_fixes'])/$($p.Opt['card_reserve'])"
+            Assert ($p.Opt['fast_textures'] -eq $(if ($t1.VramGB -ge 9.5) { '1' } else { '0' })) ("otomatik ayar, dokular daha cabuk: {0}" -f $c.n) "bulunan=$($p.Opt['fast_textures'])"
             $full = (Get-Presets $t1 $c.s) | Where-Object { $_.Id -eq 'auto' }
             $rs = Resolve-Preset $full $script:Schema @{} @{}
             $dead = @($full.Opt.Keys | Where-Object { Test-DeadOnEngine ([string]$_) })
@@ -2602,6 +2636,7 @@ function Invoke-SelfTest {
         $rx = [pscustomobject]@{ MainGpu = [pscustomobject]@{ Name = 'AMD Radeon RX 7800 XT'; Vendor = 'AMD'; VramBytes = [double](16GB) }; Ram = [pscustomobject]@{ TotalGB = 31.9 } }
         $p = Get-AutoPlan $rx (Get-GpuTraits $rx)
         Assert ($p.F10['upscaler'] -eq 'fsr' -and $p.F10['frame_generator'] -eq 'fsr' -and $p.F10['reflex'] -eq 'off' -and $p.Opt['driver_cache_ssd'] -eq '0' -and $p.Opt['hand_shaders'] -eq '0' -and $p.Opt['free_copies'] -eq '0' -and $p.Opt['dlss_int8'] -eq '0' -and $p.Opt['recording_threads'] -eq 'default') 'otomatik ayar: AMD kartta NVIDIA ozellikleri kapali'
+        Assert ($p.Opt['amd_fixes'] -eq '1' -and $p.Opt['card_reserve'] -eq '0') 'otomatik ayar: AMD duzeltmeleri acik, 16 GB kartta bellek ayirmasi kapali'
         # ilk acilis: yalniz auto_setup = 1 iken uygulanir, bir kez
         $keepSys = $script:Sys; $keepPre = $script:Presets
         $script:Sys = $cases[1].s; $script:Presets = Get-Presets (Get-GpuTraits $script:Sys) $script:Sys
@@ -2848,6 +2883,24 @@ function Invoke-SelfTest {
         $script:Root = $origRoot
         try { Remove-Item -LiteralPath $work -Recurse -Force } catch { }
     }
+    # Ayar sayfalari, seviyeler, shader karti (pencere kurulmadan)
+    . (Join-Path $PSScriptRoot 'grafik.ps1')
+    . (Join-Path $PSScriptRoot 'shader.ps1')
+    if ($script:Schema -and (Get-Levels).Count) {
+        $keys = @(Get-LevelKeys)
+        $bad = @(foreach ($l in (Get-Levels)) { foreach ($k in $keys) { if (-not (Test-F10Value $script:Schema $k ([string]$l.values.$k))) { "$($l.id):$k" } } })
+        Assert ((Get-Levels).Count -eq 5 -and $keys.Count -ge 40 -and $bad.Count -eq 0) 'seviyeler: bes tane, her degeri motorda var' ($bad -join ', ')
+        $in = @(Get-Sheets | ForEach-Object { $_.Groups } | ForEach-Object { $_.Keys })
+        Assert ($in.Count -eq @($in | Select-Object -Unique).Count -and @($script:Schema.Settings | Where-Object { $in -notcontains [string]$_.key }).Count -eq 0) 'ayar sayfalari: her ayar bir yerde, bir kez'
+    }
+    foreach ($st in 'nothing', 'driver', 'unchecked', 'not_ready', 'small', 'ready') {
+        $script:SdState = [pscustomobject]@{ state = $st; listed = 10; ready = 5; missing = 5; more_known = 3; refused = 0; blobs = 5; adapter = 'NVIDIA X'; driver = '32.0.16.1088'; made_with = '32.0.15.9999'; same_engine = $true; same_settings = $true }
+        $words = Get-ShaderWords $script:SdState
+        Assert ([bool]$words.Title -and [bool]$words.Text -and $words.Ask -eq ($st -eq 'ready')) "shader karti: $st"
+    }
+    Assert ((Format-Driver '32.0.16.1088') -eq '610.88') 'shader karti: surucu adi'
+    $sp = Read-ShaderProgress "STEP look`nFILES 1/2 3/4`nSTEP make`nPROGRESS 5/9 2`nSTATE {`"state`":`"small`"}`nEXIT 0"
+    Assert ($sp.Made -eq 5 -and $sp.Work -eq 9 -and $sp.State.state -eq 'small' -and $sp.Exit -eq 0) 'shader karti: gunluk okunur'
     Write-Host ''
     Write-Host ("SONUC: {0} gecti, {1} basarisiz" -f $script:T_pass, $script:T_fail)
     if ($script:T_fail -gt 0) { return 1 }
@@ -3195,7 +3248,7 @@ $script:ResXaml = @'
   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="RepeatButton"><Border Background="Transparent"/></ControlTemplate></Setter.Value></Setter>
 </Style>
 <Style TargetType="ScrollBar">
-  <Setter Property="Width" Value="10"/><Setter Property="Background" Value="Transparent"/>
+  <Setter Property="Width" Value="8"/><Setter Property="MinWidth" Value="0"/><Setter Property="MinHeight" Value="0"/><Setter Property="Background" Value="Transparent"/>
   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ScrollBar">
     <Grid Background="Transparent">
       <Track x:Name="PART_Track" IsDirectionReversed="True">
@@ -3207,7 +3260,7 @@ $script:ResXaml = @'
   </ControlTemplate></Setter.Value></Setter>
   <Style.Triggers>
     <Trigger Property="Orientation" Value="Horizontal">
-      <Setter Property="Width" Value="Auto"/><Setter Property="Height" Value="10"/>
+      <Setter Property="Width" Value="Auto"/><Setter Property="Height" Value="8"/>
       <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ScrollBar">
         <Grid Background="Transparent">
           <Track x:Name="PART_Track">
@@ -3352,7 +3405,7 @@ function Get-FullResources {
     $x = $x.Replace('@BTN_PINK@', (Get-ButtonStyleXaml 'PinkBtn' 'primary'))
     $x = $x.Replace('@BTN_CYAN@', (Get-ButtonStyleXaml 'CyanBtn' 'secondary'))
     $x = $x.Replace('@BTN_PURPLE@', (Get-ButtonStyleXaml 'PurpleBtn' 'secondary'))
-    return $x
+    return ($x + $script:ExtraRes)
 }
 
 function New-Xaml([string]$Xaml) { return [Windows.Markup.XamlReader]::Parse($Xaml) }
@@ -3527,6 +3580,8 @@ $script:MainXaml = @'
           <StackPanel Margin="40,32,40,28">
             <TextBlock Style="{StaticResource PageTitle}"><Run Text="Oynamaya "/><Run Text="hazır" Foreground="#FF6B1A"/></TextBlock>
             <TextBlock x:Name="PlayNote" Style="{StaticResource Dim}" Margin="0,6,0,0"/>
+
+@SHADERS@
 
             <Grid Margin="0,26,0,0">
               <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -3810,40 +3865,7 @@ $script:MainXaml = @'
           </StackPanel>
           <TabControl x:Name="SetTabs" Grid.Row="1" Style="{StaticResource SubTabs}" Margin="4,0,0,0">
 
-            <TabItem Header="Grafik" Style="{StaticResource SubTab}">
-              <Grid Margin="40,18,36,10">
-                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-                <Grid Margin="0,0,0,14">
-                  <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="250"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                  <StackPanel>
-                    <TextBlock Text="GRAFİK AYARLARI (F10)" Style="{StaticResource H1}" Margin="0"/>
-                    <TextBlock x:Name="PicCount" Style="{StaticResource Dim}" Foreground="#71717A"/>
-                    <TextBlock Style="{StaticResource Dim}" Text="Değerler oyunun kendi listesinden gelir; her satırda ne zaman geçerli olacağı yazar."/>
-                  </StackPanel>
-                  <Grid Grid.Column="1" Margin="14,0,10,0" VerticalAlignment="Center"><TextBox x:Name="PicSearch" ToolTip="Ayar ara"/><TextBlock x:Name="PicHint" Text="Ayar ara..." Foreground="#71717A" Margin="12,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False"/></Grid>
-                  <Button x:Name="PicReset" Grid.Column="2" Content="Sayfayı varsayılana al" Style="{StaticResource CyanBtn}" VerticalAlignment="Center"/>
-                </Grid>
-                <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel x:Name="PicList" Margin="0,0,4,16"/></ScrollViewer>
-              </Grid>
-            </TabItem>
-
-            <TabItem Header="Gelişmiş" Style="{StaticResource SubTab}">
-              <Grid Margin="40,18,36,10">
-                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-                <Grid Margin="0,0,0,14">
-                  <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="250"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                  <StackPanel>
-                    <TextBlock Text="GELİŞMİŞ AYARLAR" Style="{StaticResource H1}" Margin="0"/>
-                    <TextBlock x:Name="AdvCount" Style="{StaticResource Dim}" Foreground="#71717A"/>
-                    <TextBlock Style="{StaticResource Dim}" Text="Etkisi az denenmiş ayarlar (F10'un 'untested' bölümü). Emin değilsen dokunma; sorun olursa 'Sayfayı varsayılana al'."/>
-                  </StackPanel>
-                  <Grid Grid.Column="1" Margin="14,0,10,0" VerticalAlignment="Center"><TextBox x:Name="AdvSearch" ToolTip="Ayar ara"/><TextBlock x:Name="AdvHint" Text="Ayar ara..." Foreground="#71717A" Margin="12,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False"/></Grid>
-                  <Button x:Name="AdvReset" Grid.Column="2" Content="Sayfayı varsayılana al" Style="{StaticResource CyanBtn}" VerticalAlignment="Center"/>
-                </Grid>
-                <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel x:Name="AdvList" Margin="0,0,4,16"/></ScrollViewer>
-              </Grid>
-            </TabItem>
-
+@SHEETS@
             <TabItem Header="Kontroller" Style="{StaticResource SubTab}">
               <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                 <StackPanel Margin="40,18,36,22">
@@ -4376,24 +4398,11 @@ $script:MainXaml = @'
 </Window>
 '@
 
-# ---- Satir sablonlari ---------------------------------------------------------------------------------------
-$script:RowXaml = @'
-<Border @NS@ Style="{DynamicResource RowCard}">
-  <Grid>
-    <Grid.ColumnDefinitions><ColumnDefinition Width="6"/><ColumnDefinition Width="*"/><ColumnDefinition Width="310"/></Grid.ColumnDefinitions>
-    <Rectangle x:Name="Bar" Width="4" RadiusX="2" RadiusY="2" Fill="Transparent" HorizontalAlignment="Left" Margin="0,2,0,2"/>
-    <StackPanel Grid.Column="1" Margin="14,0,26,0" VerticalAlignment="Center">
-      <TextBlock x:Name="Lbl" FontSize="15" FontWeight="SemiBold" Foreground="#F2F2F3"/>
-      <TextBlock x:Name="Orig" FontSize="10.5" Foreground="#71717A" Margin="0,1,0,0"/>
-      <TextBlock x:Name="Abt" TextWrapping="Wrap" FontSize="12.5" Foreground="#A1A1AA" Margin="0,3,0,0"/>
-      <TextBlock x:Name="Whn" TextWrapping="Wrap" FontSize="12" Foreground="#A1A1AA" Margin="0,5,0,0"/>
-      <TextBlock x:Name="Warn" TextWrapping="Wrap" FontSize="12" Foreground="#FFB547" Margin="0,4,0,0" Visibility="Collapsed"/>
-    </StackPanel>
-    <ComboBox x:Name="Cmb" Grid.Column="2" VerticalAlignment="Center"/>
-  </Grid>
-</Border>
-'@
+# ---- Ayar sayfalari ve hazir seviyeler (bin\grafik.ps1) -------------------------------------------------------
+. (Join-Path $PSScriptRoot 'grafik.ps1')
+. (Join-Path $PSScriptRoot 'shader.ps1')
 
+# ---- Satir sablonlari ---------------------------------------------------------------------------------------
 $script:KbRowXaml = @'
 <Border @NS@ Style="{DynamicResource RowCard}">
   <Grid>
@@ -4457,6 +4466,14 @@ function Update-Dirty {
 
 # ---- F10 satirlari ---------------------------------------------------------------------------------------------
 $script:F10Rows = @{}
+# Başlatma ayarı (options.ini) olarak da duran satırlar; bkz. grafik.ps1, Get-F10Link.
+$script:F10Links = @{
+    frame_rate = @{ Opt = 'frame_rate'; Map = [ordered]@{ '20' = '20'; '30' = '30'; '40' = '40'; '60' = '60' }; Default = '60' }
+    display_mode = @{ Opt = 'fullscreen'; Map = [ordered]@{ 'default' = '0'; 'borderless' = '1'; 'windowed' = '0' }; Wins = @('1'); Default = 'borderless' }
+    ray_reconstruction = @{ Opt = 'ray_reconstruction'; Map = [ordered]@{ 'default' = '0'; 'off' = '0'; 'on' = '1' }; Wins = @('1'); Default = 'off' }
+    neural_rendering = @{ Opt = 'neural_rendering'; Map = [ordered]@{ 'default' = '0'; 'off' = '0'; 'on' = '1' }; Wins = @('1'); Default = 'off' }
+    neural_rendering_scale = @{ Opt = 'neural_rendering_scale'; Map = [ordered]@{ '100%' = '1'; '75%' = '0.75'; '50%' = '0.5'; '25%' = '0.25' }; Default = '50%' }
+}
 function Get-F10Items($Set) {
     $key = [string]$Set.key
     $items = New-Object System.Collections.ArrayList
@@ -4624,98 +4641,6 @@ function Select-ComboValue($Cmb, [string]$Value) {
     return $false
 }
 
-function New-F10Row($Set) {
-    $key = [string]$Set.key
-    $xaml = $script:RowXaml.Replace('@NS@', $script:NS)
-    $row = New-Xaml $xaml
-    $t = Get-SettingText $Set
-    $w = Get-WhenText $Set
-    $row.FindName('Lbl').Text = $t.Label
-    $row.FindName('Orig').Text = ('{0}   |   özgün ad: {1}' -f $key, [string]$Set.label)
-    $row.FindName('Abt').Text = $t.About
-    $wt = $row.FindName('Whn'); $wt.Text = $w.Text; $wt.Foreground = $script:Win.FindResource($w.Brush)
-    $cmb = $row.FindName('Cmb')
-    $cmb.Tag = $key
-    $row.ToolTip = New-Tooltip ("{0}  [{1}]`n{2}`n{3}" -f $t.Label, $key, $t.About, $w.Text)
-    Set-ComboItems $cmb (Get-F10Items $Set)
-    $cmb.Add_SelectionChanged({ param($snd, $ea)
-        if ($script:Loading) { return }
-        Invoke-Guard {
-            $sel = $snd.SelectedItem
-            if (-not $sel) { return }
-            $k = [string]$snd.Tag
-            $script:St.F10Cur[$k] = [string]$sel.Tag
-            Update-F10Row $k
-            Update-Dirty
-            $script:UI.StatusText.Text = ''
-            Set-Status ("Değişti: {0} -> {1} (Kaydet'e basınca yazılır)" -f (Get-SettingText $script:Schema.ByKey[$k]).Label, [string]$sel.Tag) 'info'
-        }
-    })
-    $script:F10Rows[$key] = @{ Row = $row; Combo = $cmb; Bar = $row.FindName('Bar'); Warn = $row.FindName('Warn'); Set = $Set
-        Search = (($t.Label + ' ' + $key + ' ' + $t.About).ToLowerInvariant()) }
-    return $row
-}
-
-function Update-F10Row([string]$Key) {
-    $r = $script:F10Rows[$Key]
-    if (-not $r) { return }
-    $cur = [string]$script:St.F10Cur[$Key]
-    $script:Loading = $true
-    try {
-        $ok = Select-ComboValue $r.Combo $cur
-        if (-not $ok -and $Key -eq 'game_language') {
-            Set-ComboItems $r.Combo (Get-F10Items $r.Set)
-            $ok = Select-ComboValue $r.Combo $cur
-        }
-    } finally { $script:Loading = $false }
-    $mod = ($cur -cne [string]$script:St.F10Orig[$Key])
-    $r.Bar.Fill = if ($mod) { $script:Win.FindResource('Pink') } else { [Windows.Media.Brushes]::Transparent }
-    $warn = ''
-    if (-not $ok) { $warn = "Dosyadaki değer '$cur' bu oyun sürümünün seçenekleri arasında yok; bir değer seçersen düzelir." }
-    if ($Key -eq 'game_language' -and $script:TrState -eq 'none') { $warn = 'Türkçe seçeneği için TR yama kurulu olmalı (Ana Sayfa).' }
-    if ($warn) { $r.Warn.Text = $warn; $r.Warn.Visibility = 'Visible' } else { $r.Warn.Visibility = 'Collapsed' }
-}
-
-function Sync-F10Rows { foreach ($k in @($script:F10Rows.Keys)) { Update-F10Row $k } }
-
-function Initialize-F10Lists {
-    $u = $script:UI
-    $u.PicList.Children.Clear(); $u.AdvList.Children.Clear(); $script:F10Rows = @{}
-    foreach ($s in $script:Schema.Settings) {
-        $row = New-F10Row $s
-        if ([string]$s.page -eq 'picture') { [void]$u.PicList.Children.Add($row) } else { [void]$u.AdvList.Children.Add($row) }
-    }
-    $u.PicCount.Text = ('{0} ayar listeleniyor' -f $u.PicList.Children.Count)
-    $u.AdvCount.Text = ('{0} ayar listeleniyor' -f $u.AdvList.Children.Count)
-    Sync-F10Rows
-}
-
-function Set-ListFilter($Panel, [string]$Text) {
-    $q = $Text.Trim().ToLowerInvariant()
-    foreach ($child in $Panel.Children) {
-        $match = $true
-        if ($q) {
-            $match = $false
-            foreach ($k in $script:F10Rows.Keys) {
-                $r = $script:F10Rows[$k]
-                if ([object]::ReferenceEquals($r.Row, $child)) { $match = $r.Search.Contains($q); break }
-            }
-        }
-        $child.Visibility = if ($match) { 'Visible' } else { 'Collapsed' }
-    }
-}
-
-function Reset-F10Page([string]$Page) {
-    $n = 0
-    foreach ($s in $script:Schema.Settings) {
-        if ([string]$s.page -ne $Page) { continue }
-        $k = [string]$s.key
-        if ([string]$script:St.F10Cur[$k] -cne 'default') { $script:St.F10Cur[$k] = 'default'; $n++ }
-    }
-    Sync-F10Rows; Update-Dirty
-    return $n
-}
-
 # ---- Kontroller ---------------------------------------------------------------------------------------------------
 $script:KbRows = @{}
 
@@ -4839,6 +4764,23 @@ function Initialize-ControlLists {
     Sync-Controls
 }
 
+function Register-ControlEvents {
+    $ui = $script:UI
+    $ui.CtlResetAll.Add_Click({ param($snd, $ea) Invoke-Guard {
+        $r = Show-Dialog 'Kontrolleri sıfırla' 'Bütün tuş atamaları ve fare/sürüş ayarları varsayılana dönecek. Kaydet''e basana kadar dosyaya yazılmaz.' @() @('Sıfırla', 'Vazgeç')
+        if ($r -eq 0) { Reset-AllControls; Set-Status "Kontroller varsayılana alındı (Kaydet'e basınca yazılır)." 'info' } } })
+    $ui.CtlSens.Add_ValueChanged({ param($snd, $ea) if ($script:Loading) { return }
+        Invoke-Guard {
+            $v = [math]::Round($snd.Value) / 10.0
+            $script:UI.CtlSensVal.Text = Format-CtlSens $v
+            Set-CtlSetting 'sensitivity' (Format-CtlSens $v) } })
+    $ui.CtlInvert.Add_Click({ param($snd, $ea) Invoke-Guard { Set-CtlSetting 'invert_y' $(if ($snd.IsChecked) { '1' } else { '0' }) } })
+    $ui.CtlWheel.Add_Click({ param($snd, $ea) Invoke-Guard { Set-CtlSetting 'wheel_invert' $(if ($snd.IsChecked) { '1' } else { '0' }) } })
+    $ui.CtlKbDrive.Add_Click({ param($snd, $ea) Invoke-Guard { Set-CtlSetting 'keyboard_driving' $(if ($snd.IsChecked) { '1' } else { '0' }) } })
+    $ui.CtlAuto.Add_SelectionChanged({ param($snd, $ea) if ($script:Loading) { return }
+        Invoke-Guard { $sel = $snd.SelectedItem; if ($sel) { Set-CtlSetting 'vehicle_auto_center' ([string]$sel.Tag) } } })
+}
+
 function Reset-AllControls {
     foreach ($k in $script:Schema.Keyboard) { $script:St.KbCur[[string]$k.key] = Join-Keys (Split-Keys ([string]$k.default)) }
     foreach ($k in $script:CtlSetDefaults.Keys) { $script:St.CsCur[$k] = $script:CtlSetDefaults[$k] }
@@ -4910,7 +4852,7 @@ function Sync-Options {
         $u.QcAniso.IsChecked = ($o['anisotropy16'] -eq '1')
         $u.QcFgLat.IsChecked = ($o['fg_low_latency'] -eq '1')
         $u.QcPipeWait.IsChecked = ($o['short_pipeline_wait'] -eq '1')
-        $u.QcRr.IsChecked = ($o['ray_reconstruction'] -eq '1')
+        $u.QcRr.IsChecked = ((Get-F10Shown 'ray_reconstruction') -eq 'on')
         $u.Fr30.IsChecked = ($o['frame_rate'] -eq '30'); $u.Fr40.IsChecked = ($o['frame_rate'] -eq '40'); $u.Fr60.IsChecked = ($o['frame_rate'] -eq '60')
         $u.OptMK.IsChecked = ($o['mouse_keyboard'] -eq '1')
         $u.OptInv.IsChecked = ($o['mouse_invert_y'] -eq '1')
@@ -4986,12 +4928,14 @@ function Set-OptNow([string]$Key, [string]$Value) {
     [void](Set-IniValue $ini $Key $Value '')
     Write-IniFile $ini
     $script:St.OptCur[$Key] = $Value; $script:St.OptOrig[$Key] = $Value
+    Update-LinkedRows
     Update-Dirty
 }
 
 function Set-Opt([string]$Key, [string]$Value) {
     if (-not (Test-OptValue $Key $Value)) { Set-Status "Geçersiz değer, yazılmayacak: $Key = $Value" 'err'; return }
     $script:St.OptCur[$Key] = $Value
+    Update-LinkedRows
     Update-Dirty
     Set-Status ("{0} -> {1} (Kaydet'e basınca yazılır)" -f $Key, $Value) 'info'
 }
@@ -5246,27 +5190,32 @@ function Get-ShortAbout($Change) {
             default { return '' }
         }
     }
-    $t = $script:SettingText[[string]$Change.Key]
-    if (-not $t) { return '' }
-    $s = [string]$t.About
+    $set = $script:Schema.ByKey[[string]$Change.Key]
+    if (-not $set) { return '' }
+    $s = [string](Get-SettingText $set).About
     $i = $s.IndexOf('. ')
     if ($i -gt 0) { $s = $s.Substring(0, $i + 1) }
     return $s
+}
+
+# Bir değişikliğin değeri, ekranda yazdığı adla.
+function Get-ChangeValue($Change, [string]$Value) {
+    if ($Change.Kind -eq 'opt') { return $Value }
+    return (Get-ValueName $script:Schema.ByKey[[string]$Change.Key] $Value)
 }
 
 function Get-PresetLines($Plan) {
     $lines = New-Object System.Collections.ArrayList
     $res = $Plan.Result
     $groups = @(
-        @{ T = 'Grafik:'; L = @($res.Changes | Where-Object { $_.Page -eq 'picture' }) }
+        @{ T = 'Grafik ve oyun ayarları:'; L = @($res.Changes | Where-Object { $_.Kind -ne 'opt' }) }
         @{ T = 'Paket ayarları:'; L = @($res.Changes | Where-Object { $_.Kind -eq 'opt' }) }
-        @{ T = 'Gelişmiş:'; L = @($res.Changes | Where-Object { $_.Page -eq 'untested' }) }
     )
     foreach ($g in $groups) {
         if ($g.L.Count -eq 0) { continue }
         [void]$lines.Add($g.T)
         foreach ($c in $g.L) {
-            [void]$lines.Add(("{0}:  {1}  ->  {2}" -f $c.Label, $c.Old, $c.New))
+            [void]$lines.Add(("{0}:  {1}  ->  {2}" -f $c.Label, (Get-ChangeValue $c $c.Old), (Get-ChangeValue $c $c.New)))
             $why = Get-ShortAbout $c
             if ($why) { [void]$lines.Add('  ' + $why) }
         }
@@ -5335,6 +5284,13 @@ function Undo-All {
 function Start-Game([string]$Variant) {
     if (Get-GameRunning) { Update-GameState; Set-Status 'Oyun zaten açık. Ayarlar oyunun bir sonraki açılışında geçerli olur.' 'warn'; return }
     if ([string]$script:St.OptCur['auto_setup'] -eq '1' -and $script:AnaBusy) { Set-Status 'Bilgisayarın inceleniyor, ayarların hazırlanıyor. Birkaç saniye sonra tekrar bas.' 'info'; return }
+    if (Test-ShaderWork) {
+        if ($script:SdMode -ne 'look') {
+            $r = Show-Dialog 'Shader''lar hazırlanıyor' 'Oyun ile hazırlama aynı anda çalışamaz. Hazırlananlar kalır; kalanı oyun açılırken derler ya da sonra buradan devam edersin.' @() @('Durdur ve oyna', 'Vazgeç')
+            if ($r -ne 0) { return }
+        }
+        if (-not (Stop-ShaderWork 60)) { Set-Status 'Hazırlama henüz durmadı; birkaç saniye sonra tekrar bas.' 'warn'; return }
+    }
     if (Test-JobWriting 'Yine de başlat') { Set-Status 'Oyun başlatılmadı: önce kurulumun bitmesini bekle.' 'warn'; return }
     $cmd = Join-Path $script:Root ("series-{0}.cmd" -f $Variant)
     if (-not (Test-Path -LiteralPath $cmd)) {
@@ -5394,7 +5350,7 @@ function Sync-RtCombo {
         if ($u.QcRt.Items.Count -eq 0) {
             $i = New-Object Windows.Controls.ComboBoxItem; $i.Content = 'Oyunun kendi'; $i.Tag = 'default'; [void]$u.QcRt.Items.Add($i)
             foreach ($k in $script:RtPresets.Keys) { $i = New-Object Windows.Controls.ComboBoxItem; $i.Content = $script:RtPresets[$k].Label; $i.Tag = $k; [void]$u.QcRt.Items.Add($i) }
-            $i = New-Object Windows.Controls.ComboBoxItem; $i.Content = 'Özel (Gelişmiş sekmesinde)'; $i.Tag = 'custom'; $i.IsEnabled = $false; [void]$u.QcRt.Items.Add($i)
+            $i = New-Object Windows.Controls.ComboBoxItem; $i.Content = 'Özel (Ayarlar sayfasında)'; $i.Tag = 'custom'; $i.IsEnabled = $false; [void]$u.QcRt.Items.Add($i)
         }
         [void](Select-ComboValue $u.QcRt (Get-RtPresetNow))
     } finally { $script:Loading = $was }
@@ -6033,7 +5989,7 @@ function Update-LogView {
 
 # ---- Pencereyi kur ------------------------------------------------------------------------------------------------
 function Build-MainWindow {
-    $xaml = $script:MainXaml.Replace('@NS@', $script:NS).Replace('@RES@', (Get-FullResources))
+    $xaml = $script:MainXaml.Replace('@SHEETS@', (Get-SheetTabsXaml)).Replace('@SHADERS@', $script:ShaderCardXaml).Replace('@NS@', $script:NS).Replace('@RES@', (Get-FullResources))
     $script:Win = New-Xaml $xaml
     $w = $script:Win
     $ui = @{}
@@ -6052,6 +6008,7 @@ function Build-MainWindow {
     $ui.SideSub.Text = if ($base) { "larp $base tabanı" } else { 'made by WERFESR' }
 
     Initialize-F10Lists
+    Initialize-ShaderCard
     Initialize-ControlLists
     Sync-Options
     Update-TrView
@@ -6096,7 +6053,7 @@ function Build-MainWindow {
     $ui.QcFgLat.Add_Click({ param($snd, $ea) Invoke-Guard { Set-Opt 'fg_low_latency' $(if ($snd.IsChecked) { '1' } else { '0' }) } })
     $ui.QcPipeWait.Add_Click({ param($snd, $ea) Invoke-Guard { Set-Opt 'short_pipeline_wait' $(if ($snd.IsChecked) { '1' } else { '0' }) } })
     $ui.QcRr.Add_Click({ param($snd, $ea) Invoke-Guard {
-        Set-Opt 'ray_reconstruction' $(if ($snd.IsChecked) { '1' } else { '0' })
+        Set-F10Value 'ray_reconstruction' $(if ($snd.IsChecked) { 'on' } else { 'off' })
         if ($snd.IsChecked -and [string]$script:St.F10Cur['upscaler'] -ne 'dlss') { Set-Status "Ray Reconstruction yalnız DLSS ile çalışır: Ayarlar > Grafik > Görüntü yükseltici = dlss yap (Kaydet'e basınca yazılır)." 'warn' } } })
     $ui.BtnPkgOpen.Add_Click({ param($snd, $ea) Invoke-Guard { Start-Process explorer.exe ('"' + $script:Root + '"') } })
     $ui.QcMfg.Add_Click({ param($snd, $ea) Invoke-Guard { Set-MfgEnabled ([bool]$snd.IsChecked) } })
@@ -6226,27 +6183,7 @@ function Build-MainWindow {
     $ui.BtnRecApply.Add_Click({ param($snd, $ea) Invoke-Guard { Invoke-PresetFlow ([string]$snd.Tag) } })
     $ui.BtnSave.Add_Click({ param($snd, $ea) Invoke-Guard { [void](Save-All) } })
     $ui.BtnRevert.Add_Click({ param($snd, $ea) Invoke-Guard { Undo-All } })
-    $ui.PicSearch.Add_TextChanged({ param($snd, $ea) $script:UI.PicHint.Visibility = $(if ($snd.Text) { 'Collapsed' } else { 'Visible' }); Set-ListFilter $script:UI.PicList $snd.Text })
-    $ui.AdvSearch.Add_TextChanged({ param($snd, $ea) $script:UI.AdvHint.Visibility = $(if ($snd.Text) { 'Collapsed' } else { 'Visible' }); Set-ListFilter $script:UI.AdvList $snd.Text })
-    $ui.PicReset.Add_Click({ param($snd, $ea) Invoke-Guard {
-        $r = Show-Dialog 'Grafik sayfasını sıfırla' 'Bu sayfadaki bütün ayarlar "default" (oyunun kendi değeri) olacak. Kaydet''e basana kadar dosyaya yazılmaz.' @() @('Sıfırla', 'Vazgeç')
-        if ($r -eq 0) { $n = Reset-F10Page 'picture'; Set-Status "$n grafik ayarı varsayılana alındı (Kaydet'e basınca yazılır)." 'info' } } })
-    $ui.AdvReset.Add_Click({ param($snd, $ea) Invoke-Guard {
-        $r = Show-Dialog 'Gelişmiş sayfasını sıfırla' 'Bu sayfadaki bütün ayarlar "default" (oyunun kendi değeri) olacak. Kaydet''e basana kadar dosyaya yazılmaz.' @() @('Sıfırla', 'Vazgeç')
-        if ($r -eq 0) { $n = Reset-F10Page 'untested'; Set-Status "$n gelişmiş ayar varsayılana alındı (Kaydet'e basınca yazılır)." 'info' } } })
-    $ui.CtlResetAll.Add_Click({ param($snd, $ea) Invoke-Guard {
-        $r = Show-Dialog 'Kontrolleri sıfırla' 'Bütün tuş atamaları ve fare/sürüş ayarları varsayılana dönecek. Kaydet''e basana kadar dosyaya yazılmaz.' @() @('Sıfırla', 'Vazgeç')
-        if ($r -eq 0) { Reset-AllControls; Set-Status "Kontroller varsayılana alındı (Kaydet'e basınca yazılır)." 'info' } } })
-    $ui.CtlSens.Add_ValueChanged({ param($snd, $ea) if ($script:Loading) { return }
-        Invoke-Guard {
-            $v = [math]::Round($snd.Value) / 10.0
-            $script:UI.CtlSensVal.Text = Format-CtlSens $v
-            Set-CtlSetting 'sensitivity' (Format-CtlSens $v) } })
-    $ui.CtlInvert.Add_Click({ param($snd, $ea) Invoke-Guard { Set-CtlSetting 'invert_y' $(if ($snd.IsChecked) { '1' } else { '0' }) } })
-    $ui.CtlWheel.Add_Click({ param($snd, $ea) Invoke-Guard { Set-CtlSetting 'wheel_invert' $(if ($snd.IsChecked) { '1' } else { '0' }) } })
-    $ui.CtlKbDrive.Add_Click({ param($snd, $ea) Invoke-Guard { Set-CtlSetting 'keyboard_driving' $(if ($snd.IsChecked) { '1' } else { '0' }) } })
-    $ui.CtlAuto.Add_SelectionChanged({ param($snd, $ea) if ($script:Loading) { return }
-        Invoke-Guard { $sel = $snd.SelectedItem; if ($sel) { Set-CtlSetting 'vehicle_auto_center' ([string]$sel.Tag) } } })
+    Register-ControlEvents
     foreach ($rb in 'Fr30', 'Fr40', 'Fr60') {
         $ui[$rb].Add_Checked({ param($snd, $ea) if ($script:Loading) { return } Invoke-Guard { Set-Opt 'frame_rate' ([string]$snd.Tag) } })
     }
@@ -6343,6 +6280,10 @@ function Build-MainWindow {
     $w.Add_Closing({ param($snd, $ea)
         if ($script:ClosingForGame) { return }
         if (Test-JobWriting 'Yine de kapat') { $ea.Cancel = $true; return }
+        if ($script:SdMode -and $script:SdMode -ne 'look') {
+            $r = Show-Dialog 'Shader''lar hazırlanıyor' 'Pencereyi kapatınca hazırlama arkada sürebilir; launcher''ı yeniden açınca kaldığı yeri gösterir.' @() @('Arkada sürsün', 'Durdur', 'Vazgeç')
+            if ($r -eq 1) { [void](Stop-ShaderWork) } elseif ($r -ne 0) { $ea.Cancel = $true; return }
+        }
         $ch = Get-Changes
         if ($ch.Count -gt 0) {
             $r = Show-Dialog 'Kaydedilmemiş değişiklikler' ("{0} değişiklik kaydedilmedi. Ne yapalım?" -f $ch.Count) @() @('Kaydet ve çık', 'Kaydetmeden çık', 'Vazgeç')
@@ -6377,7 +6318,12 @@ function Invoke-RenderPng([string]$OutDir) {
     # bazi satirlari "degismis" gostermek icin
     $script:St.F10Cur['upscaler'] = 'dlss'; Update-F10Row 'upscaler'; Update-Dirty
     Set-Status 'Değişti: Görüntü yükseltici -> dlss (Kaydet''e basınca yazılır)' 'info'
-    $pages = @(@(0, -1, 'oyna'), @(1, -1, 'pc-kurulumu'), @(2, 0, 'ayarlar-grafik'), @(2, 1, 'ayarlar-gelismis'), @(2, 2, 'ayarlar-kontroller'), @(2, 3, 'ayarlar-paket'), @(3, -1, 'calisma'), @(4, -1, 'konsol'), @(5, -1, 'surumler'), @(6, -1, 'basarimlar'))
+    # Ayarlar'ın sekmeleri: önce şemanın sayfaları (Grafik, Oyun, Gelişmiş), sonra launcher'ın kendi sekmeleri.
+    $pages = @(@(0, -1, 'oyna'), @(1, -1, 'pc-kurulumu'))
+    $k = 0
+    foreach ($s in (Get-Sheets)) { $pages += , @(2, $k, "ayarlar-$($s.Id)"); $k++ }
+    $kon = $k; $pages += , @(2, $kon, 'ayarlar-kontroller'); $pages += , @(2, ($kon + 1), 'ayarlar-motor'); $pages += , @(2, ($kon + 2), 'ayarlar-paket')
+    $pages += @(@(3, -1, 'calisma'), @(4, -1, 'konsol'), @(5, -1, 'surumler'), @(6, -1, 'basarimlar'))
     $n = 0
     foreach ($pg in $pages) {
         $n++
@@ -6386,7 +6332,7 @@ function Invoke-RenderPng([string]$OutDir) {
         if ($pg[0] -eq 3) { Update-RuntimeView } elseif ($pg[0] -eq 4) { Update-LogView } elseif ($pg[0] -eq 6) { Update-TrophyView } elseif ($pg[0] -eq 5) { if ($script:HasVersions) { try { $script:Releases = @(Get-PandikReleases); $script:PandikUpdate = Find-PandikUpdate $script:Releases (Get-InstalledTag) } catch { } }; Update-VersionView }
         $p = Join-Path $OutDir ("{0}-{1}.png" -f $n, $pg[2]); Save-Png $root $p $W $H; Write-Host "  $p"
     }
-    foreach ($pg in @(@(0, -1, 'oyna-uzun'), @(1, -1, 'pc-kurulumu-uzun'), @(2, 3, 'ayarlar-paket-uzun'), @(3, -1, 'calisma-uzun'))) {
+    foreach ($pg in @(@(0, -1, 'oyna-uzun'), @(1, -1, 'pc-kurulumu-uzun'), @(2, 0, 'ayarlar-graphics-uzun'), @(2, ($kon + 1), 'ayarlar-motor-uzun'), @(2, ($kon + 2), 'ayarlar-paket-uzun'), @(3, -1, 'calisma-uzun'))) {
         $script:UI.Tabs.SelectedIndex = $pg[0]
         if ($pg[1] -ge 0) { $script:UI.SetTabs.SelectedIndex = $pg[1] }
         $p = Join-Path $OutDir ("{0}.png" -f $pg[2]); Save-Png $root $p $W 2200; Write-Host "  $p"
@@ -6402,6 +6348,12 @@ function Invoke-RenderPng([string]$OutDir) {
     $dc = $dlg.Content
     $dc.Measure((New-Object Windows.Size 640, 2000)); $sz = $dc.DesiredSize
     $p = Join-Path $OutDir 'dialog-hazir-ayar.png'; Save-Png $dc $p ([int]$sz.Width) ([int]$sz.Height); Write-Host "  $p"
+    $q = Get-LevelQuestion $(if ((Get-LevelNow) -eq 4) { 3 } else { 4 })
+    if ($q) {
+        $dc = (New-DialogWindow $q.Title $q.Text $q.Points @('Evet, uygula', 'Vazgeç')).Content
+        $dc.Measure((New-Object Windows.Size 640, 2000)); $sz = $dc.DesiredSize
+        $p = Join-Path $OutDir 'dialog-seviye.png'; Save-Png $dc $p ([int]$sz.Width) ([int]$sz.Height); Write-Host "  $p"
+    }
     $cap = New-CaptureWindow 'MoveUp' 'Ileri yuru / surus (sol cubuk)'
     $cc = $cap.Content
     $cc.Measure((New-Object Windows.Size 560, 2000)); $sz = $cc.DesiredSize
@@ -6412,6 +6364,7 @@ function Invoke-RenderPng([string]$OutDir) {
 # =====================================================================================================
 #  BASLAT
 # =====================================================================================================
+if ($AsLibrary) { return }
 $script:Schema = Import-Schema
 if ($script:Schema) { Initialize-KeyCanon; Set-CtlMode }
 if (-not $script:Schema) {
@@ -6434,6 +6387,7 @@ try {
 } catch { }
 $script:Win.Add_ContentRendered({ Invoke-Guard { if (-not $script:AnaBusy -and -not $script:Sys) { Start-Analysis } } })
 $script:Win.Add_ContentRendered({ Invoke-Guard { Start-StartupCheck } })
+$script:Win.Add_ContentRendered({ Invoke-Guard { Start-ShaderCheck } })
 $script:Win.Add_ContentRendered({ Invoke-Guard { Update-VersionView; Start-VersionCheck } })
 $script:Win.Add_ContentRendered({ Invoke-Guard { Update-TrophyView } })
 $gameTimer = New-Object Windows.Threading.DispatcherTimer

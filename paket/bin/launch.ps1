@@ -6,7 +6,10 @@
 # stream budget from options.ini, both in the package's folder, at each launch. The shader cache, the
 # game's saves and settings, and the log stay there too: cache\, data\, logs\play.log (written anew at
 # each launch).
-param([switch]$Intro, [switch]$SeriesS, [switch]$Plain)
+#
+# -Shaders look | prepare | again: does not start the game. The program says how much of the game's shaders is ready, or makes
+# what is missing, with the very settings a start of the game has (logs\shader.log; the launcher shows it, bin\shader.ps1).
+param([switch]$Intro, [switch]$SeriesS, [switch]$Plain, [ValidateSet('', 'look', 'prepare', 'again')][string]$Shaders = '')
 $ErrorActionPreference = 'Stop'
 try { $Host.UI.RawUI.WindowTitle = 'WERFESR - GTA VI' } catch { }
 Write-Host ''
@@ -41,7 +44,7 @@ $ini = Join-Path $here 'options.ini'
 # options.varsayilan.ini when it is not there yet.
 $iniDefault = Join-Path $here 'options.varsayilan.ini'
 if (-not (Test-Path $ini) -and (Test-Path $iniDefault)) { Copy-Item -LiteralPath $iniDefault -Destination $ini }
-$opt = @{ auto_setup = '0'; frame_rate = '60'; stream_budget = 'tier'; mouse_keyboard = '1'; mouse_sensitivity = 'default'; mouse_invert_y = '0'; tr_patch_update = '1'; werfesr_menu = '1'; cache_dir = 'default'; fullscreen = '1'; button_prompts = 'auto'; rt_sun_shadow_floor = '1'; range_allocator_fix = '1'; title_watchdog = '1'; mip_bias = 'off'; coop = 'off'; mfg_unlocker = '0'; console = 's'; anisotropy16 = '0'; ray_reconstruction = '0'; fg_low_latency = '0'; fast_inflate = '0'; cold_skip = '0'; short_pipeline_wait = '0'; dlss_preset = 'default'; recording_threads = 'default'; skip_intro = '0'; keep_world_load = '0'; quad_prewarm = '0'; pipeline_frame_wait = '0'; audio_lock = '0'; fast_first_compile = '0'; cvv = '0'; no_tearing = '0'; dxcache_warm = '0'; dlss_int8 = '0'; vram_pack = '0'; copy_slab_reuse = '0'; rt_compact = '0'; visual_fixes = '0'; neural_rendering = '0'; neural_rendering_scale = '0.5'; drawn_preload_low_ram = '0'; ram_protect = '0'; achievements = '0'; detailed_logs = '0'; stability_guards = '0'; ram_v115 = '0'; ram_lean = '0'; ram_prefetch = '0'; window_fence = '0'; hair_snapshot = '0'; gpu_times = '0'; hitch_stacks = '0'; texture_budget = 'tier'; pso_prebind = '0'; recent_pipelines = '0'; fresh_writes = '0'; ssd_heap = '0'; direct_reads = '0'; hand_shaders = '0'; free_copies = '0'; pipeline_pin = '0'; driver_cache_ssd = '0'; xess_free_base = '0'; memory_saver = '0'; grow_counts_copies = '0'; trim_list_buffers = '0'; fps_cap_keep = '0'; discord = '0'; discord_app_id = ''; inflate_cache = '0'; dstorage_staging = 'default'; shadder_tier = 'auto'; card_budget = 'tier'; kept_mips_mb = 'tier'; arena_keep_mb = 'tier'; anisotropy = 'tier'; rt_minimize_memory = 'tier'; rt_positions_mb = 'tier'; rt_fast_trace = 'tier'; dstorage_cache_gb = 'default'; fma_split = '1'; hair_tile_shadows = '1'; weather_fix = '1'; lazy_pipelines = '0'; parachute_guard = '1'; async_compute = '1'; perf_overlay_start = '0'; hide_pipeline_banner = '0'; gpu_crash_diag = '0'; above_normal_priority = '1'; vsync = '0'; fg_fps_cap = 'off'; ultrawide = 'auto' }
+$opt = @{ auto_setup = '0'; frame_rate = '60'; stream_budget = 'tier'; mouse_keyboard = '1'; mouse_sensitivity = 'default'; mouse_invert_y = '0'; tr_patch_update = '1'; werfesr_menu = '1'; cache_dir = 'default'; fullscreen = '1'; button_prompts = 'auto'; rt_sun_shadow_floor = '1'; range_allocator_fix = '1'; title_watchdog = '1'; mip_bias = 'off'; coop = 'off'; mfg_unlocker = '0'; console = 's'; anisotropy16 = '0'; ray_reconstruction = '0'; fg_low_latency = '0'; fast_inflate = '0'; cold_skip = '0'; short_pipeline_wait = '0'; dlss_preset = 'default'; recording_threads = 'default'; skip_intro = '0'; keep_world_load = '0'; quad_prewarm = '0'; pipeline_frame_wait = '0'; audio_lock = '0'; fast_first_compile = '0'; cvv = '0'; no_tearing = '0'; dxcache_warm = '0'; dlss_int8 = '0'; vram_pack = '0'; copy_slab_reuse = '0'; rt_compact = '0'; visual_fixes = '0'; driver_check = '0'; neural_rendering = '0'; neural_rendering_scale = '0.5'; drawn_preload_low_ram = '0'; ram_protect = '0'; achievements = '0'; detailed_logs = '0'; stability_guards = '0'; ram_v115 = '0'; ram_lean = '0'; ram_prefetch = '0'; window_fence = '0'; hair_snapshot = '0'; gpu_times = '0'; hitch_stacks = '0'; texture_budget = 'tier'; pso_prebind = '0'; recent_pipelines = '0'; fresh_writes = '0'; ssd_heap = '0'; direct_reads = '0'; hand_shaders = '0'; free_copies = '0'; fast_textures = '0'; crash_catch = '1'; cpu_patch = '1'; card_reserve = '0'; known_variants = '0'; direct_writes = '0'; amd_fixes = '0'; sticky_keys_guard = '0'; pipeline_pin = '0'; driver_cache_ssd = '0'; xess_free_base = '0'; memory_saver = '0'; grow_counts_copies = '0'; trim_list_buffers = '0'; fps_cap_keep = '0'; discord = '0'; discord_app_id = ''; inflate_cache = '0'; dstorage_staging = 'default'; shadder_tier = 'auto'; card_budget = 'tier'; kept_mips_mb = 'tier'; arena_keep_mb = 'tier'; anisotropy = 'tier'; rt_minimize_memory = 'tier'; rt_positions_mb = 'tier'; rt_fast_trace = 'tier'; dstorage_cache_gb = 'default'; fma_split = '1'; hair_tile_shadows = '1'; weather_fix = '1'; lazy_pipelines = '0'; parachute_guard = '1'; async_compute = '1'; perf_overlay_start = '0'; hide_pipeline_banner = '0'; gpu_crash_diag = '0'; above_normal_priority = '1'; vsync = '0'; fg_fps_cap = 'off'; ultrawide = 'auto' }
 if (Test-Path $ini) {
     # UTF-8 (the launcher writes it so, without a BOM): a cache folder with Turkish letters keeps its name.
     foreach ($line in Get-Content -LiteralPath $ini -Encoding UTF8) {
@@ -55,8 +58,8 @@ if (Test-Path $ini) {
         $opt[$k] = $v
     }
 }
-if ($opt['frame_rate'] -notin '30', '40', '60') {
-    throw "${ini}: frame_rate is 30, 40 or 60, not $($opt['frame_rate'])"
+if ($opt['frame_rate'] -notin '20', '30', '40', '60') {
+    throw "${ini}: frame_rate is 20, 30, 40 or 60, not $($opt['frame_rate'])"
 }
 if ($opt['stream_budget'] -notmatch '^(tier|default|[1-9][0-9]{0,6})$') {
     throw "${ini}: stream_budget is tier, default or a number of MB (as 2000), not $($opt['stream_budget'])"
@@ -84,7 +87,7 @@ if ($opt['coop'] -notmatch '^(off|echo|host(:[0-9]{1,5})?|join:[A-Za-z0-9][A-Za-
 }
 # console: the launcher's Play button (series-s.cmd / series-x.cmd decide what the game sees); only checked here.
 if ($opt['console'] -notin 's', 'x') { throw "${ini}: console is s or x, not $($opt['console'])" }
-foreach ($k in 'skip_intro', 'keep_world_load', 'quad_prewarm', 'pipeline_frame_wait', 'audio_lock', 'fast_first_compile', 'cvv', 'no_tearing', 'inflate_cache', 'dxcache_warm', 'memory_saver', 'grow_counts_copies', 'trim_list_buffers', 'fps_cap_keep', 'vram_pack', 'copy_slab_reuse', 'rt_compact', 'visual_fixes', 'neural_rendering', 'drawn_preload_low_ram', 'ram_protect', 'achievements', 'detailed_logs', 'stability_guards', 'ram_v115', 'ram_lean', 'ram_prefetch', 'window_fence', 'hair_snapshot', 'gpu_times', 'hitch_stacks', 'pso_prebind', 'driver_cache_ssd', 'pipeline_pin', 'ssd_heap', 'direct_reads', 'hand_shaders', 'free_copies', 'fresh_writes', 'recent_pipelines', 'xess_free_base', 'dlss_int8', 'discord') { if ($opt[$k] -notin '0', '1') { throw "${ini}: $k is 0 or 1, not $($opt[$k])" } }
+foreach ($k in 'skip_intro', 'keep_world_load', 'quad_prewarm', 'pipeline_frame_wait', 'audio_lock', 'fast_first_compile', 'cvv', 'no_tearing', 'inflate_cache', 'dxcache_warm', 'memory_saver', 'grow_counts_copies', 'trim_list_buffers', 'fps_cap_keep', 'vram_pack', 'copy_slab_reuse', 'rt_compact', 'visual_fixes', 'driver_check', 'neural_rendering', 'drawn_preload_low_ram', 'ram_protect', 'achievements', 'detailed_logs', 'stability_guards', 'ram_v115', 'ram_lean', 'ram_prefetch', 'window_fence', 'hair_snapshot', 'gpu_times', 'hitch_stacks', 'pso_prebind', 'driver_cache_ssd', 'pipeline_pin', 'ssd_heap', 'direct_reads', 'hand_shaders', 'free_copies', 'fast_textures', 'crash_catch', 'cpu_patch', 'card_reserve', 'known_variants', 'direct_writes', 'amd_fixes', 'sticky_keys_guard', 'fresh_writes', 'recent_pipelines', 'xess_free_base', 'dlss_int8', 'discord') { if ($opt[$k] -notin '0', '1') { throw "${ini}: $k is 0 or 1, not $($opt[$k])" } }
 if ($opt['neural_rendering_scale'] -notin '1', '0.75', '0.5', '0.25') { throw "${ini}: neural_rendering_scale is 1, 0.75, 0.5 or 0.25, not $($opt['neural_rendering_scale'])" }
 if ($opt['dstorage_staging'] -notin 'default', '64', '128', '256') { throw "${ini}: dstorage_staging is default, 64, 128 or 256, not $($opt['dstorage_staging'])" }
 if ($opt['recording_threads'] -notin 'default', 'auto', '5', '6', '7', '8') { throw "${ini}: recording_threads is default, auto, 5, 6, 7 or 8, not $($opt['recording_threads'])" }
@@ -172,6 +175,8 @@ if ($opt['achievements'] -eq '1') { $env:LARP_ACHIEVEMENTS = '1' }
 # visual_fixes: VODKA 0.8's shader fixes, each for its own few programs (only those are translated again):
 # far streetlamp light read as a cube array, the sun shadow pyramid's point samples rounded as on the
 # console (black 16x16 squares on lit ground), and the sun tile flags packed whole.
+# driver_check: a start after the card's driver changed makes every pipeline again, before play (offline.rs).
+if ($opt['driver_check'] -eq '1') { $env:LARP_DRIVER_CHECK = '1' }
 if ($opt['visual_fixes'] -eq '1') { $env:LARP_CUBE_ARRAYS = '1'; $env:LARP_ROUNDED_POINT_SAMPLES = '1'; $env:LARP_SUN_TILE_PACK = '1' }
 # window_fence, hair_snapshot: two fixes from VODKA 0.9. A barrier before the far windows' indirect draws, whose
 # culling wrote what they read (windows white or flashing at night), and the hair colour tables' uploads read when
@@ -243,6 +248,28 @@ if ($opt['hand_shaders'] -eq '1') { $env:LARP_HAND_SHADERS = '1' }
 # free_copies: streamed textures' levels are copied without a wait for the card's second queue where nothing can have read what
 # they are copied into (LARP_FREE_COPIES=1).
 if ($opt['free_copies'] -eq '1') { $env:LARP_FREE_COPIES = '1' }
+# fast_textures: the title's cap on finer texture levels follows the frames and the card's memory instead of 5 a frame, their
+# reads keep the order the title asked in, and what they upload is spread over the frames (LARP_FAST_TEXTURES=1).
+if ($opt['fast_textures'] -eq '1') { $env:LARP_FAST_TEXTURES = '1' }
+# crash_catch: three places where the game ends for certain answer "nothing" instead: a full pool of render records, a model
+# asked for by the handle of no model, a pack's entry without a type. On in the engine; 0 leaves the title's code as it is.
+if ($opt['crash_catch'] -eq '0') { $env:LARP_RECORD_POOL_CATCH = '0'; $env:LARP_MODEL_NONE_GUARD = '0'; $env:LARP_ENTRY_TYPE_GUARD = '0' }
+# cpu_patch: console processor instructions this PC's lacks (Intel) are replaced where they first fault, not emulated by an
+# exception each time. On in the engine; nothing on a processor that has them (LARP_CONSOLE_INSN_PATCH).
+if ($opt['cpu_patch'] -eq '0') { $env:LARP_CONSOLE_INSN_PATCH = '0' }
+# card_reserve: Windows is asked to keep the game's part of the card's memory on the card; cards of 3-12 GB (LARP_CARD_RESERVE=auto).
+if ($opt['card_reserve'] -eq '1') { $env:LARP_CARD_RESERVE = 'auto' }
+# known_variants: some 600 pipelines the game makes only in play are made with the others at the start (LARP_KNOWN_VARIANTS=1).
+if ($opt['known_variants'] -eq '1') { $env:LARP_KNOWN_VARIANTS = '1' }
+# direct_writes: the game's data for the card is written straight into the card's memory (Resizable BAR, Windows 11 24H2),
+# not through the copy queue; as before where the PC cannot (LARP_HEAP_DIRECT=1, LARP_OBJECT_DIRECT=1).
+if ($opt['direct_writes'] -eq '1') { $env:LARP_HEAP_DIRECT = '1'; $env:LARP_OBJECT_DIRECT = '1' }
+# amd_fixes: two forms of shader translation AMD's compiler was seen to get wrong are written another way; read on AMD cards
+# only, where the shaders are translated again once (LARP_AMD_PLAIN_BRANCHES=1, LARP_HEAP_NONUNIFORM=default).
+if ($opt['amd_fixes'] -eq '1') { $env:LARP_AMD_PLAIN_BRANCHES = '1'; $env:LARP_HEAP_NONUNIFORM = 'default' }
+# sticky_keys_guard: Shift pressed five times opens no Windows question while the game's window is in front; put back when it
+# is not and when the game ends (LARP_STICKY_KEYS_GUARD=1).
+if ($opt['sticky_keys_guard'] -eq '1') { $env:LARP_STICKY_KEYS_GUARD = '1' }
 # pipeline_pin: the few pages the driver reads to bind a pipeline (some 140 MB for 7,000) are found in the menu and locked
 # in RAM, so a list thread never waits for a disk while driving (LARP_PSO_PIN=1).
 if ($opt['pipeline_pin'] -eq '1') { $env:LARP_PSO_PIN = '1' }
@@ -389,7 +416,8 @@ $env:LARP_LAZY_PIPELINES = $opt['lazy_pipelines']
 $env:LARP_PERF_OVERLAY = $opt['perf_overlay_start']
 if ($opt['hide_pipeline_banner'] -eq '1') { $env:LARP_HIDE_PIPELINE_BANNER = '1' }
 if ($opt['async_compute'] -eq '0') { $env:LARP_ASYNC_COMPUTE = '0' }
-if ($opt['parachute_guard'] -eq '0') { $env:LARP_PARACHUTE_GUARD = '0' }
+# (the engine places it only when asked: until 2.8 a 1 here was never passed on)
+$env:LARP_PARACHUTE_GUARD = $opt['parachute_guard']
 if ($opt['gpu_crash_diag'] -eq '1') { $env:LARP_D3D12_DRED = '1' }
 if ($opt['vsync'] -eq '1') { $env:LARP_VSYNC = '1' }
 if ($opt['fg_fps_cap'] -ne 'off') { $env:LARP_FG_FPS_CAP = $opt['fg_fps_cap'] }
@@ -408,7 +436,7 @@ $env:LARP_RESOLUTION = if ($resLine -match '([0-9]{3,5}x[0-9]{3,5})') { $Matches
 if ($opt['coop'] -ne 'off') { $env:LARP_COOP = $opt['coop']; Write-Host "co-op: $($opt['coop'])" }
 
 # The Turkish patch beside the program, brought up to date before the game starts (tr-guncelle.ps1).
-if ($opt['tr_patch_update'] -eq '1' -and (Test-Path (Join-Path $bin 'tr-guncelle.ps1'))) {
+if (-not $Shaders -and $opt['tr_patch_update'] -eq '1' -and (Test-Path (Join-Path $bin 'tr-guncelle.ps1'))) {
     try { & (Join-Path $bin 'tr-guncelle.ps1') -Bin $bin -GameDir $gameDir } catch { Write-Host "TR yama: guncelleme bakilamadi: $($_.Exception.Message)" }
 }
 
@@ -441,7 +469,7 @@ if ($langValue -ne 'default' -and -not $locales.ContainsKey($langValue)) {
 $lang = if ($langValue -eq 'default') { if ($trInstalled) { 'turkce' } else { 'english' } } else { $langValue }
 if ($Plain) { $lang = 'english' }
 $trState = 'kurulu degil'
-if ($trInstalled) {
+if ($trInstalled -and -not $Shaders) {
     try {
         if ($lang -eq 'turkce') {
             if (-not (Test-Path -LiteralPath $dllOn)) { Move-Item -LiteralPath $dllOff -Destination $dllOn -Force }
@@ -465,12 +493,12 @@ $log = Join-Path $logs 'play.log'
 # the run before is kept as logs\ozellikler-onceki.
 $featLogs = Join-Path $logs 'ozellikler'
 $featPrev = Join-Path $logs 'ozellikler-onceki'
-try {
+if (-not $Shaders) { try {
     if (Test-Path -LiteralPath $featLogs) {
         if (Test-Path -LiteralPath $featPrev) { Remove-Item -LiteralPath $featPrev -Recurse -Force }
         Rename-Item -LiteralPath $featLogs -NewName 'ozellikler-onceki'
     }
-} catch { Write-Host "UYARI: onceki ozellik loglari tasinamadi: $($_.Exception.Message)" }
+} catch { Write-Host "UYARI: onceki ozellik loglari tasinamadi: $($_.Exception.Message)" } }
 $env:LARP_FEATURE_LOG_DIR = $featLogs
 Set-Location $here
 $args_ = @('run', "`"$title`"", '--execute')
@@ -491,6 +519,47 @@ if (Test-Path $newExe) {
     catch { Write-Host "yeni surum yerine konamadi: $($_.Exception.Message)" }
 }
 if (-not (Test-Path $exe)) { $exe = Join-Path $bin 'larp.exe' }
+$shaderStop = Join-Path $logs 'shader-dur.txt'
+if ($Shaders) {
+    Remove-Item env:LARP_FEATURE_LOG_DIR
+    $shaderLog = Join-Path $logs 'shader.log'
+    $a = @('shaders', '--stop', "`"$shaderStop`"")
+    $known = Join-Path $bin 'pipelines.list'
+    if (Test-Path -LiteralPath $known) { $a += @('--known', "`"$known`"") }
+    if ($Shaders -ne 'look') { $a += '--prepare' }
+    if ($Shaders -eq 'again') { $a += '--again' }
+    $p = Start-Process -FilePath $exe -ArgumentList $a -NoNewWindow -PassThru -RedirectStandardOutput $shaderLog -RedirectStandardError "$shaderLog.err"
+    $null = $p.Handle
+    # The player goes on using the PC meanwhile.
+    try { $p.PriorityClass = 'BelowNormal' } catch { }
+    $p.WaitForExit()
+    [IO.File]::AppendAllText($shaderLog, "EXIT $($p.ExitCode)`r`n")
+    exit $p.ExitCode
+}
+# Shaders are being prepared (the launcher's button): that and the game cannot run together. What is made is kept.
+$work = $null
+if ([Threading.Mutex]::TryOpenExisting('Local\PANDIK-shader', [ref]$work)) {
+    $work.Dispose()
+    Write-Host 'shader hazirlama suruyor: durduruluyor, hazirlananlar kalir...'
+    [IO.File]::WriteAllText($shaderStop, 'dur')
+    for ($i = 0; $i -lt 300; $i++) {
+        $work = $null
+        if (-not [Threading.Mutex]::TryOpenExisting('Local\PANDIK-shader', [ref]$work)) { break }
+        $work.Dispose(); Start-Sleep -Milliseconds 200
+    }
+}
+# The native version's saves (data-native\, "PANDIK Launcher Native.bat"): the newest of both goes to both, before either starts.
+if (Test-Path -LiteralPath (Join-Path $here 'data-native')) {
+    try {
+        . (Join-Path $bin 'native.ps1')
+        Initialize-NativePaths $here
+        $nativeOpen = (Get-NativeRunning) -eq 'game'
+        if (Stop-NativeWork) { Write-Host 'native: arkadaki shader derlemesi durduruldu, yaptiklari kalir' }
+        $was = Invoke-SharedSaves $here
+        if ($was) { Write-Host "kayitlar: en yenisi $was tarafindaydi, ikisi de guncellendi" }
+    } catch { Write-Host "kayitlar esitlenemedi: $($_.Exception.Message)" }
+    if ($nativeOpen) { throw 'Native surumu acik. Ikisi ayni anda calismaz: once onu kapat.' }
+}
 $p = Start-Process -FilePath $exe -ArgumentList $args_ -NoNewWindow -PassThru `
     -RedirectStandardOutput $log -RedirectStandardError "$log.err"
 $null = $p.Handle

@@ -101,7 +101,7 @@ function Install-PandikRelease([string]$Root, $Rel, [long[]]$Progress, [string]$
     $prefix = 'https://github.com/{0}/releases/download/' -f $script:PandikRepo
     if (-not $Rel.Url.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { throw "unexpected download address: $($Rel.Url)" }
     if (-not $Rel.Sha256) { throw 'GitHub gives no SHA-256 for this release zip: not installed' }
-    if (Get-Process -Name 'GTA6' -ErrorAction SilentlyContinue) { throw 'the game is running: close it first' }
+    if (Get-Process -Name 'GTA6', 'tequila' -ErrorAction SilentlyContinue) { throw 'the game is running: close it first' }
     $work = Join-Path $Root 'guncelleme'
     [void](New-Item -ItemType Directory -Force -Path $work)
     $zip = Join-Path $work ($Rel.Tag + '.zip')

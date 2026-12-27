@@ -1,0 +1,884 @@
+{
+ "options": [
+  {
+   "id": "console",
+   "group": "Konsol ve oyun",
+   "label": "Konsol",
+   "hint": "Oyunun hangi Xbox gibi çalışacağı. Series X daha ayrıntılı ve daha ağır; Series S daha az ekran kartı belleği ister.",
+   "type": "choice",
+   "default": "series-x",
+   "choices": [
+    [
+     "series-s",
+     "Series S"
+    ],
+    [
+     "series-x",
+     "Series X"
+    ]
+   ]
+  },
+  {
+   "id": "skipIntro",
+   "group": "Konsol ve oyun",
+   "label": "Açılış logolarını atla",
+   "hint": "Oyun doğrudan ana ekranla açılır.",
+   "type": "bool",
+   "default": "1"
+  },
+  {
+   "id": "weatherFix",
+   "group": "Konsol ve oyun",
+   "label": "Hava durumu düzeltmesi",
+   "hint": "Takılı kalan havayı ve ilerlemeyen mevsimi düzeltir.",
+   "type": "bool",
+   "default": "1",
+   "env": {
+    "1": {
+     "LARP_WEATHER_FIX": "1"
+    },
+    "0": {
+     "LARP_WEATHER_FIX": "0"
+    }
+   }
+  },
+  {
+   "id": "ultimateEdition",
+   "group": "Konsol ve oyun",
+   "label": "Ultimate Edition içeriği",
+   "hint": "Yalnız bu içeriğe sahipsen aç: oyuna 9PN4LLBR8RCH ek paketinin sende olduğunu söyler.",
+   "type": "bool",
+   "default": "0"
+  },
+  {
+   "id": "viceCityPack",
+   "group": "Konsol ve oyun",
+   "label": "Vice City paketi",
+   "hint": "Yalnız bu içeriğe sahipsen aç: oyuna 9PLVSSH8849X ek paketinin sende olduğunu söyler.",
+   "type": "bool",
+   "default": "0"
+  },
+  {
+   "id": "vsync",
+   "group": "Ekran",
+   "label": "Dikey eşitleme (VSync)",
+   "hint": "Kareleri ekranın yenilemesine kilitler; yırtılma olmaz, gecikme biraz artar.",
+   "type": "bool",
+   "default": "0",
+   "env": {
+    "1": {
+     "LARP_VSYNC": "1"
+    }
+   }
+  },
+  {
+   "id": "allowTearing",
+   "group": "Ekran",
+   "label": "Yırtılmaya izin ver",
+   "hint": "En düşük gecikme ve G-SYNC / FreeSync için açık kalsın. Görüntüde yatay kesik çizgi görürsen kapat.",
+   "type": "bool",
+   "default": "1",
+   "env": {
+    "0": {
+     "LARP_NO_TEARING": "1"
+    }
+   }
+  },
+  {
+   "id": "ultrawide",
+   "group": "Ekran",
+   "label": "Geniş ekran modu",
+   "hint": "21:9 ve 32:9 ekranlarda oyunu ekranın kendi oranında çizer; HUD ve menüler ona uyar.",
+   "type": "bool",
+   "default": "0",
+   "env": {
+    "1": {
+     "LARP_ULTRAWIDE": "1"
+    }
+   }
+  },
+  {
+   "id": "perfOverlay",
+   "group": "Ekran",
+   "label": "Performans paneli açık başlasın",
+   "hint": "FPS, kare süresi ve bellek paneli oyun açılırken görünür. Oyunda F9 her zaman açıp kapatır.",
+   "type": "bool",
+   "default": "0",
+   "env": {
+    "1": {
+     "LARP_PERF_OVERLAY": "1"
+    },
+    "0": {
+     "LARP_PERF_OVERLAY": "0"
+    }
+   }
+  },
+  {
+   "id": "hidePipelineBanner",
+   "group": "Ekran",
+   "label": "Derleme yazısını gizle",
+   "hint": "Oyun içinde yeni shader derlenirken üstte çıkan \"Compiling pipelines\" şeridini göstermez. Derleme yine sürer.",
+   "type": "bool",
+   "default": "0",
+   "env": {
+    "1": {
+     "LARP_HIDE_PIPELINE_BANNER": "1"
+    }
+   }
+  },
+  {
+   "id": "dlssInt8",
+   "group": "DLSS ve kare üretimi",
+   "label": "DLSS INT8 çekirdekleri",
+   "hint": "RTX 20 ve 30 kartlarda DLSS'i daha hızlı çekirdeklerle çalıştırır. Dosyaları pakette yoksa Port launcher'ında DLSS INT8 kartından indir.",
+   "type": "choice",
+   "default": "off",
+   "choices": [
+    [
+     "off",
+     "Kapalı"
+    ],
+    [
+     "auto-precision",
+     "Otomatik: net"
+    ],
+    [
+     "auto-performance",
+     "Otomatik: hızlı"
+    ],
+    [
+     "m-int8",
+     "M modeli: net"
+    ],
+    [
+     "m-perf",
+     "M modeli: hızlı"
+    ],
+    [
+     "l-int8",
+     "L modeli: net"
+    ],
+    [
+     "l-perf",
+     "L modeli: hızlı"
+    ]
+   ]
+  },
+  {
+   "id": "useMfgUnlocker",
+   "group": "DLSS ve kare üretimi",
+   "label": "MFG Unlocker",
+   "hint": "RTX kartlarda DLSS kare üretiminin 3x ve 4x kilidini açar.",
+   "type": "bool",
+   "default": "1"
+  },
+  {
+   "id": "mfgUnlocker",
+   "group": "DLSS ve kare üretimi",
+   "label": "Kendi MFG Unlocker dosyan",
+   "hint": "Boş bırakırsan paketteki ya da Port launcher'ında indirdiğin kullanılır. Başka bir MFGUnlocker.dll için tam yolunu yaz.",
+   "type": "path",
+   "default": ""
+  },
+  {
+   "id": "fgCamera",
+   "group": "DLSS ve kare üretimi",
+   "label": "Kare üretiminin kamerası",
+   "hint": "Gerçek, oyunun kendi kamerasıdır. Üretilen karelerde tekerlekler titriyorsa Projeksiyon'u dene.",
+   "type": "choice",
+   "default": "real",
+   "choices": [
+    [
+     "real",
+     "Gerçek"
+    ],
+    [
+     "projection",
+     "Projeksiyon"
+    ]
+   ],
+   "env": {
+    "projection": {
+     "LARP_FG_CAMERA": "projection"
+    }
+   }
+  },
+  {
+   "id": "streamBudget",
+   "group": "Bellek",
+   "label": "Doku ve model belleği",
+   "hint": "Oyunun yaklaşırken yüklediği doku ve modellere ayırdığı bellek. Boş: oyunun kendi değeri.",
+   "type": "number",
+   "default": "",
+   "env": {
+    "*": {
+     "LARP_STREAM_BUDGET_MB": "{0}"
+    }
+   },
+   "min": 1,
+   "max": 1000000,
+   "unit": "MB"
+  },
+  {
+   "id": "cardBudget",
+   "group": "Bellek",
+   "label": "Ekran kartı belleği sınırı",
+   "hint": "Oyunun kullanabileceği en çok ekran kartı belleği. Boş: otomatik.",
+   "type": "number",
+   "default": "",
+   "env": {
+    "*": {
+     "LARP_CARD_BUDGET_MB": "{0}"
+    }
+   },
+   "min": 1,
+   "max": 1000000,
+   "unit": "MB"
+  },
+  {
+   "id": "keptMipsMb",
+   "group": "Bellek",
+   "label": "Bekletilen dokular",
+   "hint": "Uzaklaşınca atılmayıp ekran kartında tutulan dokular. Boş: karta göre 256, 768 ya da 1536 MB.",
+   "type": "number",
+   "default": "",
+   "env": {
+    "*": {
+     "LARP_KEPT_MIPS_MB": "{0}"
+    }
+   },
+   "min": 1,
+   "max": 1000000,
+   "unit": "MB"
+  },
+  {
+   "id": "dstorageCacheGb",
+   "group": "Bellek",
+   "label": "Açılmış veri önbelleği",
+   "hint": "Diskte tutulan açılmış oyun verisinin üst sınırı. Boş: 256 GB.",
+   "type": "number",
+   "default": "",
+   "env": {
+    "*": {
+     "LARP_DSTORAGE_CACHE_GB": "{0}"
+    }
+   },
+   "min": 0,
+   "max": 100000,
+   "unit": "GB"
+  },
+  {
+   "id": "cpuProfile",
+   "group": "İşlemci",
+   "label": "İşlemci profili",
+   "hint": "Aşağıdaki iki ayarı işlemcine göre seçer. Özel, aşağıda ne seçtiysen onu kullanır.",
+   "type": "choice",
+   "default": "custom",
+   "choices": [
+    [
+     "auto",
+     "Otomatik"
+    ],
+    [
+     "x3d",
+     "AMD X3D"
+    ],
+    [
+     "hybrid",
+     "Intel P+E çekirdekli"
+    ],
+    [
+     "safe",
+     "Güvenli"
+    ],
+    [
+     "custom",
+     "Özel"
+    ]
+   ]
+  },
+  {
+   "id": "subrenderWorkers",
+   "group": "İşlemci",
+   "label": "Çizim kayıt iş parçacıkları",
+   "hint": "Çizim komutlarını hazırlayan iş parçacığı sayısı. 5'ten fazlası eşzamansız hesaplamayı kapatır.",
+   "type": "choice",
+   "default": "0",
+   "choices": [
+    [
+     "0",
+     "Otomatik"
+    ],
+    [
+     "5",
+     "5"
+    ],
+    [
+     "6",
+     "6"
+    ],
+    [
+     "7",
+     "7"
+    ],
+    [
+     "8",
+     "8"
+    ]
+   ]
+  },
+  {
+   "id": "asyncCompute",
+   "group": "İşlemci",
+   "label": "Eşzamansız hesaplama",
+   "hint": "Kart, hesaplama işini çizimle aynı anda yapar.",
+   "type": "bool",
+   "default": "1"
+  },
+  {
+   "id": "keyboardMouse",
+   "group": "Klavye, fare ve kol",
+   "label": "Klavye ve fare",
+   "hint": "Yalnız kolla oynayacaksan kapat: oyun klavyeyi ve fareyi görmez.",
+   "type": "bool",
+   "default": "1",
+   "env": {
+    "0": {
+     "LARP_MNK": "0"
+    }
+   }
+  },
+  {
+   "id": "xboxLed",
+   "group": "Klavye, fare ve kol",
+   "label": "Xbox düğmesi ışığı",
+   "hint": "Xbox kolunun ortadaki ışığı ve renkli kollar.",
+   "type": "choice",
+   "default": "auto",
+   "choices": [
+    [
+     "auto",
+     "Otomatik"
+    ],
+    [
+     "dynamic",
+     "Oyuna göre"
+    ],
+    [
+     "off",
+     "Kapalı"
+    ],
+    [
+     "blue",
+     "Mavi"
+    ],
+    [
+     "red",
+     "Kırmızı"
+    ],
+    [
+     "amber",
+     "Kehribar"
+    ],
+    [
+     "magenta",
+     "Macenta"
+    ],
+    [
+     "white",
+     "Beyaz"
+    ]
+   ],
+   "env": {
+    "auto": {},
+    "*": {
+     "LARP_XBOX_LED": "{0}"
+    }
+   }
+  },
+  {
+   "id": "dsTriggers",
+   "group": "DualSense (PS5 kolu)",
+   "label": "Uyarlanabilir tetikler",
+   "hint": "Silahın ve gazın direnci tetiklerde hissedilir. USB ve Bluetooth.",
+   "type": "bool",
+   "default": "1",
+   "env": {
+    "0": {
+     "LARP_DS_TRIGGERS": "0"
+    }
+   }
+  },
+  {
+   "id": "dsTriggerStrength",
+   "group": "DualSense (PS5 kolu)",
+   "label": "Tetik sertliği",
+   "hint": "Tetiklerin direnci.",
+   "type": "choice",
+   "default": "strong",
+   "choices": [
+    [
+     "strong",
+     "Güçlü (PS5)"
+    ],
+    [
+     "medium",
+     "Orta"
+    ],
+    [
+     "weak",
+     "Zayıf"
+    ],
+    [
+     "off",
+     "Kapalı"
+    ]
+   ],
+   "env": {
+    "*": {
+     "LARP_DS_TRIGGER_STRENGTH": "{0}"
+    }
+   }
+  },
+  {
+   "id": "dsHaptics",
+   "group": "DualSense (PS5 kolu)",
+   "label": "Dokunsal titreşim",
+   "hint": "Oyunun PS5 titreşimlerini kolun motorlarında çalar.",
+   "type": "bool",
+   "default": "1",
+   "env": {
+    "0": {
+     "LARP_DS_HAPTICS": "0"
+    }
+   }
+  },
+  {
+   "id": "dsHapticsGainDb",
+   "group": "DualSense (PS5 kolu)",
+   "label": "Titreşim gücü",
+   "hint": "Boş: otomatik. Artı değer güçlendirir, eksi zayıflatır.",
+   "type": "number",
+   "default": "",
+   "env": {
+    "*": {
+     "LARP_HAPTICS_GAIN_DB": "{0}"
+    }
+   },
+   "min": -24,
+   "max": 24,
+   "unit": "dB"
+  },
+  {
+   "id": "dsPs5Feel",
+   "group": "DualSense (PS5 kolu)",
+   "label": "PS5 hissi",
+   "hint": "PS5 sürümünün titreşim güçlerini ve araç motoru tablosunu kullanır.",
+   "type": "choice",
+   "default": "auto",
+   "choices": [
+    [
+     "auto",
+     "Otomatik"
+    ],
+    [
+     "on",
+     "Her zaman"
+    ],
+    [
+     "off",
+     "Kapalı"
+    ]
+   ],
+   "env": {
+    "on": {
+     "LARP_DS_PS5_FEEL": "on"
+    },
+    "off": {
+     "LARP_DS_PS5_FEEL": "off"
+    }
+   }
+  },
+  {
+   "id": "dsLightbar",
+   "group": "DualSense (PS5 kolu)",
+   "label": "Işık çubuğu",
+   "hint": "Oyuna göre: polis ışıklarında PS5'teki gibi kırmızı ve mavi yanıp söner.",
+   "type": "choice",
+   "default": "dynamic",
+   "choices": [
+    [
+     "dynamic",
+     "Oyuna göre"
+    ],
+    [
+     "off",
+     "Kapalı"
+    ],
+    [
+     "blue",
+     "Mavi"
+    ],
+    [
+     "red",
+     "Kırmızı"
+    ],
+    [
+     "amber",
+     "Kehribar"
+    ],
+    [
+     "magenta",
+     "Macenta"
+    ],
+    [
+     "white",
+     "Beyaz"
+    ]
+   ],
+   "env": {
+    "dynamic": {},
+    "*": {
+     "LARP_DS_LIGHTBAR": "{0}"
+    }
+   }
+  },
+  {
+   "id": "dsSpeaker",
+   "group": "DualSense (PS5 kolu)",
+   "label": "Kol hoparlörü",
+   "hint": "Telefon ve arayüz sesleri kolun hoparlöründen gelir (kulaklık takılı değilse).",
+   "type": "bool",
+   "default": "0",
+   "env": {
+    "1": {
+     "LARP_DS_SPEAKER": "1"
+    },
+    "0": {
+     "LARP_DS_SPEAKER": "0"
+    }
+   }
+  },
+  {
+   "id": "dsPoliceRadio",
+   "group": "DualSense (PS5 kolu)",
+   "label": "Polis telsizi koldan",
+   "hint": "Polis telsizi kolun hoparlöründen duyulur.",
+   "type": "bool",
+   "default": "1",
+   "env": {
+    "0": {
+     "LARP_DS_POLICE_RADIO": "0"
+    }
+   }
+  },
+  {
+   "id": "dsSpeakerGainDb",
+   "group": "DualSense (PS5 kolu)",
+   "label": "Kol hoparlörünün sesi",
+   "hint": "Boş: 0 dB.",
+   "type": "number",
+   "default": "",
+   "env": {
+    "*": {
+     "LARP_DS_SPEAKER_GAIN_DB": "{0}"
+    }
+   },
+   "min": -24,
+   "max": 24,
+   "unit": "dB"
+  },
+  {
+   "id": "dsHapticsLog",
+   "group": "DualSense (PS5 kolu)",
+   "label": "Kol günlüğü",
+   "hint": "Titreşim ve hoparlör seviyelerini günlüğe yazar. Yalnız sorun ararken.",
+   "type": "bool",
+   "default": "0",
+   "env": {
+    "1": {
+     "LARP_HAPTICS_LOG": "1"
+    }
+   }
+  },
+  {
+   "id": "shared_saves",
+   "group": "PANDİK",
+   "label": "Kayıtlar Port ile ortak",
+   "hint": "Oyun açılmadan önce Port ile Native'in kayıtlarından en yenisi ikisine de konur, eskisi yedeklenir. Kapalıyken ikisinin kayıtları ayrı kalır.",
+   "type": "bool",
+   "default": "1"
+  },
+  {
+   "id": "cache_dir",
+   "group": "PANDİK",
+   "label": "Shader klasörü",
+   "hint": "Derlenmiş shader'lar burada durur (yaklaşık 4 GB). SSD iyi olur. Boş: paketin cache-native klasörü.",
+   "type": "path",
+   "default": ""
+  }
+ ],
+ "presets": [
+  {
+   "id": "series-s",
+   "label": "Series S",
+   "about": "Tequila'nın Series S hazır ayarı: konsol S olur, yükseltici dengeli moda geçer, kalite ayarları konsolun değerine döner.",
+   "launch": {
+    "console": "series-s"
+   },
+   "ini": {
+    "upscaler_mode": "balanced",
+    "ray_reconstruction": "off",
+    "beer_rr": "default",
+    "bvh_quality": "default",
+    "rt_directional_shadows": "default",
+    "rt_lod_light_shadows": "default",
+    "rt_dynamic_shadows": "default",
+    "global_illumination_quality": "default",
+    "reflection_quality": "default",
+    "mirror_quality": "default",
+    "directional_shadow_quality": "default",
+    "local_shadow_quality": "default",
+    "shadow_soft_shadows": "default",
+    "directional_screen_space_shadow_quality": "default",
+    "desired_fps": "default",
+    "lighting_quality": "default",
+    "particle_quality": "default",
+    "subsurface_scatter_quality": "default",
+    "tessellation": "default",
+    "texture_quality": "default",
+    "volumetrics_quality": "default",
+    "water_quality": "default",
+    "async_compute_enabled": "default",
+    "damage_models_enabled": "default",
+    "decal_quality": "default",
+    "decoration_resolution_shift": "default",
+    "deepsurface_quality": "default",
+    "fur_display_quality": "default",
+    "hair_gpu_memory_budget": "default",
+    "hair_simulation_quality": "default",
+    "texture_streaming_quality": "default",
+    "ped_max_texture_quality": "default",
+    "ped_prop_max_texture_quality": "default",
+    "pom_quality": "default",
+    "shadow_alpha_shadow_quality": "default",
+    "shadow_alpha_tinted_shadows": "default",
+    "shadow_grass_shadows": "default",
+    "shadow_long_shadows": "default",
+    "shadow_particle_shadows": "default",
+    "tree_tessellation_enabled": "default",
+    "vehicle_max_texture_quality": "default",
+    "vehicle_hd_count": "default",
+    "volumetrics_lighting_quality": "default",
+    "volumetrics_raymarch_resolution_unclamped": "default",
+    "water_lighting_quality": "default",
+    "water_simulation_quality": "default",
+    "water_surface_wave_sim_quality": "default",
+    "weapon_max_texture_quality": "default",
+    "map_msaa": "default",
+    "vrs_enabled": "default",
+    "timecycle_quality": "default"
+   }
+  },
+  {
+   "id": "series-x",
+   "label": "Series X",
+   "about": "Tequila'nın Series X hazır ayarı: konsol X olur, yükseltici kaliteye geçer, doku ve kalabalık ayarları yükselir.",
+   "launch": {
+    "console": "series-x"
+   },
+   "ini": {
+    "upscaler_mode": "quality",
+    "ray_reconstruction": "default",
+    "beer_rr": "default",
+    "bvh_quality": "default",
+    "rt_directional_shadows": "default",
+    "rt_lod_light_shadows": "default",
+    "rt_dynamic_shadows": "default",
+    "global_illumination_quality": "default",
+    "reflection_quality": "default",
+    "mirror_quality": "default",
+    "directional_shadow_quality": "default",
+    "local_shadow_quality": "default",
+    "shadow_soft_shadows": "default",
+    "directional_screen_space_shadow_quality": "default",
+    "desired_fps": "default",
+    "lighting_quality": "default",
+    "particle_quality": "default",
+    "subsurface_scatter_quality": "default",
+    "tessellation": "default",
+    "texture_quality": "high",
+    "volumetrics_quality": "default",
+    "water_quality": "default",
+    "async_compute_enabled": "default",
+    "damage_models_enabled": "default",
+    "decal_quality": "high",
+    "decoration_resolution_shift": "default",
+    "deepsurface_quality": "default",
+    "fur_display_quality": "default",
+    "hair_gpu_memory_budget": "default",
+    "hair_simulation_quality": "default",
+    "texture_streaming_quality": "default",
+    "ped_max_texture_quality": "ultra",
+    "ped_prop_max_texture_quality": "ultra",
+    "pom_quality": "default",
+    "shadow_alpha_shadow_quality": "default",
+    "shadow_alpha_tinted_shadows": "default",
+    "shadow_grass_shadows": "default",
+    "shadow_long_shadows": "default",
+    "shadow_particle_shadows": "default",
+    "tree_tessellation_enabled": "default",
+    "vehicle_max_texture_quality": "ultra",
+    "vehicle_hd_count": "default",
+    "volumetrics_lighting_quality": "default",
+    "volumetrics_raymarch_resolution_unclamped": "default",
+    "water_lighting_quality": "default",
+    "water_simulation_quality": "default",
+    "water_surface_wave_sim_quality": "default",
+    "weapon_max_texture_quality": "default",
+    "map_msaa": "default",
+    "vrs_enabled": "default",
+    "timecycle_quality": "default"
+   }
+  },
+  {
+   "id": "ps5-pro",
+   "label": "PS5 Pro",
+   "about": "DLSS kalite ve Ray Reconstruction ile yüksek ışın izleme. Güçlü RTX kart ister (60 FPS hedefi).",
+   "launch": {
+    "console": "series-x"
+   },
+   "ini": {
+    "upscaler": "dlss",
+    "upscaler_mode": "quality",
+    "ray_reconstruction": "on",
+    "beer_rr": "on",
+    "neural_rendering": "default",
+    "neural_rendering_scale": "default",
+    "texture_detail": "default",
+    "scaling_mode": "default",
+    "taa": "default",
+    "desired_fps": "60",
+    "directional_shadow_quality": "high",
+    "global_illumination_quality": "high",
+    "graphics_quality_preset": "default",
+    "lighting_quality": "high",
+    "local_shadow_quality": "high",
+    "mirror_quality": "high",
+    "particle_quality": "high",
+    "reflection_quality": "high",
+    "subsurface_scatter_quality": "high",
+    "tessellation": "high",
+    "texture_quality": "high",
+    "volumetrics_quality": "medium",
+    "water_quality": "high",
+    "async_compute_enabled": "off",
+    "alpha_transmission": "default",
+    "bvh_quality": "ultra",
+    "damage_models_enabled": "on",
+    "decal_quality": "high",
+    "decoration_resolution_shift": "0",
+    "deepsurface_quality": "high",
+    "directional_screen_space_shadow_quality": "0",
+    "fur_display_quality": "high",
+    "grass_lod": "default",
+    "hair_gpu_memory_budget": "high",
+    "hair_simulation_quality": "high",
+    "lod_scale": "default",
+    "tex_lod_scale_global": "default",
+    "tex_lod_scale_mat_high": "default",
+    "tex_lod_scale_mat_med": "default",
+    "tex_lod_scale_mat_low": "default",
+    "tex_lod_scale_buildings": "default",
+    "tex_lod_scale_objects": "default",
+    "tex_lod_scale_hd": "default",
+    "tex_lod_scale_orphan_hd": "default",
+    "tex_lod_scale_lod": "default",
+    "tex_lod_scale_slod1": "default",
+    "tex_lod_scale_slod2": "default",
+    "tex_lod_scale_slod3": "default",
+    "tex_lod_scale_slod4": "default",
+    "small_cull_threshold": "default",
+    "max_tex_upgrades_per_frame": "default",
+    "texture_streaming_quality": "high",
+    "lens_flares_screen_res_div_exponent": "default",
+    "ped_max_texture_quality": "ultra",
+    "ped_prop_max_texture_quality": "ultra",
+    "pom_quality": "high",
+    "rt_directional_shadows": "low",
+    "rt_local_shadows": "default",
+    "rt_lod_light_shadows": "on",
+    "rt_dynamic_shadows": "on",
+    "shadow_alpha_shadow_quality": "high",
+    "shadow_alpha_tinted_shadows": "on",
+    "shadow_grass_shadows": "high",
+    "shadow_long_shadows": "on",
+    "shadow_particle_shadows": "on",
+    "shadow_soft_shadows": "high",
+    "sharpen_intensity": "default",
+    "ssro_sample_count": "default",
+    "transfer_queues_enabled": "default",
+    "tree_quality": "default",
+    "tree_tessellation_enabled": "off",
+    "imposter_quality": "default",
+    "vehicle_lod_bias": "default",
+    "vehicle_max_texture_quality": "ultra",
+    "vehicle_hd_count": "2",
+    "volumetrics_lighting_quality": "medium",
+    "volumetrics_raymarch_resolution_unclamped": "off",
+    "water_lighting_quality": "high",
+    "water_reflection_res_x": "default",
+    "water_reflection_res_y": "default",
+    "water_reflection_ssr": "default",
+    "water_simulation_quality": "high",
+    "water_surface_wave_sim_quality": "high",
+    "water_tessellation_quality": "default",
+    "weapon_max_texture_quality": "high",
+    "world_height_shadow_quality": "default",
+    "map_msaa": "on",
+    "vrs_enabled": "off",
+    "timecycle_quality": "medium",
+    "manual_mip_bias": "default",
+    "frame_generation": "off",
+    "frame_generator": "dlss",
+    "frame_rate": "60",
+    "first_person": "off",
+    "motion_blur": "off",
+    "reflex": "on",
+    "draw_scale": "100%"
+   }
+  },
+  {
+   "id": "best-rtx",
+   "label": "En iyi RTX",
+   "about": "DLSS kalite, 2x kare üretimi, Reflex ve MFG Unlocker.",
+   "launch": {
+    "useMfgUnlocker": "1"
+   },
+   "ini": {
+    "upscaler": "dlss",
+    "upscaler_mode": "quality",
+    "frame_generation": "2x",
+    "frame_generator": "dlss",
+    "reflex": "on"
+   }
+  },
+  {
+   "id": "best-fsr",
+   "label": "En iyi FSR",
+   "about": "FSR kalite ve 2x FSR kare üretimi: AMD ve Intel kartlar için.",
+   "launch": {},
+   "ini": {
+    "upscaler": "fsr",
+    "upscaler_mode": "quality",
+    "frame_generation": "2x",
+    "frame_generator": "fsr"
+   }
+  }
+ ],
+ "in_settings": {
+  "resolution": "resolution",
+  "dlssPreset": "dlss_preset",
+  "mipBias": "mip_bias"
+ }
+}
