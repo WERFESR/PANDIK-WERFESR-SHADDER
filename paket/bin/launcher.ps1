@@ -1434,7 +1434,6 @@ function Get-AutoPlan($Sys, $Traits, [bool]$Wide10 = $false) {
         driver_cache_ssd = (& $on $Traits.Nvidia)
         # İkisi de yalnız NVIDIA kartta ölçüldü
         hand_shaders = (& $on $Traits.Nvidia); free_copies = (& $on $Traits.Nvidia)
-        fast_textures = (& $on ($vram -ge 9.5))
         known_variants = '1'; amd_fixes = (& $on ([string]$Traits.Name -match 'AMD|Radeon'))
         # Ekran kartı belleği
         vram_pack = (& $on ($vram -le 12.5)); rt_compact = (& $on ($vram -le 12.5)); grow_counts_copies = (& $on ($vram -le 12.5)); trim_list_buffers = (& $on ($vram -le 12.5)); card_reserve = (& $on ($vram -ge 3 -and $vram -le 12.5))
@@ -2626,7 +2625,8 @@ function Invoke-SelfTest {
             Assert ($p.Opt['direct_reads'] -eq $c.ram) ("otomatik ayar, onbellege girmeden okuma: {0}" -f $c.n) "bulunan=$($p.Opt['direct_reads'])"
             Assert ($p.Opt['hand_shaders'] -eq '1' -and $p.Opt['free_copies'] -eq '1') ("otomatik ayar, hizli shader ve serbest kopya: {0}" -f $c.n) "bulunan=$($p.Opt['hand_shaders'])/$($p.Opt['free_copies'])"
             Assert ($p.Opt['known_variants'] -eq '1' -and $p.Opt['amd_fixes'] -eq '0' -and $p.Opt['card_reserve'] -eq $c.vr -and -not $p.Opt.Contains('direct_writes')) ("otomatik ayar, hazir shader listesi ve kart bellegi: {0}" -f $c.n) "bulunan=$($p.Opt['known_variants'])/$($p.Opt['amd_fixes'])/$($p.Opt['card_reserve'])"
-            Assert ($p.Opt['fast_textures'] -eq $(if ($t1.VramGB -ge 9.5) { '1' } else { '0' })) ("otomatik ayar, dokular daha cabuk: {0}" -f $c.n) "bulunan=$($p.Opt['fast_textures'])"
+            # Oyunda denenmemis ayara otomatik ayar dokunmaz.
+            Assert (-not $p.Opt.Contains('fast_textures')) ("otomatik ayar, dokular daha cabuk ayarina dokunmaz: {0}" -f $c.n)
             $full = (Get-Presets $t1 $c.s) | Where-Object { $_.Id -eq 'auto' }
             $rs = Resolve-Preset $full $script:Schema @{} @{}
             $dead = @($full.Opt.Keys | Where-Object { Test-DeadOnEngine ([string]$_) })
