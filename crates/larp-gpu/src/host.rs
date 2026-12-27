@@ -1695,6 +1695,14 @@ pub fn on_every_report(report: fn()) {
     let _ = ON_EVERY_REPORT.set(report);
 }
 
+/// What else is said with each report, in every build ([`on_report_always`]).
+static ON_REPORT_ALWAYS: Mutex<Vec<fn()>> = Mutex::new(Vec::new());
+
+/// Adds to what is said with each report, in every build.
+pub fn on_report_always(report: fn()) {
+    ON_REPORT_ALWAYS.lock().unwrap_or_else(|e| e.into_inner()).push(report);
+}
+
 /// What each of the layer's threads that does a frame's work beside the
 /// title's threads calls first (`larp-hle`'s placement: binds it where
 /// the title's threads run).
@@ -1889,10 +1897,22 @@ fn only_gameplay_without_xess_fg_loads_streamline() {
     assert!(!HostUse::ShaderPreparation.needs_streamline(true));
 }
 
+/// The adapter's name and its driver's version, four numbers of 16 bits.
+static DRIVER: OnceLock<(String, u64)> = OnceLock::new();
+
+pub(crate) fn driver() -> Option<&'static (String, u64)> {
+    DRIVER.get()
+}
+
 /// Offline commands own their process. Select the same device before probing
 /// cache limits, without loading presentation plugins or their interposers.
 pub(crate) fn offline_host() -> Option<&'static Host> {
     host_for(HostUse::ShaderPreparation)
+}
+
+/// The card's own memory in bytes, once the renderer has a card.
+pub fn card_memory() -> Option<u64> {
+    host().map(Host::adapter_memory).filter(|&bytes| bytes > 0)
 }
 
 /// The host GPU, created on first use; `None` without one (a run then
@@ -2200,6 +2220,8 @@ fn create(usage: HostUse) -> windows::core::Result<Host> {
         }
         let description = String::from_utf16_lossy(&desc.Description);
         let name = description.trim_end_matches('\0');
+        let version = selected.CheckInterfaceSupport(&IDXGIDevice::IID).map_or(0, |v| v as u64);
+        let _ = DRIVER.set((name.to_owned(), version));
         let shadow_od = crate::shader_replace::needs_shadow_od(desc.VendorId, on_wine(), name, || {
             selected.CheckInterfaceSupport(&IDXGIDevice::IID).ok().map(|v| v as u64)
         });
@@ -15573,6 +15595,9 @@ impl Meter {
                 making = crate::pipeline::making(),
             );
             crate::cardzones::report();
+            for report in &*ON_REPORT_ALWAYS.lock().unwrap_or_else(|e| e.into_inner()) {
+                report();
+            }
             if let Some(report) = ON_EVERY_REPORT.get() {
                 report();
             }
@@ -15952,6 +15977,7 @@ impl Host {
             Some(hwnd) => hwnd,
             None => window(width, height)?,
         };
+        self.reserve_video_memory();
         self.log_video_memory("right before the swap chain is made");
         // SAFETY: plain object creation for our window.
         unsafe {
@@ -16383,7 +16409,7 @@ impl Host {
     /// Both of the system's memory groups for this process, in bytes: for
     /// the card's own memory and then for the PC's memory shared with the
     /// card, the budget, the use, what could still be reserved and what
-    /// is reserved (the layer reserves none).
+    /// is reserved ([`Self::reserve_video_memory`]).
     pub(crate) fn video_memory_groups(&self) -> Option<[[u64; 4]; 2]> {
         let adapter = self.adapter.as_ref()?;
         let mut own = DXGI_QUERY_VIDEO_MEMORY_INFO::default();
@@ -16401,6 +16427,23 @@ impl Host {
             [m.Budget, m.CurrentUsage, m.AvailableForReservation, m.CurrentReservation]
         };
         Some([all(&own), all(&shared)])
+    }
+
+    /// Names the part of the card's memory the game cannot do without, once
+    /// ([`crate::cardmem::reserve`]).
+    pub(crate) fn reserve_video_memory(&self) {
+        use crate::cardmem::reserve;
+        static ASKED: std::sync::Once = std::sync::Once::new();
+        ASKED.call_once(|| {
+            let ask = reserve::parse(std::env::var_os("LARP_CARD_RESERVE").as_deref());
+            let Some(adapter) = self.adapter.as_ref() else { return };
+            let Some([[_, _, offered, _], _]) = self.video_memory_groups() else { return };
+            let bytes = reserve::amount(ask, self.adapter_memory(), offered, crate::cardmem::asked_budget());
+            reserve::ask_for(bytes, |b| {
+                // SAFETY: a plain call on the live adapter; it reads and keeps no memory of ours.
+                unsafe { adapter.SetVideoMemoryReservation(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, b) }
+            });
+        });
     }
 
     /// Logs [`Self::video_memory_groups`], with `when` it is said.

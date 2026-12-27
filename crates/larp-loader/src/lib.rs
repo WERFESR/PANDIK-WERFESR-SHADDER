@@ -27,6 +27,7 @@ pub mod game_actions;
 pub mod natives;
 mod pattern;
 mod console_insn;
+pub mod console_patch;
 mod crash;
 mod parachute_guard;
 mod detour;

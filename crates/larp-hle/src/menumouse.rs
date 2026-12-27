@@ -1,7 +1,7 @@
 //! The mouse in the settings menu (F10) and the WERFESR MENU HUB (F4): the wheel and the buttons as the
 //! window gets them ([`message`]), and where the cursor is over the window. A menu takes both once a
-//! poll while it is open ([`take`]) and asks the overlay what is there (`larp_gpu::overlay`, `menu_hit` and
-//! `grid_hit`). While a menu is open the look lets the cursor go and it shows (`gameinput::mnk`).
+//! poll while it is open ([`take`]) and asks the panel what is there (`larp_gpu::overlay::cam_stage`).
+//! While a menu is open the look lets the cursor go and it shows (`gameinput::mnk`).
 
 use std::sync::{Mutex, MutexGuard};
 
@@ -145,34 +145,9 @@ pub fn scroll(wheel: i32, top: usize, cursor: usize, count: usize, visible: usiz
     (top, cursor.clamp(top, top + visible - 1))
 }
 
-/// Which way a click on a value of the form `< value >` at `column` (the span's first) goes: -1 on its
-/// left arrow, 1 on its right one, 0 elsewhere on it or for a value without arrows.
-pub fn arrow(value: &str, column: u16, clicked: u16) -> i32 {
-    let Some(at) = clicked.checked_sub(column).map(usize::from) else { return 0 };
-    let chars: Vec<char> = value.chars().collect();
-    let left = chars.iter().position(|&c| c == '<');
-    let right = chars.iter().rposition(|&c| c == '>');
-    match (left, right) {
-        (Some(l), _) if at + 1 >= l && at <= l + 1 => -1,
-        (_, Some(r)) if at + 1 >= r && at <= r + 1 => 1,
-        _ => 0,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_click_on_an_arrow_steps_the_value() {
-        // "< 3 >" at column 36: '<' at 36, '>' at 40.
-        assert_eq!(arrow("< 3 >  (su an 0)", 36, 36), -1);
-        assert_eq!(arrow("< 3 >  (su an 0)", 36, 37), -1);
-        assert_eq!(arrow("< 3 >  (su an 0)", 36, 40), 1);
-        assert_eq!(arrow("< 3 >  (su an 0)", 36, 38), 0);
-        assert_eq!(arrow("[x]", 36, 36), 0);
-        assert_eq!(arrow("< 3 >", 36, 10), 0);
-    }
 
     #[test]
     fn the_wheel_scrolls_a_long_list_and_steps_a_short_one() {

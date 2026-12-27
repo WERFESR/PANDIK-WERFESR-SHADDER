@@ -80,6 +80,7 @@ pub mod passrec;
 mod copystat;
 /// The diagnostics build's counting allocator, for the binary to wrap its
 /// own in.
+pub use cardmem::fast_textures;
 #[cfg(feature = "diagnostics")]
 pub use copystat::Counting;
 pub mod descriptor;
@@ -164,8 +165,8 @@ pub mod wcdemand;
 mod writers;
 
 pub use host::{
-    alt_enter, ask_display_mode, closes_game_window, display_mode_status, on_background_thread,
-    on_every_report, on_failure, on_frame_thread, on_report, on_window_gone, on_window_input,
+    alt_enter, ask_display_mode, card_memory, closes_game_window, display_mode_status, on_background_thread,
+    on_every_report, on_failure, on_frame_thread, on_report, on_report_always, on_window_gone, on_window_input,
     set_frame_threads, window_input,
 };
 pub use hostmem::title_wc_heap;

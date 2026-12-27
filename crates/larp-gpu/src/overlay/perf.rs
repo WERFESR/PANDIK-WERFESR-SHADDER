@@ -340,8 +340,8 @@ mod sampler {
     use std::time::{Duration, Instant};
 
     use super::super::{
-        Band, CornerOutput, Panel, Place as OverlayPlace, Prepared, Row, Span, Tone, mark_shown,
-        modern::HudView, prepare_modern_corner,
+        Band, CornerOutput, Panel, Place as OverlayPlace, Ready, Row, Span, Tone, mark_shown,
+        figures::{HudView, say}, prepare_modern_corner,
     };
     use crate::hostmem::{Place, Pool};
     use super::{BUSY, COPIED, Ordering, PRESENTS, Size, TOGGLES, toggles};
@@ -422,7 +422,7 @@ mod sampler {
         output: Option<CornerOutput>,
         pending: Option<Sampler>,
         spare: Option<Sampler>,
-        drawn: Option<Prepared>,
+        drawn: Option<Ready>,
         changed: bool,
     }
 
@@ -453,7 +453,7 @@ mod sampler {
         })
     }
 
-    pub(in crate::overlay) fn drawn(output: CornerOutput) -> Option<Prepared> {
+    pub(in crate::overlay) fn drawn(output: CornerOutput) -> Option<Ready> {
         let mut work = WORK.lock().unwrap_or_else(|e| e.into_inner());
         if Size::of(work.session) == Size::Off {
             return None;
@@ -576,7 +576,7 @@ mod sampler {
         if start_worker() {
             stage(s);
         } else {
-            super::super::show_modern_hud(s.hud_view());
+            super::super::show_figures(s.hud_view());
         }
     }
 
@@ -637,20 +637,40 @@ mod sampler {
     /// A pool's colour, harmonized with the VODKA launcher theme palette.
     fn colour(pool: Pool) -> [u8; 3] {
         match pool {
-            Pool::Streamed => [0xf9, 0x73, 0x16],   // Ember orange
-            Pool::Textures => [0xfb, 0xbf, 0x24],   // Warm amber
-            Pool::Copies => [0x4a, 0xde, 0x80],     // Ready green
-            Pool::FedHeap => [0x38, 0xbd, 0xf8],    // Crisp sky
-            Pool::Geometry => [0xc0, 0x84, 0xfc],   // Soft violet
-            Pool::RayTracing => [0xf8, 0x71, 0x71], // Coral red
-            Pool::Bind => [0x2d, 0xd4, 0xbf],       // Teal
-            Pool::FrameGen => [0xf4, 0x72, 0xb6],   // Rose
-            Pool::Sharpen => [0x86, 0xef, 0xac],    // Mint
-            Pool::RayReconstruction => [0x81, 0x8c, 0xf8], // Periwinkle
-            Pool::Upload => [0xa3, 0xe6, 0x35],     // Lime
-            Pool::ReadBack => [0xd6, 0xb2, 0x8a],   // Sand
-            Pool::Diagnostics => [0xa8, 0x9f, 0x96],// Warm stone
-            Pool::AliasPool => [0xfd, 0xe0, 0x47],  // Bright gold
+            Pool::Streamed => [255, 122, 47],
+            Pool::Textures => [232, 178, 120],
+            Pool::Copies => [150, 190, 160],
+            Pool::FedHeap => [120, 160, 205],
+            Pool::Geometry => [165, 150, 205],
+            Pool::RayTracing => [205, 130, 125],
+            Pool::Bind => [120, 185, 185],
+            Pool::FrameGen => [205, 150, 180],
+            Pool::Sharpen => [170, 200, 170],
+            Pool::RayReconstruction => [145, 155, 215],
+            Pool::Upload => [190, 200, 140],
+            Pool::ReadBack => [190, 170, 145],
+            Pool::Diagnostics => [150, 150, 150],
+            Pool::AliasPool => [225, 205, 130],
+        }
+    }
+
+    /// A pool in the figures' words.
+    fn named_as(pool: Pool) -> &'static str {
+        match pool {
+            Pool::Streamed => say("Akan dokular", "Streamed textures"),
+            Pool::Textures => say("Doku nesneleri", "Texture objects"),
+            Pool::Copies => say("Oyun belleği kopyaları", "Copies of game memory"),
+            Pool::FedHeap => say("Oyunun grafik belleği", "The game's graphics heap"),
+            Pool::Geometry => say("Modeller", "Geometry"),
+            Pool::RayTracing => say("Işın izleme", "Ray tracing"),
+            Pool::Bind => say("Bağlantı tabloları", "Binding tables"),
+            Pool::FrameGen => say("Kare üretimi", "Frame generation"),
+            Pool::Sharpen => say("Keskinleştirme", "Sharpening"),
+            Pool::RayReconstruction => "Ray Reconstruction",
+            Pool::Upload => say("Yükleme alanı", "Uploads"),
+            Pool::ReadBack => say("Geri okuma", "Read-backs"),
+            Pool::Diagnostics => say("Tanılama", "Diagnostics"),
+            Pool::AliasPool => say("Ortak alan", "Shared pool"),
         }
     }
 
@@ -705,8 +725,28 @@ mod sampler {
         }
     }
 
+    /// How the picture is made, for the figures: the console, the upscaler, and what else is on.
+    fn setup() -> Vec<String> {
+        let mut all = vec![crate::console::current().name().trim_start_matches("Xbox ").to_owned()];
+        all.extend(match crate::dlss::upscaler() {
+            crate::dlss::DLSS => Some("DLSS"),
+            crate::dlss::FSR => Some("FSR"),
+            crate::dlss::XESS => Some("XeSS"),
+            _ => None,
+        }
+        .filter(|_| crate::dlss::dispatch_sizes().is_some())
+        .map(String::from));
+        if crate::reflex::presenting_frame() != 0 {
+            all.push("Reflex".into());
+        }
+        if crate::hdr::hdr_active() {
+            all.push("HDR".into());
+        }
+        all
+    }
+
     impl Sampler {
-        /// Builds the structured modern glassmorphic F9 HUD view (Compact or Expanded).
+        /// What the figures (F9) show, few or all.
         fn hud_view(&self) -> HudView {
             let each = crate::dlssfg::generated_each();
             let xess = crate::xefg::status().map(|(_, shown_each)| shown_each);
@@ -734,7 +774,7 @@ mod sampler {
             };
             let fg_fps_text = shown.map(|v| format!("({v:.0})"));
             let render_text = crate::dlss::dispatch_sizes()
-                .map(|[rw, rh, ow, oh]| format!("{rw}x{rh} > {ow}x{oh}"));
+                .map(|[rw, rh, ow, oh]| format!("{rw} × {rh} → {ow} × {oh}"));
 
             let split_pair = |ms: f32| -> (String, String) {
                 let time = if ms < 99.95 { format!("{ms:.1} ms") } else { format!("{ms:.0} ms") };
@@ -753,6 +793,7 @@ mod sampler {
                     fg_fps_text,
                     ms_text,
                     render_text,
+                    setup: setup(),
                     bars: Vec::new(),
                     low_1,
                     low_01,
@@ -769,6 +810,7 @@ mod sampler {
                     shared_text: None,
                     pipelines_text: None,
                     compiling_text: None,
+                    problem: None,
                 };
             }
 
@@ -784,7 +826,7 @@ mod sampler {
                 .collect();
 
             let [busy, copied] = [&BUSY, &COPIED].map(|v| f32::from_bits(v.load(Ordering::Relaxed)));
-            let gpu_pct = (!busy.is_nan()).then(|| (format!("{busy:.0}%"), format!("{copied:.0} MB/frame")));
+            let gpu_pct = (!busy.is_nan()).then(|| (format!("{busy:.0}%"), format!("{copied:.0} {}", say("MB/kare", "MB/frame"))));
             let (cpu_pct, busiest_thread) = match super::cpu_percent() {
                 Some((own, pc, bt)) => (
                     Some((format!("{own:.0}%"), format!("PC {pc:.0}%"))),
@@ -810,17 +852,17 @@ mod sampler {
                 vram_text = Some((usage, used > budget));
                 dxgi_budget_text = Some(format!("{:.1} GB", gb(budget)));
 
-                let free = super::super::free_rgb();
-                let other = super::super::other_rgb();
-                let unnamed_c = [0x81, 0x8C, 0xF8];
+                let free = [86, 90, 102];
+                let other = [150, 150, 154];
+                let unnamed_c = [130, 138, 160];
                 let a = crate::hostmem::now();
                 let mut parts: Vec<(&str, u64, [u8; 3])> = a
                     .largest(Place::Card)
                     .into_iter()
-                    .map(|(p, bytes)| (p.name(), bytes, colour(p)))
+                    .map(|(p, bytes)| (named_as(p), bytes, colour(p)))
                     .collect();
                 if a.free[Place::Card as usize] > 0 {
-                    parts.push(("Heaps' Free Space", a.free[Place::Card as usize], free));
+                    parts.push((say("Ayrılmış boş yer", "Free space of heaps"), a.free[Place::Card as usize], free));
                 }
                 parts.sort_by_key(|&(_, bytes, _)| std::cmp::Reverse(bytes));
                 let named = a.total(Place::Card);
@@ -834,12 +876,12 @@ mod sampler {
                 vram_mark = Some((budget as f64 / scale) as f32);
                 if unnamed > 0 {
                     let at = parts.iter().position(|p| p.1 < unnamed).unwrap_or(parts.len());
-                    parts.insert(at, ("Named by No Pool", unnamed, unnamed_c));
+                    parts.insert(at, (say("Sürücü ve diğerleri", "Driver and others"), unnamed, unnamed_c));
                 }
                 let small: u64 = parts.iter().filter(|p| p.1 < ROW_LEAST).map(|p| p.1).sum();
                 parts.retain(|p| p.1 >= ROW_LEAST);
                 if small > 0 {
-                    parts.push(("The Smaller Ones", small, other));
+                    parts.push((say("Küçükler", "The smaller ones"), small, other));
                 }
                 pools = parts
                     .into_iter()
@@ -854,7 +896,7 @@ mod sampler {
             let [made, loaded, making, waiting] = crate::pipeline::host_counts();
             let pipelines_text = Some(format!("{}", made + loaded));
             let compiling_text = (waiting > 0)
-                .then(|| format!("{making} now, {} queued", waiting.saturating_sub(making)));
+                .then(|| format!("{making}, {} {}", say("sırada", "queued"), waiting.saturating_sub(making)));
 
             HudView {
                 compact: false,
@@ -862,6 +904,7 @@ mod sampler {
                 fg_fps_text,
                 ms_text,
                 render_text,
+                setup: setup(),
                 bars,
                 low_1,
                 low_01,
@@ -878,6 +921,7 @@ mod sampler {
                 shared_text,
                 pipelines_text,
                 compiling_text,
+                problem: None,
             }
         }
 

@@ -28,7 +28,7 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::ffi::{CStr, c_char, c_void};
 use std::os::windows::fs::FileExt;
 use std::os::windows::io::FromRawHandle;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, OnceLock};
 
 use larp_formats::bcpack::{self, Tables};
@@ -177,10 +177,10 @@ extern "system" fn create_status_array(
         iid = iid_text(iid),
         "dstorage: status array"
     );
-    let entries = (0..capacity).map(|_| AtomicI32::new(S_OK)).collect();
+    let entries: Box<[AtomicI32]> = (0..capacity).map(|_| AtomicI32::new(S_OK)).collect();
     let array = Instance::create(
         Object::new("dstorage status array", &STATUS_VTABLE),
-        StatusArray { entries },
+        StatusArray { polled: entries.iter().map(|_| AtomicU64::new(0)).collect(), entries },
     );
     put(out, array)
 }
@@ -296,7 +296,7 @@ struct Reader {
 
 impl File {
     fn new(file: std::fs::File, id: Option<store::FileId>) -> Self {
-        static NEXT_OPEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        static NEXT_OPEN: AtomicU64 = AtomicU64::new(1);
         Self {
             generation: NEXT_OPEN.fetch_add(1, Ordering::Relaxed),
             length: file.metadata().ok().map(|m| m.len()),
@@ -357,6 +357,14 @@ static FILE_VTABLE: Methods<8> = Methods([
 
 struct StatusArray {
     entries: Box<[AtomicI32]>,
+    /// By entry: when the title first asked for it and it was pending, in microseconds ([`asked_at`]; 0: not since it was submitted).
+    polled: Box<[AtomicU64]>,
+}
+
+/// Now, for [`StatusArray::polled`]: never 0.
+fn asked_at() -> u64 {
+    static START: OnceLock<std::time::Instant> = OnceLock::new();
+    START.get_or_init(std::time::Instant::now).elapsed().as_micros() as u64 + 1
 }
 
 type Array = *mut Instance<StatusArray>;
@@ -374,7 +382,15 @@ extern "system" fn status_result(this: Array, index: u32) -> HRESULT {
 /// The title polls this (entry 0, a `Sleep(1)` loop) and never
 /// reads the result itself.
 extern "system" fn is_complete(this: Array, index: u32) -> bool {
-    status_result(this, index) != E_PENDING
+    let complete = status_result(this, index) != E_PENDING;
+    if !complete
+        // SAFETY: an array we created and the title still holds.
+        && let Some(first) = unsafe { &*this }.state.polled.get(index as usize)
+        && first.load(Ordering::Relaxed) == 0
+    {
+        let _ = first.compare_exchange(0, asked_at(), Ordering::Relaxed, Ordering::Relaxed);
+    }
+    complete
 }
 
 static STATUS_VTABLE: Methods<5> = Methods([
@@ -405,6 +421,8 @@ struct Scheduler {
     lanes: Mutex<Lanes>,
     /// Requests to start, or staging space freed.
     work: Condvar,
+    /// The same for the helpers ([`helpers`]), and only where so much waits that they are wanted ([`Lanes::wants_help`]).
+    more: Condvar,
     /// A request finished (for full queues and `close`).
     finished: Condvar,
 }
@@ -417,6 +435,10 @@ const STAGING: u64 = 32 << 20;
 /// Maximum smaller requests that may bypass a blocked minimum-virtual-time
 /// winner before `Lanes::start` pauses bypasses so in-flight staging drains.
 const MAX_HOL_BYPASS: usize = 4;
+/// The class of the real-time queues.
+const REALTIME: usize = 3;
+/// So many reads the title waits for go ahead of the oldest real-time one before that has a turn ([`Lanes::waited_for`]).
+const MAX_AHEAD: u8 = 3;
 
 #[derive(Clone, Copy)]
 struct BlockedWinner {
@@ -443,6 +465,15 @@ struct Lanes {
     clock: [u64; 4],
     now: u64,
     lane_now: [u64; 4],
+    /// `LARP_FAST_TEXTURES` (`larp_gpu::fast_textures`): real-time reads start in the order they were submitted in. The title streams its
+    /// textures through a ring of 16 real-time queues and takes the slots back strictly in the order it filled them, so with turns shared by
+    /// bytes one late slot held up all behind it. A real-time read the title already waits for (a packfile's, in the middle of its own work)
+    /// goes first. From VODKA v0.9.1 (e06be485) by Tequila (9375e006), GPL-3.0-or-later.
+    in_order: bool,
+    /// Reads that went ahead since the oldest had a turn.
+    ahead: u8,
+    /// So many waiting reads call the helpers ([`helpers`]); `None`: there are none.
+    help_from: Option<usize>,
 }
 
 /// A queue's requests in the scheduler.
@@ -535,6 +566,12 @@ fn streaming_workers(base: usize, parallelism: usize, ecores: usize) -> usize {
     }
 }
 
+/// Two workers more where [`streaming_workers`] holds the pool at two (`LARP_FAST_TEXTURES`): below normal priority while they read, and
+/// asleep unless reads pile up, as they do on a drive into a new part of town. From Tequila (`burst_workers_for`), GPL-3.0-or-later.
+fn helpers(base: usize, workers: usize, ecores: usize) -> usize {
+    if ecores >= 4 { 0 } else { base.saturating_sub(workers).min(2) }
+}
+
 /// The scheduler, with its workers started on first use; `None` if not
 /// even one worker could start.
 fn scheduler() -> Option<&'static Scheduler> {
@@ -554,8 +591,12 @@ fn scheduler() -> Option<&'static Scheduler> {
                     clock: [0; 4],
                     now: 0,
                     lane_now: [0; 4],
+                    in_order: larp_gpu::fast_textures(),
+                    ahead: 0,
+                    help_from: None,
                 }),
                 work: Condvar::new(),
+                more: Condvar::new(),
                 finished: Condvar::new(),
             })
         })
@@ -563,26 +604,21 @@ fn scheduler() -> Option<&'static Scheduler> {
     STARTED.call_once(|| {
         let parallelism = std::thread::available_parallelism().map_or(4, |n| n.get());
         let ecores = crate::modules::placement::background_ecores_count();
-        let workers = std::env::var("LARP_DSTORAGE_WORKERS")
+        let base = dstorage_workers_for(total_ram_gib(), parallelism);
+        let asked = std::env::var("LARP_DSTORAGE_WORKERS")
             .or_else(|_| std::env::var("DARNER_DSTORAGE_WORKERS"))
             .ok()
-            .and_then(|n| n.trim().parse::<usize>().ok())
-            .map_or_else(
-                || {
-                    let base = dstorage_workers_for(total_ram_gib(), parallelism);
-                    streaming_workers(base, parallelism, ecores)
-                },
-                |n| n.clamp(1, 64),
-            );
-        let started = (0..workers)
-            .filter(|i| {
-                std::thread::Builder::new()
-                    .name(format!("dstorage {i}"))
-                    .spawn(|| work(scheduler))
-                    .is_ok()
-            })
-            .count();
-        tracing::debug!(workers = started, "dstorage: workers");
+            .and_then(|n| n.trim().parse::<usize>().ok());
+        let workers = asked.map_or_else(|| streaming_workers(base, parallelism, ecores), |n| n.clamp(1, 64));
+        let start = |name: String, helper: bool| std::thread::Builder::new().name(name).spawn(move || work(scheduler, helper)).is_ok();
+        let started = (0..workers).filter(|i| start(format!("dstorage {i}"), false)).count();
+        // (None beside a pool that did not start: a helper alone would leave a short queue waiting.)
+        let more = if larp_gpu::fast_textures() && asked.is_none() && started != 0 { helpers(base, workers, ecores) } else { 0 };
+        let more = (0..more).filter(|i| start(format!("dstorage help {i}"), true)).count();
+        if more != 0 {
+            scheduler.lock().help_from = Some((started * 2).max(4));
+        }
+        tracing::info!(workers = started, helpers = more, in_order = larp_gpu::fast_textures(), "dstorage: workers");
         #[cfg(feature = "diagnostics")]
         larp_gpu::on_report(stats::report);
     });
@@ -592,6 +628,14 @@ fn scheduler() -> Option<&'static Scheduler> {
 impl Scheduler {
     fn lock(&self) -> MutexGuard<'_, Lanes> {
         self.lanes.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Wakes who can start a read; `help`: [`Lanes::wants_help`].
+    fn wake(&self, help: bool) {
+        self.work.notify_all();
+        if help {
+            self.more.notify_all();
+        }
     }
 }
 
@@ -615,7 +659,15 @@ fn depth_now() -> (usize, usize) {
 }
 
 /// A worker: runs the next read of the most deserving queue.
-fn work(scheduler: &'static Scheduler) {
+fn work(scheduler: &'static Scheduler, helper: bool) {
+    use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL, THREAD_PRIORITY_NORMAL};
+    // (A helper is out of the frame's way while it reads and unpacks, and at the others' priority where it holds a lock they need.)
+    let priority = |p| {
+        if helper {
+            // SAFETY: the pseudo-handle is valid for the current thread.
+            unsafe { SetThreadPriority(GetCurrentThread(), p) };
+        }
+    };
     crate::modules::placement::bind_background_ecores(true);
     #[cfg(windows)]
     // SAFETY: pseudo-handle is valid for the current thread; keep decompression at NORMAL
@@ -629,20 +681,23 @@ fn work(scheduler: &'static Scheduler) {
     }
     let mut lanes = scheduler.lock();
     loop {
-        let Some(mut job) = lanes.start() else {
-            lanes = scheduler.work.wait(lanes).unwrap_or_else(|e| e.into_inner());
+        let Some(mut job) = (!helper || lanes.wants_help()).then(|| lanes.start()).flatten() else {
+            let ready = if helper { &scheduler.more } else { &scheduler.work };
+            lanes = ready.wait(lanes).unwrap_or_else(|e| e.into_inner());
             continue;
         };
         drop(lanes);
         stats::started(job.queued);
+        priority(THREAD_PRIORITY_BELOW_NORMAL);
         let result = execute(&job.request, job.into.as_ref());
+        priority(THREAD_PRIORITY_NORMAL);
         // Release source staging budget before synchronous mip landing so another
         // queued read can enter staging without waiting on GPU upload scheduling.
         if matches!(job.into, Some(Destination::Buffer(_))) && job.staging > 0 {
             let mut lanes = scheduler.lock();
             lanes.release_staging(&mut job);
             if std::mem::take(&mut lanes.starved) {
-                scheduler.work.notify_all();
+                scheduler.wake(lanes.wants_help());
             }
         }
         // A read into a mip handle's transient buffer: its bytes are in
@@ -661,13 +716,29 @@ fn work(scheduler: &'static Scheduler) {
         lanes = scheduler.lock();
         lanes.finish(&job, result.map(drop));
         if std::mem::take(&mut lanes.starved) {
-            scheduler.work.notify_all();
+            scheduler.wake(lanes.wants_help());
         }
         scheduler.finished.notify_all();
     }
 }
 
 impl Lanes {
+    /// Whether so many reads wait that the helpers are to start some as well.
+    fn wants_help(&self) -> bool {
+        self.help_from.is_some_and(|from| self.lanes.values().map(|l| l.reads.len()).sum::<usize>() >= from)
+    }
+
+    /// The real-time queue but `oldest` whose next read the title waits for since longest: only the front of a queue can go, and only a status
+    /// behind it is waited for. (The slots of the ring behind the oldest are never asked for, so what is, is a read of another kind.)
+    fn waited_for(&self, oldest: u64, fits: impl Fn(u64) -> bool) -> Option<u64> {
+        let waits = |(&id, lane): (&u64, &Lane)| {
+            let ((seq, request, ..), (barrier, status)) = (lane.reads.front()?, lane.statuses.front()?);
+            let can = lane.class == REALTIME && id != oldest && seq < barrier && fits(staging_bytes(request));
+            Some((status.first_asked().filter(|_| can)?, *seq, id))
+        };
+        self.lanes.iter().filter_map(waits).min().map(|(.., id)| id)
+    }
+
     /// Starts the next read of the class with the least virtual time, from
     /// its lane that has started the fewest bytes, if the staging buffer
     /// has room for it (or nothing else holds any). If the winning lane's
@@ -690,7 +761,8 @@ impl Lanes {
         let clock = self.clock;
         let staged = self.staged;
         let staging = self.staging;
-        let key = |l: &Lane, seq: u64| (clock[l.class], l.class, l.clock, seq);
+        let in_order = self.in_order;
+        let key = |l: &Lane, seq: u64| (clock[l.class], l.class, if in_order && l.class == REALTIME { 0 } else { l.clock }, seq);
         let fits = |bytes: u64| staged == 0 || staged.saturating_add(bytes) <= staging;
 
         let (_, winner_id, winner_seq, winner_staging) = self
@@ -706,7 +778,18 @@ impl Lanes {
             if self.blocked.is_some_and(|b| b.seq == winner_seq) {
                 self.blocked = None;
             }
-            winner_id
+            let oldest = in_order && self.lanes[&winner_id].class == REALTIME;
+            let may = oldest && self.blocked.is_none() && self.ahead < MAX_AHEAD;
+            match may.then(|| self.waited_for(winner_id, fits)).flatten() {
+                Some(waited) => {
+                    self.ahead += 1;
+                    waited
+                }
+                None => {
+                    self.ahead = if oldest { 0 } else { self.ahead };
+                    winner_id
+                }
+            }
         } else {
             // Preserve accumulated bypasses if another blocked leader takes
             // over while `staged > 0` so alternating leaders cannot starve.
@@ -1075,6 +1158,13 @@ impl Status {
         // SAFETY: we hold a reference; the index was checked when enqueued.
         &unsafe { &*self.array }.state.entries[self.index as usize]
     }
+
+    /// When the title first found it pending ([`StatusArray::polled`]).
+    fn first_asked(&self) -> Option<u64> {
+        // SAFETY: as above; as many as there are entries.
+        let at = unsafe { &*self.array }.state.polled[self.index as usize].load(Ordering::Relaxed);
+        (at != 0).then_some(at)
+    }
 }
 
 extern "system" fn enqueue_request(this: QueueRef, request: *const Request) {
@@ -1097,6 +1187,8 @@ extern "system" fn enqueue_status(this: QueueRef, array: Array, index: u32) {
         tracing::warn!(index, "dstorage: status entry out of range");
         return;
     };
+    // SAFETY: as above; as many as there are entries.
+    unsafe { &*array }.state.polled[index as usize].store(0, Ordering::Relaxed);
     entry.store(E_PENDING, Ordering::Release);
     add_ref_instance(array);
     queue(
@@ -1155,7 +1247,7 @@ fn queue(this: QueueRef, command: Command) {
         // ever make room. They go now.
         if !lane.unsubmitted.is_empty() {
             lanes.submit(id);
-            scheduler.work.notify_all();
+            scheduler.wake(lanes.wants_help());
             continue;
         }
         lanes = scheduler
@@ -1182,10 +1274,11 @@ extern "system" fn submit(this: QueueRef) {
     let pending = lanes.lanes.get(&id).map_or(0, |l| l.unsubmitted.len());
     tracing::trace!(commands = pending, "dstorage: submit");
     lanes.submit(id);
+    let help = lanes.wants_help();
     // Workers recheck the lane predicate under this lock. Release it first
     // so a woken worker can start a read without contending with Submit.
     drop(lanes);
-    scheduler.work.notify_all();
+    scheduler.wake(help);
 }
 
 /// Ends the queue whatever its reference count: what was not started never
@@ -1710,6 +1803,22 @@ mod queue_tests {
     }
 
     #[test]
+    fn helpers_join_a_small_pool_and_only_while_reads_pile_up() {
+        // 16 GB and 12 threads: two workers and two helpers; none beside workers on cores of their own, or where nothing holds the pool down.
+        assert_eq!((helpers(4, 2, 0), helpers(12, 2, 0), helpers(12, 12, 0), helpers(12, 6, 6), helpers(1, 1, 0)), (2, 2, 0, 0, 0));
+        let mut lanes = Lanes { help_from: Some(4), ..test_lanes(1 << 20) };
+        (1..=2).for_each(|id| _ = lanes.lanes.insert(id, Lane::new(2, 128)));
+        (0..2).for_each(|_| push_read(&mut lanes, 1, 64));
+        push_read(&mut lanes, 2, 64);
+        assert!(!lanes.wants_help());
+        push_read(&mut lanes, 2, 64);
+        assert!(lanes.wants_help());
+        lanes.start().unwrap();
+        assert!(!lanes.wants_help(), "what runs waits no more");
+        assert!(!Lanes { help_from: None, ..lanes }.wants_help());
+    }
+
+    #[test]
     fn dstorage_workers_are_capped_by_installed_memory() {
         assert_eq!(streaming_workers(12, 12, 0), 2);
         assert_eq!(streaming_workers(4, 8, 0), 2);
@@ -1747,7 +1856,63 @@ mod queue_tests {
             clock: [0; 4],
             now: 0,
             lane_now: [0; 4],
+            in_order: false,
+            ahead: 0,
+            help_from: None,
         }
+    }
+
+    /// A status behind what was submitted to `id`, of an array of its own.
+    fn push_status(lanes: &mut Lanes, id: u64) -> Array {
+        let entries: Box<[AtomicI32]> = [AtomicI32::new(E_PENDING)].into();
+        let state = StatusArray { polled: [AtomicU64::new(0)].into(), entries };
+        let array: Array = Instance::create(Object::new("dstorage status array", &STATUS_VTABLE), state).cast();
+        lanes.lanes.get_mut(&id).unwrap().unsubmitted.push(Command::Status(Status { array, index: 0, submitted: Stamp::now() }));
+        lanes.submit(id);
+        array
+    }
+
+    #[test]
+    fn realtime_reads_keep_their_order_and_one_that_is_waited_for_goes_ahead() {
+        let start = |lanes: &mut Lanes| {
+            let job = lanes.start().unwrap();
+            lanes.finish(&job, Ok(()));
+            job.lane
+        };
+        let ring = |in_order: bool| {
+            let mut lanes = Lanes { in_order, ..test_lanes(1 << 20) };
+            (1..=3).for_each(|id| _ = lanes.lanes.insert(id, Lane::new(2, 128)));
+            (0..8).for_each(|_| push_read(&mut lanes, 1, 64));
+            lanes
+        };
+        // The older slot goes on ahead of a newer one, even after it has started more bytes; shared by bytes it did not.
+        for (in_order, second) in [(true, 1), (false, 2)] {
+            let mut lanes = ring(in_order);
+            assert_eq!(start(&mut lanes), 1);
+            push_read(&mut lanes, 2, 16);
+            assert_eq!(start(&mut lanes), second);
+        }
+        // A read the title waits for goes at once, though the oldest slot is asked for as well; every fourth turn is the oldest's.
+        let mut lanes = ring(true);
+        let oldest = push_status(&mut lanes, 1);
+        (0..40).for_each(|_| push_read(&mut lanes, 3, 16));
+        let small = push_status(&mut lanes, 3);
+        // (What is behind the status does not help it.)
+        push_read(&mut lanes, 3, 16);
+        assert!(!is_complete(oldest, 0));
+        assert_eq!((start(&mut lanes), start(&mut lanes)), (1, 1), "nobody waits for it yet");
+        assert!(!is_complete(small, 0));
+        assert_eq!([0; 6].map(|_| start(&mut lanes)), [3, 3, 3, 1, 3, 3]);
+        while !is_complete(small, 0) {
+            start(&mut lanes);
+        }
+        assert!(is_complete(oldest, 0));
+        // Off: asking changes nothing.
+        let mut lanes = ring(false);
+        push_read(&mut lanes, 3, 128);
+        let small = push_status(&mut lanes, 3);
+        assert!(!is_complete(small, 0));
+        assert_eq!([0; 3].map(|_| start(&mut lanes)), [1, 3, 1]);
     }
 
     fn test_req(source_size: u32, options: u64) -> Request {

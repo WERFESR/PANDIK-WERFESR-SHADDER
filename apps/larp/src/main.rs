@@ -6,6 +6,7 @@
 mod agility;
 mod census;
 mod copyback;
+mod entry_type;
 mod first_person_fov;
 mod gi_ultra;
 mod hair;
@@ -15,14 +16,18 @@ mod heapprof;
 mod hooks;
 mod inspect;
 mod mips;
+mod model_check;
 mod mods;
 mod pieces;
+mod poolend;
 mod poolfix;
 mod poolfull;
 mod run;
 mod shader;
 mod subrender;
 mod subrender_order;
+#[cfg(test)]
+mod title_exe;
 mod translate;
 mod vehfree;
 mod vehlock;
@@ -188,6 +193,8 @@ enum Command {
         #[arg(long)]
         jobs: Option<usize>,
     },
+    /// WERFESR: say what of the game's shaders is ready, or make them before the game is started.
+    Shaders(translate::Shaders),
     /// Prepare, map and bind a title executable; with --execute, run it.
     Run {
         exe: PathBuf,
@@ -334,6 +341,7 @@ fn main() -> Result<()> {
             }
             run::run(&exe, unimplemented, strict, execute, console, stream_budget, card_budget, &title_args)
         }
+        Command::Shaders(asked) => translate::shaders(asked),
         Command::Config => show_config(),
         Command::Schema => {
             println!("{}", werfesr_schema());
@@ -400,7 +408,7 @@ fn werfesr_schema() -> String {
                 When::Start(why) => format!("start: {why}"),
             };
             format!(
-                "{{\"key\":{},\"page\":{},\"label\":{},\"about\":{},\"choices\":[{}],\"when\":{},\"env\":{}}}",
+                "{{\"key\":{},\"page\":{},\"label\":{},\"about\":{},\"choices\":[{}],\"when\":{},\"env\":{},{}}}",
                 werfesr_json(s.key),
                 werfesr_json(match s.page {
                     Page::Picture => "picture",
@@ -410,13 +418,15 @@ fn werfesr_schema() -> String {
                 werfesr_json(s.about),
                 choices.join(","),
                 werfesr_json(&when),
-                s.env.map_or("null".to_owned(), werfesr_json)
+                s.env.map_or("null".to_owned(), werfesr_json),
+                larp_game::panel::words_of(s.key, s.choices.iter().map(|c| c.text))
             )
         })
         .collect();
     format!(
-        "{{\"settings_file\":\"settings.ini\",\"sections\":{{\"picture\":\"[picture]\",\"untested\":\"[untested]\"}},\"settings\":[{}],\"controls\":{}}}",
+        "{{\"settings_file\":\"settings.ini\",\"sections\":{{\"picture\":\"[picture]\",\"untested\":\"[untested]\"}},\"settings\":[{}],{},\"controls\":{}}}",
         settings.join(","),
+        larp_game::panel::sheets_and_levels(),
         larp_hle::modules::gameinput::mnk::launcher_schema_json()
     )
 }

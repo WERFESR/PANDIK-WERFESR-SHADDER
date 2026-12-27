@@ -477,12 +477,12 @@ pub(crate) fn passed_over() -> bool {
 }
 
 /// Record the name once for the manifest and check the cache when warming.
-/// A compute pipeline always needs its host object and never uses the manifest.
+/// A compute pipeline always needs its host object, except without the title (`super::offline`).
 fn pass_over_if_on_disk(kind: &str, name: &str) -> bool {
-    if kind == "compute" {
+    LAST_NAME.with(|last| *last.borrow_mut() = Some(name.to_owned()));
+    if kind == "compute" && !super::offline::on() {
         return false;
     }
-    LAST_NAME.with(|last| *last.borrow_mut() = Some(name.to_owned()));
     if WARMING.get().0 && on_disk(name) {
         WARMING.set((true, true));
         return true;
@@ -497,10 +497,23 @@ pub(crate) fn on_disk(name: &str) -> bool {
         return true;
     }
     let Some(dir) = entries() else { return false };
+    if super::offline::stale(name) {
+        return false;
+    }
     if let Some(key) = parse_hex(name) {
         return disk_index(dir).contains(&key);
     }
     std::fs::metadata(path_of(dir, name)).is_ok_and(|m| m.is_file() && m.len() > HEADER as u64)
+}
+
+/// How many entries there are.
+pub(super) fn count() -> usize {
+    entries().map_or(0, |dir| disk_index(dir).0.iter().map(|b| b.read().unwrap_or_else(|e| e.into_inner()).len()).sum())
+}
+
+/// Whether the writers have entries left.
+pub(super) fn writing() -> bool {
+    COUNTS.queue.load(Acquire) > 0
 }
 
 /// What [`read`] found for a pipeline.
@@ -511,6 +524,8 @@ enum Found {
     Absent,
     /// An entry that is short, of another tag or whose hash does not match.
     Damaged,
+    /// To be made again, whatever is there (`super::offline`).
+    Stale,
 }
 
 /// The entry named `name`: still in the writer's queue, or on disk.
@@ -677,7 +692,8 @@ pub(super) fn pipeline(
     }
     let kind = KINDS.iter().position(|&k| k == kind).unwrap_or(KINDS.len() - 1);
     let began = Instant::now();
-    let (found, replace) = match read(name) {
+    let (found, replace) = match if super::offline::stale(name) { Found::Stale } else { read(name) } {
+        Found::Stale => ("made again".to_owned(), true),
         Found::Blob(blob) => {
             let created = Instant::now();
             let made = {
@@ -738,6 +754,7 @@ pub(super) fn pipeline(
     };
     COUNTS.without[kind].add(created.elapsed());
     MADE.fetch_add(1, Relaxed);
+    super::offline::made(name);
     crate::host::trail(|| {
         format!(
             "pipeline blobs: made {} in {:.1} ms ({found})",
@@ -1209,12 +1226,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_graphics_and_mesh_record_warm_manifest_names() {
+    fn every_kind_says_its_name_and_none_is_passed_over_with_the_title() {
         let _ = take_last_name();
         for kind in ["graphics", "mesh", "compute"] {
             let (skipped, passed) = unless_on_disk(false, || pass_over_if_on_disk(kind, "name"));
             assert!(!skipped && !passed);
-            assert_eq!(take_last_name().as_deref(), (kind != "compute").then_some("name"));
+            assert_eq!(take_last_name().as_deref(), Some("name"));
         }
     }
 

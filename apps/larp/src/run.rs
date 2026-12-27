@@ -301,6 +301,7 @@ pub fn run(
     larp_hle::vehicle::install_for(&hash, image.base());
     // WERFESR MENU HUB (F4): only when LARP_WERFESR_MENU=1 (`game_actions::wanted`); nothing is hooked otherwise.
     larp_hle::werfesr::menu::set_settings_file(&larp_hle::runtime::title().settings_file());
+    larp_gpu::overlay::figures::speak_turkish(larp_game::panel::tongue() == larp_game::panel::Tongue::Turkish);
     // SAFETY: the title's mapped image; no title code runs yet.
     unsafe { larp_hle::werfesr::actions::install(image.base()) };
     // WERFESR: Discord presence, only with LARP_DISCORD=1 and an application ID.
@@ -348,6 +349,29 @@ pub fn run(
         // SAFETY: mapped image before any title thread runs; all 8 sites are byte-verified.
         unsafe { larp_hle::joinwake::install(&hash, image.base(), None) };
     }
+    // Three places where the title ends for certain, each answered with the title's own "nothing" instead; a run that
+    // never comes there runs the title's code as it was. On unless their own switch is 0 (launcher `crash_catch`):
+    // - poolend (LARP_RECORD_POOL_CATCH): no 48-byte render record left, with or without poolfix's larger pool
+    // - model_check (LARP_MODEL_NONE_GUARD): "is it loaded" asked about the handle of no model
+    // - entry_type (LARP_ENTRY_TYPE_GUARD): a pack's entry that none of the title's tables has a type for
+    crate::poolend::install(&hash, image.base());
+    crate::model_check::install(&hash, image.base());
+    crate::entry_type::install(&hash, image.base());
+    let on = larp_loader::console_patch::install(image.base(), image.info().size_of_image as usize);
+    let what = match (on.insertq, on.waits) {
+        (true, true) => Some("insertq, monitorx and mwaitx"),
+        (true, false) => Some("insertq"),
+        (false, true) => Some("monitorx and mwaitx"),
+        (false, false) => None,
+    };
+    if let Some(what) = what {
+        tracing::info!("console instructions: {what} replaced where each first faults (LARP_CONSOLE_INSN_PATCH)");
+    }
+    if let Some(why) = on.insertq_refused {
+        tracing::warn!("console instructions: insertq stays emulated: {why}");
+    }
+    larp_loader::console_patch::start_report();
+    larp_gpu::on_report_always(crate::model_check::frame);
     crate::hair::install(image.base(), img_size);
     // SAFETY: image is mapped, `.data` writable, and no title thread runs yet.
     unsafe { crate::gi_ultra::install(image.base(), img_size) };

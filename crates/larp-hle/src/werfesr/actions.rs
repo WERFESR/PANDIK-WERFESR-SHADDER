@@ -1374,6 +1374,7 @@ impl Game {
     }
 }
 
+
 /// Why the weapons page cannot be used now, if it cannot (build 1.0.2.1's code, the actions on).
 pub fn weapons_ready() -> Option<&'static str> {
     if let Some(why) = not_ready(&[], &[]) {
@@ -1382,6 +1383,7 @@ pub fn weapons_ready() -> Option<&'static str> {
     let game = GAME.get()?;
     (!super::weapons::code_ok(game.base)).then_some("Oyunun silah kodu beklenen kod degil (baska surum?)")
 }
+
 
 fn tell(line: &str) {
     println!("werfesr menu   {line}");

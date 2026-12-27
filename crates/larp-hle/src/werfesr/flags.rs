@@ -184,6 +184,7 @@ pub const F1000: u64 = 1000.0f32.to_bits() as u64;
 
 /// A switch: what it is called on, the native and its arguments (after the target's) while on and while off,
 /// and whether it is given to the title again now and then while on (a ped or vehicle made anew loses it).
+#[derive(Debug, PartialEq)]
 pub struct Flag {
     pub id: &'static str,
     pub label: &'static str,
@@ -478,6 +479,7 @@ pub static FLAGS: &[Flag] = &[
 ];
 
 /// A one-shot action: its target, native and arguments (after the target's).
+#[derive(Debug, PartialEq)]
 pub struct Oneshot {
     pub id: &'static str,
     pub label: &'static str,

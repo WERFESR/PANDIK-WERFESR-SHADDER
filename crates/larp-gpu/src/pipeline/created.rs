@@ -1143,6 +1143,29 @@ mod stream_tests {
     }
 }
 
+/// Pipelines the title creates only when play first needs them, in [`FILE`]'s format: another graphics state of materials
+/// it created at its load, with no shader of their own. An install that never met one has the driver compile it at the
+/// moment of its first draw, up to two seconds with the picture stopped. Merged by Clancy from the lists of ten installs
+/// (its commits c7840edd and 9303c0bd, GPL-3.0). Only hashes of shaders and state: the containers are the player's own
+/// ([`SHADERS_FILE`]), and a record that names one not stored there yet waits for a later start.
+const KNOWN_VARIANTS: &[u8] = include_bytes!("known-variants.bin");
+
+/// `LARP_KNOWN_VARIANTS=1` (opt-in): the [`KNOWN_VARIANTS`] that `own` does not list; none without the switch.
+pub(crate) fn known_variants(own: &[Listed]) -> Vec<Listed> {
+    if !std::env::var("LARP_KNOWN_VARIANTS").is_ok_and(|v| v.trim() == "1") || own.is_empty() {
+        return Vec::new();
+    }
+    not_listed(parse(KNOWN_VARIANTS).0, own)
+}
+
+/// Those of `known` whose key none of `own` has. Only records with the same shaders are decoded to compare them.
+fn not_listed(known: Vec<Listed>, own: &[Listed]) -> Vec<Listed> {
+    let programs: HashSet<&Shaders> = known.iter().map(|l| &l.shaders).collect();
+    let keys: HashSet<String> = own.iter().filter(|l| programs.contains(&l.shaders)).map(Listed::key).collect();
+    drop(programs);
+    known.into_iter().filter(|l| !keys.contains(&l.key())).collect()
+}
+
 /// Every creation the file holds; empty with no cache
 /// folder or no file.
 pub(crate) fn list() -> Vec<Listed> {
@@ -1150,9 +1173,77 @@ pub(crate) fn list() -> Vec<Listed> {
     parse(&std::fs::read(dir.join(FILE)).unwrap_or_default()).0
 }
 
+/// Puts `found`, containers from the title's files, into the store where it lacks them (`super::offline`; no title runs). How many.
+pub(super) fn store_containers(found: &[Vec<u8>]) -> io::Result<usize> {
+    let Some(dir) = super::blobs::dir() else { return Ok(0) };
+    let path = dir.join(SHADERS_FILE);
+    let hash = |body: &[u8]| blake3::hash(body).to_hex()[..16].to_owned();
+    let (mut have, whole) = index_file(&path, SHADERS_TAG, |body| Some(blake3::hash(body).to_hex()[..16].to_owned()))?;
+    let new: Vec<&[u8]> = found.iter().map(Vec::as_slice).filter(|body| have.insert(hash(body))).collect();
+    if !new.is_empty() {
+        append(&path, whole, SHADERS_TAG, new.iter().copied())?;
+    }
+    Ok(new.len())
+}
+
+/// The records of `list`, another install's [`FILE`] as it lies on disk, that this install's list lacks.
+fn more_in(list: &[u8]) -> io::Result<(Vec<Vec<u8>>, u64)> {
+    let Some(dir) = super::blobs::dir() else { return Ok((Vec::new(), 0)) };
+    let (mut have, whole) = index_file(&dir.join(FILE), TAG, indexed_key)?;
+    let mut new: Vec<Vec<u8>> = Vec::new();
+    read_records(list, TAG, |body| {
+        let Some(key) = indexed_key(body) else { return false };
+        if have.insert(key) {
+            new.push(body.clone());
+        }
+        true
+    })?;
+    Ok((new, whole))
+}
+
+/// How many creations `list` has that this install's lacks (`super::offline`).
+pub(super) fn count_more_in(list: &[u8]) -> usize {
+    more_in(list).map_or(0, |(new, _)| new.len())
+}
+
+/// Adds them (no title runs). How many.
+pub(super) fn take_list(list: &[u8]) -> io::Result<usize> {
+    let Some(dir) = super::blobs::dir() else { return Ok(0) };
+    let (new, whole) = more_in(list)?;
+    if !new.is_empty() {
+        append(&dir.join(FILE), whole, TAG, new.iter().map(Vec::as_slice))?;
+    }
+    Ok(new.len())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_known_variants_read_whole_and_those_listed_are_left_out() {
+        let (known, whole) = parse(KNOWN_VARIANTS);
+        assert_eq!(whole, KNOWN_VARIANTS.len() as u64);
+        let n = known.len();
+        assert!(n > 600, "{n}");
+        assert!(known.iter().all(|l| !l.shaders.is_empty() && l.state.is_some()));
+        assert_eq!(known.iter().map(Listed::key).collect::<HashSet<_>>().len(), n, "each once");
+        // An install that lists every second one is given the others.
+        let own: Vec<Listed> = parse(KNOWN_VARIANTS).0.into_iter().step_by(2).collect();
+        let have: HashSet<String> = own.iter().map(Listed::key).collect();
+        let rest = not_listed(known, &own);
+        assert_eq!(rest.len(), n - own.len());
+        assert!(rest.iter().all(|l| !have.contains(&l.key())));
+    }
+
+    #[test]
+    fn a_list_from_another_install_reads_whole() {
+        // (No cache folder in a test: nothing is held against it, nothing is written.)
+        let mut have = HashSet::new();
+        let whole = read_records(KNOWN_VARIANTS, TAG, |body| indexed_key(body).is_some_and(|key| have.insert(key))).unwrap();
+        assert_eq!((whole, have.len()), (KNOWN_VARIANTS.len() as u64, parse(KNOWN_VARIANTS).0.len()));
+        assert!(super::super::blobs::dir().is_some() || (count_more_in(KNOWN_VARIANTS), take_list(KNOWN_VARIANTS).unwrap()) == (0, 0));
+    }
 
     #[test]
     fn saving_indexes_the_same_complete_shaders_as_replay() {

@@ -2816,6 +2816,10 @@ pub fn set_host_amd(on: bool) {
 
 /// Whether [`set_host_amd`] said the host GPU is AMD's.
 pub fn host_is_amd() -> bool {
+    #[cfg(test)]
+    if let Some(on) = TEST_HOST_AMD.get() {
+        return on;
+    }
     HOST_IS_AMD.load(std::sync::atomic::Ordering::Relaxed)
 }
 
@@ -2831,6 +2835,140 @@ pub fn set_host_rdna2(on: bool) {
 /// Whether [`set_host_rdna2`] said the host GPU is an RDNA 2 card.
 pub fn host_is_rdna2() -> bool {
     HOST_RDNA2.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// `LARP_AMD_PLAIN_BRANCHES=1` (opt-in): on an AMD host ([`host_is_amd`]), a branch on the
+/// negation of a condition is written as a branch on the condition with its targets exchanged
+/// (`bitcode::opt`): AMD's compiler was seen to get the negated form wrong (a scene without
+/// direct sunlight on an RX 7800 XT). No other host reads it. Read once; part of the
+/// translation cache key when set ([`crate::LATER_SWITCHES`]). After Clancy (GPL-3.0).
+pub fn amd_plain_branches() -> bool {
+    #[cfg(test)]
+    if let Some(on) = TEST_AMD_PLAIN_BRANCHES.get() {
+        return on;
+    }
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("LARP_AMD_PLAIN_BRANCHES").is_ok_and(|v| v.trim() == "1"))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// For tests on this thread: [`amd_plain_branches`] and [`host_is_amd`] as given.
+    pub(super) static TEST_AMD_PLAIN_BRANCHES: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+    pub(super) static TEST_HOST_AMD: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// Programs whose every non-constant heap index is marked non-uniform (`NonUniformResourceIndex`)
+/// in [`super::shader::Shader::heap_handle`], by the 16-hex-digit hash the log names them by.
+///
+/// Why: in these compute programs clancy's own lowering gives the lanes of one wave different
+/// indices (a scalar joined behind a per-lane branch: the slot index in some lanes, 0 in the
+/// others) without the mark, so the index may be read from one lane, ours or the driver's. On
+/// RDNA 2 the wave then samples a slot that holds another kind of view: a page fault outside
+/// every resource. 3e28ebd6128bd351 is the first-cutscene and damage-effect crash (issue #13,
+/// where an RX 6650 XT compiled and ran it marked without the fault; the same program in
+/// testers' Radeon GPU Detective captures).
+///
+/// Off unless `LARP_HEAP_NONUNIFORM` asks (then part of the translation cache key,
+/// [`crate::LATER_SWITCHES`]): `default` marks that one program on [`set_host_rdna2`] AMD
+/// hosts and nothing elsewhere; `on`/`1` the same list on any AMD host; `off`/`0`/`none` none; or
+/// hashes of 16 hex digits (`0x` allowed) separated by commas (`default` among them adds the
+/// host's default). Marking every index of non-pixel programs made amdxc64 crash on an
+/// RX 7800 XT, so it stays a short list. After Clancy (GPL-3.0).
+pub fn heap_nonuniform_programs() -> Vec<u64> {
+    let host = || {
+        if HOST_IS_AMD.load(std::sync::atomic::Ordering::Relaxed)
+            && HOST_RDNA2.load(std::sync::atomic::Ordering::Relaxed)
+        {
+            HEAP_NONUNIFORM_RDNA2.to_vec()
+        } else {
+            Vec::new()
+        }
+    };
+    parse_heap_nonuniform(heap_nonuniform_asked(), host(), HEAP_NONUNIFORM_RDNA2)
+}
+
+/// [`heap_nonuniform_programs`] of the value `value`, with `host` the host's default list and
+/// `forced` the list `on` gives.
+fn parse_heap_nonuniform(value: &str, host: Vec<u64>, forced: &[u64]) -> Vec<u64> {
+    let value = value.trim().to_ascii_lowercase();
+    match value.as_str() {
+        "" | "default" => host,
+        "off" | "0" | "none" | "false" | "no" => Vec::new(),
+        "on" | "1" | "true" | "yes" => forced.to_vec(),
+        list => {
+            let mut programs = Vec::new();
+            let mut understood = false;
+            for token in list.split(',').map(str::trim) {
+                if token == "default" {
+                    programs.extend(host.iter().copied());
+                    understood = true;
+                    continue;
+                }
+                let digits = token.strip_prefix("0x").unwrap_or(token);
+                if digits.len() == 16
+                    && let Ok(h) = u64::from_str_radix(digits, 16) {
+                        programs.push(h);
+                        understood = true;
+                    }
+            }
+            if understood { programs } else { host }
+        }
+    }
+}
+
+#[cfg(test)]
+mod heap_nonuniform_tests {
+    use super::parse_heap_nonuniform as parse;
+    const A: u64 = 0x3e28_ebd6_128b_d351;
+    const B: u64 = 0x3e7c_51f5_a390_d0f0;
+
+    #[test]
+    fn default_and_off() {
+        assert_eq!(parse("", vec![A], &[A]), vec![A]);
+        assert_eq!(parse(" Default ", vec![A], &[A]), vec![A]);
+        assert_eq!(parse("", vec![], &[A]), Vec::<u64>::new());
+        for off in ["off", "0", "NONE", "false", "no"] {
+            assert!(parse(off, vec![A], &[A]).is_empty(), "{off}");
+        }
+        for on in ["on", "1", "TRUE", "yes"] {
+            assert_eq!(parse(on, vec![], &[A]), vec![A], "{on}");
+        }
+    }
+
+    #[test]
+    fn lists_and_junk() {
+        assert_eq!(parse("3e28ebd6128bd351,3e7c51f5a390d0f0", vec![A], &[A]), vec![A, B]);
+        assert_eq!(parse("0x3E7C51F5A390D0F0", vec![A], &[A]), vec![B]);
+        assert_eq!(parse("default, 3e7c51f5a390d0f0", vec![A], &[A]), vec![A, B]);
+        // nothing understood: the host's default stays
+        assert_eq!(parse("compute", vec![A], &[A]), vec![A]);
+        assert_eq!(parse("all", vec![A], &[A]), vec![A]);
+        assert_eq!(parse("3e28ebd6", vec![A], &[A]), vec![A]);
+    }
+}
+
+/// Whether the program being emitted ([`super::by_hash::current_hash`]) is one of
+/// [`heap_nonuniform_programs`].
+pub(super) fn heap_nonuniform_here() -> bool {
+    let hash = super::by_hash::current_hash();
+    if hash == 0 {
+        return false;
+    }
+    // Asked for every heap handle; the cache's key says the switch on an AMD host only.
+    if !host_is_amd() || heap_nonuniform_asked().trim().is_empty() {
+        return false;
+    }
+    heap_nonuniform_programs().contains(&hash)
+}
+
+/// [`heap_nonuniform_programs`]'s default list on RDNA 2 hosts.
+const HEAP_NONUNIFORM_RDNA2: &[u64] = &[0x3e28_ebd6_128b_d351];
+
+/// `LARP_HEAP_NONUNIFORM` as the process started with it (read once: every heap handle asks).
+fn heap_nonuniform_asked() -> &'static str {
+    static ASKED: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    ASKED.get_or_init(|| std::env::var("LARP_HEAP_NONUNIFORM").unwrap_or_default())
 }
 
 /// A switch that is on for AMD hosts and off for others unless `name` says `0` or `1`.

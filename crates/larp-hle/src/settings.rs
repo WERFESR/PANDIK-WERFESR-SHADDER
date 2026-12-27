@@ -22,12 +22,14 @@
 //! at the launch by its environment variable and is in neither the file nor
 //! the menu (`larp_game::settings::Setting::at_launch`).
 
+mod engine;
 mod file;
 mod menu;
+mod tex_upgrades;
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicUsize, Ordering};
 
 use larp_game::hooks::SettingsManager;
 use larp_game::settings::{BLOCK_SIZE, Kind, SETTINGS, ScreenEffect, Setting, Target, When, size, size_of};
@@ -75,6 +77,15 @@ impl Opt {
             .as_ref()
             .map(|e| e.1)
             .or_else(|| self.running.map(|i| self.def.choices[i].value))
+    }
+
+    /// Queues what runs already, for a value of ours that moved under it: false, and nothing queued, when the player gave one.
+    fn asks_again(&mut self) -> bool {
+        if self.written().is_some() {
+            return false;
+        }
+        self.queued.get_or_insert(self.running);
+        true
     }
 
     /// When a change takes effect in this run. One of the layer's own
@@ -398,19 +409,16 @@ fn save(path: &Path, previous: Option<&str>, text: &str) -> std::io::Result<()> 
 }
 
 /// A launcher edit or a temporary sharing violation at startup can make the
-/// in-memory file stale. Apply only the F10 choice to the latest readable text.
-fn save_choice(
-    path: &Path,
-    file: &mut file::File,
-    def: &Setting,
-    value: &str,
-) -> std::io::Result<()> {
+/// in-memory file stale. Apply only the F10 choices to the latest readable text.
+fn save_choices(path: &Path, file: &mut file::File, choices: &[(&Setting, &str)]) -> std::io::Result<()> {
     let previous = read_settings(path)?;
     let mut pending = match &previous {
         Some(text) => file::File::parse(text),
         None => file::File::parse(&file.text()),
     };
-    pending.set(def.key, value, def.page);
+    for (def, value) in choices {
+        pending.set(def.key, value, def.page);
+    }
     save(path, previous.as_deref(), &pending.text())?;
     *file = pending;
     Ok(())
@@ -796,6 +804,76 @@ fn draw_scale_value(opts: &[Opt]) -> Option<f64> {
         .and_then(Opt::written)
 }
 
+/// The title's world level of detail scale (`larp_game::hooks::Hooks::lod_scale`; 0: not known), and the scale it is held at, as an `f32`'s
+/// bits (0: the title's own, left alone).
+static LOD_SCALE_AT: AtomicUsize = AtomicUsize::new(0);
+static LOD_SCALE: AtomicU32 = AtomicU32::new(0);
+/// The scale we last put there, and the title's own it stands for (`f32` bits; 0: none).
+static LOD_SCALE_PUT: AtomicU32 = AtomicU32::new(0);
+static LOD_SCALE_OWN: AtomicU32 = AtomicU32::new(0);
+
+/// The title's world level of detail scale is at `at`, a mapped `f32` of its image: [`hold_lod_scale`] may write it.
+pub fn lod_scale_at(at: usize) {
+    LOD_SCALE_AT.store(at, Ordering::Release);
+}
+
+/// The object detail distance our settings ask for: `lod_scale` where it is written, else the draw distance (the title's own is 1 whatever its
+/// block says, so that is the scale). `None`: the title's own, which 100% is too.
+fn lod_scale_wanted(opts: &[Opt], draw_scale: Option<f64>) -> Option<f64> {
+    let o = opts.iter().find(|o| o.def.key == "lod_scale")?;
+    o.written().filter(|&v| v > 0.0).or(draw_scale.filter(|&s| s != 1.0).map(|s| s.clamp(0.15, 4.0)))
+}
+
+/// What stands in the title's scale: `now` there, ours `put` last, the title's own `own` it stands for and `want` asked for (`f32` bits; 0:
+/// none). The scale to write, and the title's own from here on: ours over the title's, and the title's own once nothing is asked any more.
+fn lod_scale_step(want: u32, now: u32, put: u32, own: u32) -> (Option<u32>, u32) {
+    let own = if now != 0 && now != put { now } else { own };
+    if want != 0 {
+        ((now != want).then_some(want), own)
+    } else {
+        ((put != 0 && now == put && own != 0 && own != now).then_some(own), own)
+    }
+}
+
+/// Puts our object detail distance back where the title has put its own over it: its settings block alone does not keep it (`Hooks::lod_scale`),
+/// so the setting and the draw distance moved the grass and nothing else. Every frame, before the title divides its distances by it. Held as
+/// larp-more-better v0.8.1 does, by way of Tequila (827e1129), GPL-3.0-or-later.
+fn hold_lod_scale() {
+    let (want, put, at) =
+        (LOD_SCALE.load(Ordering::Relaxed), LOD_SCALE_PUT.load(Ordering::Relaxed), LOD_SCALE_AT.load(Ordering::Acquire));
+    if (want == 0 && put == 0) || at == 0 {
+        return;
+    }
+    // SAFETY: the title's own aligned `f32` ([`lod_scale_at`]), which it reads and writes whole.
+    let scale = unsafe { AtomicU32::from_ptr(at as *mut u32) };
+    let now = scale.load(Ordering::Relaxed);
+    let (write, own) = lod_scale_step(want, now, put, LOD_SCALE_OWN.load(Ordering::Relaxed));
+    LOD_SCALE_OWN.store(own, Ordering::Relaxed);
+    if let Some(back) = write {
+        scale.store(back, Ordering::Relaxed);
+        static SAID: AtomicU32 = AtomicU32::new(0);
+        if SAID.fetch_add(1, Ordering::Relaxed) < 8 {
+            tracing::info!(
+                scale = f32::from_bits(back),
+                was = f32::from_bits(now),
+                "settings: the distance at which objects appear is put back over what stood there"
+            );
+        }
+    }
+    LOD_SCALE_PUT.store(want, Ordering::Relaxed);
+}
+
+/// Queues `key` to be given to the title again, a value of ours for it having moved. One the player gave stands, and a change already waiting
+/// carries the new value.
+fn give_again(key: &str) {
+    let mut guard = state();
+    let Some(s) = guard.as_mut() else { return };
+    let Some(o) = s.opts.iter_mut().find(|o| o.def.key == key) else { return };
+    if o.asks_again() {
+        QUEUED.store(true, Ordering::Release);
+    }
+}
+
 /// Scales un-overridden draw-distance fields (`lod_scale`, `grass_lod`,
 /// and inverse `small_cull_threshold` for `< 1.0`) from their captured base `o.title`,
 /// or restores `o.title` when `scale` is `None`.
@@ -873,11 +951,18 @@ pub unsafe fn applying(block: *mut u8) {
         };
         match o.written() {
             None => {
-                if first
+                if (first
                     || o.title.is_none()
-                    || !(draw_scale.is_some() && is_draw_scale_controlled(o.def.key))
+                    || !(draw_scale.is_some() && is_draw_scale_controlled(o.def.key)))
+                    && !tex_upgrades::ours(o.def.key, was, o.title)
                 {
                     o.title = Some(was);
+                }
+                // (One of ours that is not wanted any more goes back to the title's.)
+                let own = o.title.filter(|_| tex_upgrades::ours(o.def.key, was, o.title));
+                if let Some(v) = tex_upgrades::floor(o.def.key, None, o.title).or(own) {
+                    // SAFETY: as above, and writable (the caller).
+                    unsafe { put(block, o.def.target, v) };
                 }
             }
             Some(v) => {
@@ -902,6 +987,8 @@ pub unsafe fn applying(block: *mut u8) {
             }
         }
     }
+    let lod_scale = lod_scale_wanted(&s.opts, draw_scale).map_or(0, |v| (v as f32).to_bits());
+    LOD_SCALE.store(lod_scale, Ordering::Relaxed);
     if let Some(scale) = draw_scale {
         // SAFETY: `block` is writable (`BLOCK_SIZE` bytes) per caller contract.
         unsafe { apply_draw_scale(block, &s.opts, Some(scale)) };
@@ -1108,6 +1195,10 @@ pub unsafe fn updating(manager: usize) {
 /// `manager` must be the title's settings manager, at the entry of its
 /// update's condition.
 pub unsafe fn asking(manager: usize) {
+    hold_lod_scale();
+    if tex_upgrades::turns() {
+        give_again(tex_upgrades::KEY);
+    }
     #[cfg(feature = "diagnostics")]
     count::asked();
     if !QUEUED.load(Ordering::Acquire) {
@@ -1152,7 +1243,7 @@ pub unsafe fn asking(manager: usize) {
                 pick.map_or("default", |i| o.def.choices[i].text)
             ));
         } else if o.def.target.in_block()
-            && let Some(v) = pick.map(|i| o.def.choices[i].value).or(o.title)
+            && let Some(v) = tex_upgrades::floor(o.def.key, o.written(), o.title).or(pick.map(|i| o.def.choices[i].value)).or(o.title)
         {
             // SAFETY: our copy, BLOCK_SIZE bytes.
             unsafe { put(block, o.def.target, v) };
@@ -1214,6 +1305,48 @@ fn thread() -> String {
 mod tests {
     use super::*;
 
+    fn opt(key: &str, wanted: Option<&str>, title: Option<f64>) -> Opt {
+        let def = SETTINGS.iter().find(|d| d.key == key).unwrap();
+        let wanted = wanted.map(|label| def.choices.iter().position(|c| c.text == label).unwrap());
+        Opt { def, wanted, running: wanted, queued: None, title, env: None }
+    }
+
+    #[test]
+    fn the_distance_objects_appear_at_is_the_players_then_the_draw_distances() {
+        let opts = |wanted| [opt("grass_lod", None, Some(1.0)), opt("lod_scale", wanted, Some(1.5))];
+        assert_eq!(lod_scale_wanted(&opts(Some("1.25")), None), Some(1.25));
+        assert_eq!(lod_scale_wanted(&opts(Some("1.25")), Some(0.5)), Some(1.25), "a written one wins");
+        assert_eq!(lod_scale_wanted(&opts(None), Some(0.5)), Some(0.5));
+        assert_eq!((lod_scale_wanted(&opts(None), Some(1.0)), lod_scale_wanted(&opts(None), None)), (None, None), "the title's own");
+        assert_eq!((lod_scale_wanted(&opts(None), Some(0.01)), lod_scale_wanted(&[], Some(0.5))), (Some(0.15), None));
+    }
+
+    #[test]
+    fn the_titles_distance_is_held_and_comes_back_once_nothing_is_asked() {
+        let b = f32::to_bits;
+        // Written over the title's, kept, and written again where the title has put its own back.
+        assert_eq!(lod_scale_step(b(1.5), b(1.0), 0, 0), (Some(b(1.5)), b(1.0)));
+        assert_eq!(lod_scale_step(b(1.5), b(1.5), b(1.5), b(1.0)), (None, b(1.0)));
+        assert_eq!(lod_scale_step(b(1.5), b(1.25), b(1.5), b(1.0)), (Some(b(1.5)), b(1.25)));
+        // (The zero it has while the levels are not started is not its own.)
+        assert_eq!(lod_scale_step(b(1.5), 0, b(1.5), b(1.0)), (Some(b(1.5)), b(1.0)));
+        // Nothing asked any more: the title's own, once, and never over one it chose meanwhile.
+        assert_eq!(lod_scale_step(0, b(1.5), b(1.5), b(1.0)), (Some(b(1.0)), b(1.0)));
+        assert_eq!(lod_scale_step(0, b(1.0), b(1.5), b(1.0)), (None, b(1.0)));
+        assert_eq!(lod_scale_step(0, b(1.0), 0, 0), (None, b(1.0)));
+    }
+
+    #[test]
+    fn the_title_is_given_a_value_again_only_where_the_player_gave_none() {
+        let mut o = opt(tex_upgrades::KEY, None, Some(5.0));
+        assert!(o.asks_again() && o.queued == Some(None));
+        let mut o = opt(tex_upgrades::KEY, Some("20"), Some(5.0));
+        assert!(!o.asks_again() && o.queued.is_none());
+        // One set back to the title's while the old one still runs: that change waits already and carries what is current.
+        let mut o = Opt { queued: Some(None), ..opt(tex_upgrades::KEY, None, Some(5.0)) };
+        assert!(o.asks_again() && o.queued == Some(None));
+    }
+
     #[test]
     fn panel_scale_env_takes_a_percent_or_a_factor_within_bounds() {
         let def = SETTINGS.iter().find(|d| d.target == Target::PanelScale).unwrap();
@@ -1264,12 +1397,10 @@ mod tests {
             assert!(input(action, true));
             input(0, false);
         };
-        let row = SETTINGS.iter()
-            .filter(|s| s.page == larp_game::settings::Page::Picture && !s.at_launch() && !s.ini_only())
-            .position(|s| s.target == Target::PanelScale)
-            .unwrap();
         press(TOGGLE);
-        for _ in 0..row {
+        press(NEXT_PAGE);
+        // (The page's lines above it: the camera's two, the city's two and the language.)
+        for _ in 0..5 {
             press(DOWN);
         }
         if case == "50" {
@@ -1439,7 +1570,7 @@ mod tests {
         let mut parsed = file::File::parse("");
         for bytes in [b"\xff\xfeh\0d\0r\0".as_slice(), b"h\0d\0r\0", b"; \xe9"] {
             fs::write(&path, bytes).unwrap();
-            assert!(save_choice(&path, &mut parsed, def, "85").is_err());
+            assert!(save_choices(&path, &mut parsed, &[(def, "85")]).is_err());
             assert_eq!(fs::read(&path).unwrap(), bytes);
         }
 
@@ -1449,11 +1580,11 @@ mod tests {
         {
             use std::os::windows::fs::OpenOptionsExt;
             let lock = fs::OpenOptions::new().read(true).share_mode(0).open(&path).unwrap();
-            assert!(save_choice(&path, &mut parsed, def, "85").is_err());
+            assert!(save_choices(&path, &mut parsed, &[(def, "85")]).is_err());
             drop(lock);
             assert_eq!(fs::read_to_string(&path).unwrap(), actual);
         }
-        save_choice(&path, &mut parsed, def, "85").unwrap();
+        save_choices(&path, &mut parsed, &[(def, "85")]).unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), actual.replace("80", "85"));
         assert!(save(&path, Some(actual), "stale").is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), actual.replace("80", "85"));
@@ -1488,15 +1619,13 @@ mod tests {
         };
         press(TOGGLE);
         press(CONFIRM);
-        press(RIGHT);
-        press(CONFIRM);
         assert!(larp_gpu::rr::asked());
         assert_eq!(state().as_ref().unwrap().opts[0].running, on);
         assert!(std::fs::read_to_string(&path).unwrap().contains("ray_reconstruction = on"));
 
-        press(CONFIRM);
+        press(RIGHT);
+        assert!(larp_gpu::rr::asked());
         press(LEFT);
-        press(CONFIRM);
         assert!(!larp_gpu::rr::asked());
         assert_eq!(state().as_ref().unwrap().opts[0].running, off);
         assert!(std::fs::read_to_string(&path).unwrap().contains("ray_reconstruction = off"));

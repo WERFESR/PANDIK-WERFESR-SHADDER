@@ -407,7 +407,7 @@ impl Pending {
     }
 
     fn should_preload_keep(&self) -> bool {
-        if self.computes() {
+        if self.computes() || super::offline::on() {
             return false;
         }
         let tier = self.preload_tier();
@@ -458,7 +458,9 @@ impl Pending {
         // mid-gameplay draw-thread stalls.
         let keep_preload = self.should_preload_keep();
         let is_compute = self.computes();
-        let warming = !is_compute && !keep_preload && self.asked.load(Ordering::Relaxed) == u64::MAX;
+        // (Without the title there is nothing to keep a compute pipeline for either.)
+        let warming =
+            (!is_compute || super::offline::on()) && !keep_preload && self.asked.load(Ordering::Relaxed) == u64::MAX;
         let expected = if warming { super::manifest::expected(&self.key) } else { None };
         let decision = super::manifest::warm_decision(
             super::manifest::mode(),
@@ -479,8 +481,8 @@ impl Pending {
                     }
                     _ => true,
                 };
-                // Only graphics and mesh pipelines can ever use a manifest entry.
-                if !is_compute && (made.is_some() || passed) {
+                // (A compute pipeline's is only read without the title, `super::offline`.)
+                if made.is_some() || passed {
                     super::manifest::note(&self.key, name, super::samplers::take_run_own());
                 } else if !checked {
                     super::manifest::forget(&self.key);
@@ -509,7 +511,10 @@ impl Pending {
             notify_done();
             return;
         };
-        let compute = made.is_some() && is_compute;
+        if made.is_none() {
+            REFUSED.fetch_add(1, Ordering::Relaxed);
+        }
+        let compute = made.is_some() && is_compute && !super::offline::on();
         let keep = made.is_none() || compute || keep_preload || {
             let _queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
             let asked = self.asked.load(Ordering::Relaxed) != u64::MAX;
@@ -572,6 +577,7 @@ impl Pending {
         // a terminal result for this PSO only. Preserve any existing answer.
         if let Err(panic) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| make(self))) {
             let _ = self.made.set(None);
+            REFUSED.fetch_add(1, Ordering::Relaxed);
             std::sync::atomic::fence(Ordering::SeqCst);
             notify_done();
 
@@ -1465,62 +1471,98 @@ pub(crate) fn created(p: Pending) -> Arc<Pending> {
 /// variant drew to the two six-target sets, which 6,924 of the listed
 /// creations do.
 fn listed() {
+    listed_only();
+    progress();
+}
+
+/// What [`each_listed`] went through.
+#[derive(Default)]
+struct Went {
+    own: usize,
+    known: u64,
+    target_sets: usize,
+    without_shader: u64,
+}
+
+/// Every pipeline the list names whose shaders are stored, with its quad mask variant where [`listed`] says it has one: `f` is
+/// given each, and whether an earlier run drew with it. How many there were in all, and how many lack a shader.
+pub(super) fn each_listed(mut f: impl FnMut(&Arc<Pending>, bool)) -> (u64, u64) {
+    let mut all = 0;
+    let went = go_through(|p, drawn, _| {
+        all += 1;
+        f(&p, drawn);
+    });
+    (all, went.without_shader)
+}
+
+fn go_through(mut f: impl FnMut(Arc<Pending>, bool, bool)) -> Went {
+    let mut list = super::created::list();
+    let own = list.len();
+    list.extend(super::created::known_variants(&list));
+    let mut containers = super::created::containers();
+    let with_variant = super::created::quads();
+    let drawn_keys = prior_draws();
+    let target_sets: HashSet<String> = if with_variant.is_empty() {
+        HashSet::new()
+    } else {
+        list.iter()
+            .filter(|listed| with_variant.contains(&listed.key()))
+            .filter_map(|listed| Some(listed.graphics()?.target_set()))
+            .collect()
+    };
+    let mut went = Went { own, target_sets: target_sets.len(), ..Went::default() };
+    for (i, listed) in list.iter().enumerate() {
+        let shaders: Option<Vec<Arc<Shader>>> = listed
+            .shaders
+            .iter()
+            .map(|(stage, hash)| containers.get_mut(hash).map(|stored| stored.resolve(stage)))
+            .collect();
+        let Some(shaders) = shaders else {
+            went.without_shader += u64::from(i < own);
+            continue;
+        };
+        went.known += u64::from(i >= own);
+        let graphics = listed.graphics();
+        let variant = !target_sets.is_empty()
+            && graphics.as_ref().is_some_and(|g| target_sets.contains(&g.target_set()));
+        let p = shared(Pending::new(shaders, graphics));
+        let q = variant.then(|| shared(Pending::quad_of(&p)));
+        let drawn = drawn_keys.contains(p.key());
+        f(p, drawn, false);
+        if let Some(q) = q {
+            let drawn = drawn_keys.contains(q.key());
+            f(q, drawn, true);
+        }
+    }
+    went
+}
+
+/// [`listed`] without the count on the picture.
+pub(super) fn listed_only() {
     set_worker_phase(&HOLD, true);
     let spawned = std::thread::Builder::new().name("larp-pipelines-listed".into()).spawn(|| {
         let began = Instant::now();
         // Before any listed pipeline is queued: those it names with a blob on
         // disk are passed over undescribed (`Pending::make`).
         super::manifest::load();
-        let list = super::created::list();
-        let mut containers = super::created::containers();
-        let with_variant = super::created::quads();
-        let drawn_keys = prior_draws();
-        let target_sets: HashSet<String> = if with_variant.is_empty() {
-            HashSet::new()
-        } else {
-            list.iter()
-                .filter(|listed| with_variant.contains(&listed.key()))
-                .filter_map(|listed| Some(listed.graphics()?.target_set()))
-                .collect()
-        };
-        let [mut queued, mut variants, mut without_shader, mut drawn_marked] = [0u64; 4];
-        for listed in &list {
-            let shaders: Option<Vec<Arc<Shader>>> = listed
-                .shaders
-                .iter()
-                .map(|(stage, hash)| containers.get_mut(hash).map(|stored| stored.resolve(stage)))
-                .collect();
-            let Some(shaders) = shaders else {
-                without_shader += 1;
-                continue;
-            };
-            let graphics = listed.graphics();
-            let variant = !target_sets.is_empty()
-                && graphics.as_ref().is_some_and(|g| target_sets.contains(&g.target_set()));
-            let p = shared(Pending::new(shaders, graphics));
-            if drawn_keys.contains(p.key()) {
+        super::offline::before_the_start();
+        let [mut queued, mut variants, mut drawn_marked] = [0u64; 3];
+        let went = go_through(|p, drawn, variant| {
+            if drawn {
                 p.mark_preload_drawn();
                 drawn_marked += 1;
             }
             queue(&p);
-            queued += 1;
-            if variant {
-                let q = shared(Pending::quad_of(&p));
-                if drawn_keys.contains(q.key()) {
-                    q.mark_preload_drawn();
-                    drawn_marked += 1;
-                }
-                queue(&q);
-                variants += 1;
-            }
-        }
+            *(if variant { &mut variants } else { &mut queued }) += 1;
+        });
         tracing::info!(
-            listed = list.len(),
+            listed = went.own,
+            known_variants = went.known,
             queued,
             quad_mask_variants = variants,
             drawn_preloads = drawn_marked,
-            their_target_sets = target_sets.len(),
-            without_a_stored_shader = without_shader,
+            their_target_sets = went.target_sets,
+            without_a_stored_shader = went.without_shader,
             ms = began.elapsed().as_millis() as u64,
             "pipelines: those of the title's creations in earlier runs are queued"
         );
@@ -1530,7 +1572,36 @@ fn listed() {
         tracing::warn!(error = %e, "pipelines: no thread to queue the listed ones");
         LISTED_QUEUED.store(true, Ordering::Relaxed);
     }
-    progress();
+}
+
+/// Pipelines the host would not make.
+static REFUSED: AtomicU64 = AtomicU64::new(0);
+
+pub(super) fn refused() -> u64 {
+    REFUSED.load(Ordering::Relaxed)
+}
+
+/// Pipelines made, those and what is queued, and whether all that is listed is queued.
+pub(super) fn so_far() -> (u64, u64, bool) {
+    // (The queued first: one that is made meanwhile counts twice rather than not at all.)
+    let queued = LISTED_QUEUED.load(Ordering::Relaxed);
+    let waiting = WAITING.load(Ordering::Relaxed);
+    let made = FINISHED.load(Ordering::Relaxed);
+    (made, made + waiting, queued)
+}
+
+/// Whether a worker is at a pipeline.
+pub(super) fn making() -> bool {
+    BUSY.load(Ordering::Relaxed) > 0
+}
+
+/// Lets go of all that is queued; what is being made is ended (without the title, `super::offline`).
+pub(super) fn stop_making() {
+    let mut queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
+    let queue = &mut *queue;
+    for some in [&mut queue.compute_queued, &mut queue.preload_drawn, &mut queue.preload_shadows, &mut queue.preload_other, &mut queue.queued] {
+        some.clear();
+    }
 }
 
 /// Whether [`listed`] has queued all it had.
@@ -1636,6 +1707,7 @@ fn progress() {
                 let since = *empty_since.get_or_insert_with(Instant::now);
                 if hold && LISTED_QUEUED.load(Ordering::Relaxed) && since.elapsed() >= HOLD_EMPTY {
                     end_startup();
+                    super::offline::at_the_end_of_the_start(refused());
                     sync_driver_compiler_priority(false);
                     tracing::info!(
                         made,
@@ -1669,7 +1741,7 @@ fn progress() {
                 let elapsed_s = start.elapsed().as_secs();
                 if shown != Some((made, of, elapsed_s)) {
                     shown = Some((made, of, elapsed_s));
-                    crate::overlay::show_at_top(progress_panel(made, of, elapsed_s));
+                    crate::overlay::show_at_top(crate::overlay::figures::Progress { made, of, seconds: Some(elapsed_s) });
                 }
             } else if shown.take().is_some() {
                 batch_started = None;
@@ -1680,50 +1752,6 @@ fn progress() {
     if let Err(e) = spawned {
         tracing::warn!(error = %e, "pipelines: no thread for their progress, the title is not held at its menu");
         end_startup();
-    }
-}
-
-/// The WERFESR pipeline compilation banner: header, percentage, count, elapsed, and neon bar.
-fn progress_panel(made: u64, of: u64, elapsed_s: u64) -> crate::overlay::Panel {
-    use crate::overlay::{Band, Panel, Row, Span, Tone};
-    const COLUMNS: u16 = 46;
-    let pct = if of == 0 { 100 } else { (made.saturating_mul(100) / of).min(100) };
-    let pct_text = format!("{pct}%");
-    let count = format!("{made} / {of}");
-    let elapsed = format!("Elapsed {:02}:{:02}", elapsed_s / 60, elapsed_s % 60);
-    let filled = if of == 0 { u16::MAX } else { (made * u64::from(u16::MAX) / of) as u16 };
-    Panel {
-        columns: COLUMNS,
-        rows: vec![
-            Row {
-                band: Band::Title,
-                spans: vec![
-                    Span { column: 2, text: "WERFESR".into(), tone: Tone::Heading },
-                    Span { column: 10, text: "".into(), tone: Tone::Rgb([0x2E, 0x93, 0xFF]) },
-                    Span { column: 16, text: "Compiling Pipelines".into(), tone: Tone::Text },
-                    Span {
-                        column: COLUMNS.saturating_sub(pct_text.len() as u16 + 1),
-                        text: pct_text,
-                        tone: Tone::Value,
-                    },
-                ],
-            },
-            Row {
-                band: Band::Meter { parts: vec![(filled, crate::overlay::accent_rgb())], mark: None, thick: 5 },
-                spans: Vec::new(),
-            },
-            Row {
-                band: Band::Plain,
-                spans: vec![
-                    Span { column: 1, text: count, tone: Tone::Text },
-                    Span {
-                        column: COLUMNS.saturating_sub(elapsed.len() as u16 + 1),
-                        text: elapsed,
-                        tone: Tone::Dim,
-                    },
-                ],
-            },
-        ],
     }
 }
 

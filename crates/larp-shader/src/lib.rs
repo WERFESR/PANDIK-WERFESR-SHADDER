@@ -116,3 +116,8 @@ pub const SWITCHES: &[&str] = &[
     "LARP_SHADER_LOOP_LIMIT",
     "LARP_SHADER_OPT",
 ];
+
+/// Switches a translation reads on an AMD host only, that came after a released version: in the
+/// cache's key only there and only when set, so that every other run keeps the key, and the
+/// translations, it had.
+pub const LATER_SWITCHES: &[&str] = &["LARP_AMD_PLAIN_BRANCHES", "LARP_HEAP_NONUNIFORM"];

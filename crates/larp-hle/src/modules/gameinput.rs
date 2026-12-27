@@ -432,6 +432,8 @@ fn menu_input(pad: PadState, mut keys: Vec<KeyState>) -> (PadState, Vec<KeyState
             (RIGHT, crate::werfesr::menu::PAD_RIGHT),
             (A, crate::werfesr::menu::PAD_A),
             (B, crate::werfesr::menu::PAD_B),
+            (LEFT_SHOULDER, crate::werfesr::menu::PAD_PREVIOUS),
+            (RIGHT_SHOULDER, crate::werfesr::menu::PAD_NEXT),
         ] {
             if pad.buttons & bit != 0 {
                 menu_pad |= to;

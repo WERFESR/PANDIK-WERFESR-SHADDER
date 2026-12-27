@@ -922,7 +922,9 @@ fn worker_threads(
 
 mod discovery;
 mod prepare;
+mod ready;
 pub use prepare::{PrepareMode, prepare_shaders};
+pub use ready::{Shaders, shaders};
 
 fn input_files(paths: &[PathBuf]) -> impl Iterator<Item = walkdir::DirEntry> {
     paths.iter().flat_map(walkdir::WalkDir::new).filter_map(Result::ok).filter(|entry| {

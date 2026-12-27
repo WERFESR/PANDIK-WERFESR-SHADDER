@@ -1240,6 +1240,9 @@ pub struct Hooks {
     /// `stream_band`).
     pub stream_band: Option<Function>,
     pub settings: Option<SettingsManager>,
+    /// Offset in the image of the world's level of detail scale (an `f32`), by which the title divides its distances. It puts 1 there as its
+    /// levels of detail start and 0 as the subsystem is made, whatever its settings block says (from larp-more-better v0.8.1, GPL-3.0-or-later).
+    pub lod_scale: Option<usize>,
     pub copy_back: Option<CopyBack>,
     pub mip_counts: Option<MipCounts>,
     pub video_planes: Option<VideoPlanes>,
@@ -1718,6 +1721,7 @@ const HOOKS: &[Hooks] = &[Hooks {
     // test r8d, r8d; jz short (compared only: the function is replaced, not
     // run).
     stream_band: Some(Function { rva: 0x4F5_0520, entry: &[0x45, 0x85, 0xC0, 0x74, 0x2C], rip_relative: &[] }),
+    lod_scale: Some(0x0A15_E200),
     settings: Some(SettingsManager {
         apply: Function {
             rva: 0x1D7_0C40,
@@ -2196,6 +2200,8 @@ const HOOKS: &[Hooks] = &[Hooks {
             rip_relative: &[3],
         },
         record32_pool_index: 9,
+        record48_taken: Function { rva: 0x4F3_FC06, entry: &[0x89, 0x06, 0x48, 0x89, 0xF8], rip_relative: &[] },
+        record48_none: 0x6BA_7C30,
     }),
     pool_full: Some(PoolFull {
         take: Function {
@@ -2242,6 +2248,11 @@ pub struct RecordPools {
     pub record48_count_offset: usize,
     pub gpupool_count_lookup: Function,
     pub record32_pool_index: u32,
+    /// `mov [rsi], eax; mov rax, rdi` in the 48-byte pool's allocator: the caller gets the record's index (eax) and the
+    /// record (rdi). With no record left rdi is null here and is written to next (`apps/larp/src/poolend.rs`).
+    pub record48_taken: Function,
+    /// The index (`u32`) of the 48-byte record that stands for none, never given back.
+    pub record48_none: usize,
 }
 
 /// A title pool whose take traps (`int3`) when its free list is empty or unbacked

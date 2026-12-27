@@ -49,6 +49,7 @@ use std::time::{Duration, Instant};
 use crate::hostmem::Pool;
 
 pub(crate) mod placeline;
+pub(crate) mod reserve;
 
 /// What may be done with a pool's memory when the use nears the target
 /// (module comment), in the order it is done.
@@ -105,6 +106,11 @@ pub fn ask(budget: Option<u64>) {
     if let Some(b) = budget {
         tracing::info!("card memory: budget {} MB (--card-budget); the lower of it and the system's holds", b >> 20);
     }
+}
+
+/// The budget the launch asked for ([`ask`]), in bytes; 0: none.
+pub(crate) fn asked_budget() -> u64 {
+    ASKED.load(Relaxed)
 }
 
 /// The card's memory as the layer goes by it, in bytes.
@@ -215,6 +221,19 @@ pub(crate) fn fresh_figures() -> Option<Figures> {
 /// system reports no figures.
 pub(crate) fn figures() -> Option<Figures> {
     look().0
+}
+
+/// Whether finer texture levels come faster than the title's console would have them (`LARP_FAST_TEXTURES=1`): the title's cap on them follows
+/// the frames and the card's memory (`larp_hle` `settings/tex_upgrades.rs`), what they upload is spread over the frames (`crate::mips`, `pace`),
+/// and the reads behind them keep the title's order (`larp_hle` `modules/dstorage.rs`).
+pub fn fast_textures() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("LARP_FAST_TEXTURES").is_ok_and(|v| matches!(v.trim(), "1" | "on" | "true" | "yes")))
+}
+
+/// The card's memory in use and what may be, in bytes, and whether it is short now. `None`: the system reports no figures.
+pub fn room() -> Option<(u64, u64, bool)> {
+    figures().filter(|f| f.budget != 0).map(|f| (f.used, f.target(), pressure_level() != 0 || f.over_budget()))
 }
 
 /// The texture detail the player asked for (`larp_game` `settings.rs`

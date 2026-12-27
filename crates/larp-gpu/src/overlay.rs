@@ -15,8 +15,11 @@
 //! on the recording threads. The performance panel is rasterized and
 //! uploaded by its own worker, so a present only records the copy.
 
+pub mod cam;
+mod cam_gpu;
+pub mod cam_stage;
 mod font;
-pub mod modern;
+pub mod figures;
 pub mod perf;
 
 use std::sync::{Mutex, OnceLock};
@@ -92,152 +95,33 @@ pub struct Panel {
     pub rows: Vec<Row>,
 }
 
-/// A place a panel is drawn at, each with a panel of its own: the middle
-/// of the output (the menu's, [`show`]), its top left corner
-/// ([`show_in_corner`]) and the middle of its top ([`show_at_top`]).
+/// A place a panel is drawn at, each with a panel of its own: the output's top left corner ([`show_in_corner`]) and the middle of its top
+/// ([`show_at_top`]). The menus in the middle are glass ([`cam_stage`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Place {
-    Middle = 0,
-    Corner = 1,
-    Top = 2,
+    Corner = 0,
+    Top = 1,
 }
 
-const PLACES: [Place; 3] = [Place::Middle, Place::Corner, Place::Top];
+const PLACES: [Place; 2] = [Place::Corner, Place::Top];
 
 #[derive(Clone)]
 enum SlotContent {
     Grid(Panel),
-    ModernHud(modern::HudView),
-    ModernMenu(modern::MenuView),
+    Figures(figures::HudView),
+    Progress(figures::Progress),
 }
 
 /// A place's panel: whether it shows, and the panel with its number (one
 /// more at each show, over all places).
 struct Slot {
     shown: AtomicBool,
+    /// How often it came up: it does so anew each time.
+    opened: AtomicU64,
     panel: Mutex<Option<(u64, SlotContent)>>,
 }
 
-static SLOTS: [Slot; 3] = [const { Slot { shown: AtomicBool::new(false), panel: Mutex::new(None) } }; 3];
-/// Latest rendered modern menu geometry for mouse slider hit-testing:
-/// `(output_w, output_h, menu_w, menu_h, slider_x0, slider_y0, slider_x1, slider_y1)`.
-static MODERN_SLIDER: Mutex<Option<(u32, u32, u32, u32, u32, u32, u32, u32)>> = Mutex::new(None);
-/// Latest rendered modern menu header buttons (`Restart`, `Exit`) for mouse click hit-testing:
-/// `(output_w, output_h, menu_w, menu_h, restart_rect, exit_rect)`.
-static MODERN_HEADER_BTNS: Mutex<Option<(u32, u32, u32, u32, (u32, u32, u32, u32), (u32, u32, u32, u32))>> =
-    Mutex::new(None);
-
-/// The modern menu as last drawn, for the mouse: the output's size, the picture's, and where its parts are.
-static MODERN_MENU: Mutex<Option<((u32, u32), (u32, u32), modern::MenuLayout)>> = Mutex::new(None);
-/// The output a grid panel was last drawn in the middle of: width << 32 | height.
-static GRID_OUTPUT: AtomicU64 = AtomicU64::new(0);
-
-/// A part of a row of the F10 menu.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum MenuPart {
-    Label,
-    /// The `<` before the value.
-    Previous,
-    Value,
-    /// The `>` after it.
-    Next,
-    /// When it takes effect, or the slider's reset.
-    Badge,
-}
-
-/// What of the F10 menu is at a point.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum MenuHit {
-    /// A page's tab, in the header or at the side.
-    Page(usize),
-    /// "F10 Close".
-    Close,
-    /// A row shown (0 the topmost) and the part of it.
-    Row(usize, MenuPart),
-    /// The scroll bar.
-    Bar,
-}
-
-/// `cursor` (0 to 1 over the client area) in the pixels of the F10 menu's picture, and its layout.
-fn on_menu([u, v]: [f32; 2]) -> Option<(f32, f32, modern::MenuLayout)> {
-    let (out, picture, layout) = (*MODERN_MENU.lock().unwrap_or_else(|e| e.into_inner()))?;
-    let local = |c: f32, out: u32, own: u32| c * out as f32 - (out.saturating_sub(own) / 2) as f32;
-    Some((local(u, out.0, picture.0), local(v, out.1, picture.1), layout))
-}
-
-/// What of the F10 menu is under `cursor` (0 to 1 over the client area).
-pub fn menu_hit(cursor: [f32; 2]) -> Option<MenuHit> {
-    let (x, y, layout) = on_menu(cursor)?;
-    layout.hit(x, y)
-}
-
-/// How far down the F10 menu's scroll bar `cursor` is, 0 to 1, also from beside or past it (a drag).
-pub fn menu_bar_at(cursor: [f32; 2]) -> Option<f32> {
-    let (_, y, layout) = on_menu(cursor)?;
-    Some(layout.bar_at(y))
-}
-
-/// The row and column of the grid panel in the middle (the WERFESR MENU HUB) under `cursor`.
-pub fn grid_hit(cursor: [f32; 2]) -> Option<(usize, u16)> {
-    let slot = &SLOTS[Place::Middle as usize];
-    let output = GRID_OUTPUT.load(Ordering::Relaxed);
-    if output == 0 || !slot.shown.load(Ordering::Acquire) {
-        return None;
-    }
-    match &slot.panel.lock().unwrap_or_else(|e| e.into_inner()).as_ref()?.1 {
-        SlotContent::Grid(panel) => grid_cell(panel, ((output >> 32) as u32, output as u32), cursor),
-        _ => None,
-    }
-}
-
-fn grid_cell(panel: &Panel, (width, height): (u32, u32), [u, v]: [f32; 2]) -> Option<(usize, u16)> {
-    let s = scale(panel, width, height);
-    if s == 0 {
-        return None;
-    }
-    let look = Look::menu(s);
-    let (w, h) = size(panel, &look);
-    let local = |c: f32, out: u32, own: u32| (c * out as f32 - ((out - own * s) / 2) as f32) / s as f32;
-    let column = (local(u, width, w) - look.margin as f32) / CELL_W as f32;
-    if !(0.0..f32::from(panel.columns)).contains(&column) {
-        return None;
-    }
-    let y = local(v, height, h);
-    let mut at = top(panel, &look) as f32;
-    for (i, row) in panel.rows.iter().enumerate() {
-        let bottom = at + row_height(&row.band, &look) as f32;
-        if (at..bottom).contains(&y) {
-            return Some((i, column as u16));
-        }
-        at = bottom;
-    }
-    None
-}
-
-/// Header bar quick action clicked in the F10 modern settings menu.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum HeaderAction {
-    Restart,
-    Exit,
-}
-
-/// Hit-tests normalized window coordinates `cursor` (`0..1`) against the F10 header bar's
-/// `Restart` and `Exit` buttons.
-pub fn header_button_hit(_output: (u32, u32), [u, v]: [f32; 2]) -> Option<HeaderAction> {
-    let (ow, oh, mw, mh, r, e) = (*MODERN_HEADER_BTNS.lock().unwrap_or_else(|err| err.into_inner()))?;
-    let mx = u * ow as f32 - ((ow.saturating_sub(mw)) / 2) as f32;
-    let my = v * oh as f32 - ((oh.saturating_sub(mh)) / 2) as f32;
-    let inside = |(x0, y0, x1, y1): (u32, u32, u32, u32)| {
-        mx >= x0 as f32 && mx <= x1 as f32 && my >= y0 as f32 && my <= y1 as f32
-    };
-    if inside(r) {
-        Some(HeaderAction::Restart)
-    } else if inside(e) {
-        Some(HeaderAction::Exit)
-    } else {
-        None
-    }
-}
+static SLOTS: [Slot; 2] = [const { Slot { shown: AtomicBool::new(false), opened: AtomicU64::new(0), panel: Mutex::new(None) } }; 2];
 /// Whether any panel shows: the one thing the present reads while none does.
 static SHOWN: AtomicBool = AtomicBool::new(false);
 /// Held while a place's flag and [`SHOWN`] change together, so that one
@@ -255,35 +139,16 @@ fn put(place: Place, content: SlotContent) {
 fn mark_shown(place: Place) {
     let slot = &SLOTS[place as usize];
     let _changing = CHANGING.lock().unwrap_or_else(|e| e.into_inner());
-    slot.shown.store(true, Ordering::Release);
+    if !slot.shown.swap(true, Ordering::AcqRel) {
+        slot.opened.fetch_add(1, Ordering::AcqRel);
+    }
     SHOWN.store(true, Ordering::Release);
 }
 
 fn take_away(place: Place) {
     let _changing = CHANGING.lock().unwrap_or_else(|e| e.into_inner());
     SLOTS[place as usize].shown.store(false, Ordering::Release);
-    if place == Place::Middle {
-        *MODERN_SLIDER.lock().unwrap_or_else(|e| e.into_inner()) = None;
-        *MODERN_HEADER_BTNS.lock().unwrap_or_else(|e| e.into_inner()) = None;
-        *MODERN_MENU.lock().unwrap_or_else(|e| e.into_inner()) = None;
-    }
     SHOWN.store(SLOTS.iter().any(|s| s.shown.load(Ordering::Acquire)), Ordering::Release);
-}
-
-/// Shows `panel` in the middle from the next present on, in place of the
-/// one shown there.
-pub fn show(panel: Panel) {
-    put(Place::Middle, SlotContent::Grid(panel));
-}
-
-/// Shows the modern glassmorphic F10 settings menu in the middle of the frame.
-pub fn show_modern_menu(menu: modern::MenuView) {
-    put(Place::Middle, SlotContent::ModernMenu(menu));
-}
-
-/// Shows no panel in the middle from the next present on.
-pub fn hide() {
-    take_away(Place::Middle);
 }
 
 /// Shows `panel` in the top left corner from the next present on, in place
@@ -293,9 +158,9 @@ pub(crate) fn show_in_corner(panel: Panel) {
     put(Place::Corner, SlotContent::Grid(panel));
 }
 
-/// Shows the modern glassmorphic F9 performance HUD in the top-left corner.
-pub(crate) fn show_modern_hud(hud: modern::HudView) {
-    put(Place::Corner, SlotContent::ModernHud(hud));
+/// Shows the figures (F9) in the top left corner.
+pub(crate) fn show_figures(hud: figures::HudView) {
+    put(Place::Corner, SlotContent::Figures(hud));
 }
 
 /// Shows no panel in the corner from the next present on.
@@ -317,10 +182,9 @@ pub fn panel_scale() -> u32 {
     PANEL_PERCENT.load(Ordering::Relaxed)
 }
 
-/// Shows `panel` in the middle of the top from the next present on, in
-/// place of the one shown there.
-pub(crate) fn show_at_top(panel: Panel) {
-    put(Place::Top, SlotContent::Grid(panel));
+/// Shows how far the shaders are in the middle of the top from the next present on.
+pub(crate) fn show_at_top(progress: figures::Progress) {
+    put(Place::Top, SlotContent::Progress(progress));
 }
 
 /// Shows no panel at the top from the next present on.
@@ -330,18 +194,16 @@ pub(crate) fn hide_top() {
 
 /// Whether a panel is to be drawn.
 pub(crate) fn shown() -> bool {
-    SHOWN.load(Ordering::Acquire)
+    SHOWN.load(Ordering::Acquire) || cam_stage::shown()
 }
 
 /// A cell of the grid before scaling: the smoothed glyph (10 x 18) and a
 /// pixel of space on either side and below it.
 const CELL_W: u32 = 12;
 const GLYPH_H: u32 = 18;
-/// Rows' heights before scaling, and the panel's margin.
-const ROW_H: u32 = 26;
+/// Rows' heights before scaling.
 const TITLE_H: u32 = 34;
 const RULE_H: u32 = 12;
-const MARGIN: u32 = 20;
 
 /// How a panel is drawn: the scale of its pixels, and its spacing before
 /// scaling.
@@ -358,11 +220,6 @@ struct Look {
 }
 
 impl Look {
-    /// The settings menu's, at a whole scale.
-    fn menu(scale: u32) -> Look {
-        Look { scale: scale as f32, margin: MARGIN, row: ROW_H, border: true }
-    }
-
     /// The corner and top banner panels: closer set, with a crisp launcher card border.
     fn corner(scale: f32) -> Look {
         Look { scale, margin: 12, row: 22, border: true }
@@ -588,10 +445,6 @@ fn palette() -> &'static OverlayPalette {
     })
 }
 
-pub(crate) fn accent_rgb() -> [u8; 3] {
-    palette().accent
-}
-
 pub(crate) fn ok_rgb() -> [u8; 3] {
     palette().ok
 }
@@ -643,67 +496,6 @@ fn size(panel: &Panel, look: &Look) -> (u32, u32) {
     let width = 2 * look.margin + u32::from(panel.columns) * CELL_W;
     let height = top(panel, look) + look.margin + panel.rows.iter().map(|r| row_height(&r.band, look)).sum::<u32>();
     (width, height)
-}
-
-/// The largest whole scale at which the menu's panel fits the output, from
-/// one for each 1080 rows of it; 0 if it does not fit at 1.
-fn scale(panel: &Panel, width: u32, height: u32) -> u32 {
-    let (w, h) = size(panel, &Look::menu(1));
-    let mut s = (height / 1080).max(1);
-    while s > 0 && (w * s > width || h * s > height) {
-        s -= 1;
-    }
-    s
-}
-
-/// The pointer's fractional column on the settings slider row. During a
-/// drag keep tracking horizontally even if the pointer leaves the row.
-/// The cursor is normalized to the client area, which may stretch the output.
-pub fn menu_slider_column(output: (u32, u32), cursor: [f32; 2], dragging: bool) -> Option<f32> {
-    let slot = &SLOTS[Place::Middle as usize];
-    if !slot.shown.load(Ordering::Acquire) {
-        return None;
-    }
-    if let Some((ow, oh, mw, mh, sx0, sy0, sx1, sy1)) = *MODERN_SLIDER.lock().unwrap_or_else(|e| e.into_inner()) {
-        if ow == output.0 && oh == output.1 && sx1 > sx0 {
-            let px = cursor[0] * ow as f32 - ((ow.saturating_sub(mw)) / 2) as f32;
-            let py = cursor[1] * oh as f32 - ((oh.saturating_sub(mh)) / 2) as f32;
-            // Beside the track (the label, the reset) nothing is dragged; a knob at its end is still reached.
-            let reach = (sy1 - sy0) as f32 / 2.0;
-            let on_track = (sx0 as f32 - reach..=sx1 as f32 + reach).contains(&px);
-            if dragging || (on_track && py >= sy0 as f32 && py <= sy1 as f32) {
-                let norm = ((px - sx0 as f32) / (sx1 - sx0) as f32).clamp(0.0, 1.0);
-                // Map normalized [0..1] back onto menu.rs's FOV slider column span (32..51).
-                return Some(32.0 + norm * (51.0 - 32.0));
-            }
-        }
-        return None;
-    }
-    let guard = slot.panel.lock().unwrap_or_else(|e| e.into_inner());
-    match &guard.as_ref()?.1 {
-        SlotContent::Grid(panel) => slider_column(panel, output, cursor, dragging),
-        _ => None,
-    }
-}
-
-fn slider_column(panel: &Panel, (width, height): (u32, u32), [x, y]: [f32; 2], dragging: bool) -> Option<f32> {
-    let s = scale(panel, width, height);
-    if s == 0 {
-        return None;
-    }
-    let look = Look::menu(s);
-    let (w, h) = size(panel, &look);
-    let local = |v: f32, output, extent| (v * output as f32 - ((output - extent * s) / 2) as f32) / s as f32;
-    let y = local(y, height, h);
-    let mut at = top(panel, &look);
-    for row in &panel.rows {
-        let bottom = at + row_height(&row.band, &look);
-        if matches!(row.band, Band::Slider { .. }) && (dragging || (at as f32..bottom as f32).contains(&y)) {
-            return Some((local(x, width, w) - look.margin as f32) / CELL_W as f32);
-        }
-        at = bottom;
-    }
-    None
 }
 
 /// A panel drawn: `width` x `height` pixels, RGB + optional per-pixel alpha, rows top to bottom.
@@ -1091,7 +883,7 @@ fn changed_panel(place: Place, drawn: u64) -> Option<(u64, SlotContent)> {
 }
 
 pub(crate) use copy::record;
-use copy::{Output as CornerOutput, Prepared, prepare_modern_corner};
+use copy::{Output as CornerOutput, Ready, prepare_modern_corner};
 
 /// The alpha-blended composition of the drawn panel onto the back buffer (D3D12).
 mod copy {
@@ -1102,8 +894,7 @@ mod copy {
     use windows::Win32::Graphics::Dxgi::Common::*;
 
     use super::{
-        GRID_OUTPUT, Look, MODERN_HEADER_BTNS, MODERN_MENU, MODERN_SLIDER, PLACES, Panel, Picture, Place, SLOTS, SlotContent, Texel,
-        changed_panel, encode_premul_rgba8, modern, perf, raster, scale, size,
+        Look, PLACES, Panel, Picture, Place, SLOTS, SlotContent, Texel, cam, cam_gpu, cam_stage, changed_panel, encode_premul_rgba8, figures, perf, raster, size,
     };
 
     /// A place's drawn panel: an upload buffer laid out as a texture of the
@@ -1112,7 +903,7 @@ mod copy {
     /// on with the lists that copy from it.
     struct Drawn {
         output: Output,
-        panel: Option<Prepared>,
+        panel: Option<Ready>,
         number: u64,
     }
 
@@ -1140,6 +931,21 @@ mod copy {
         uploaded: AtomicBool,
     }
 
+    /// A pane of glass ([`figures`]), so far from the output's edges.
+    #[derive(Clone)]
+    pub(super) struct Pane {
+        scene: Arc<cam::Scene>,
+        margin: u32,
+        inset: u32,
+    }
+
+    /// What is drawn at a place.
+    #[derive(Clone)]
+    pub(super) enum Ready {
+        Plate(Prepared),
+        Glass(Pane),
+    }
+
     #[derive(Clone)]
     pub(super) struct Prepared(Arc<PreparedInner>);
 
@@ -1157,7 +963,7 @@ mod copy {
         ((dpi as f32 / 96.0 * AT_96_DPI * stretch * asked * steps).round() / steps).clamp(0.5, 4.0)
     }
 
-    static DRAWN: [Mutex<Option<Drawn>>; 3] = [const { Mutex::new(None) }; 3];
+    static DRAWN: [Mutex<Option<Drawn>>; 2] = [const { Mutex::new(None) }; 2];
 
     fn texel(format: DXGI_FORMAT) -> Option<Texel> {
         Some(match format {
@@ -1271,22 +1077,33 @@ mod copy {
         })))
     }
 
-    pub(super) fn prepare_modern_corner(hud: &modern::HudView, output: Output) -> Option<Prepared> {
-        let host = crate::host::host()?;
-        let format = output.format;
+    /// The scale of a pane of figures: the monitor's, by what the player asks (percent).
+    fn pane_scale(output: Output) -> f32 {
         let (dpi, client_height) = crate::host::shown_dpi().unwrap_or((96, output.height));
         let percent = output.panel_percent.unwrap_or(100);
         let stretch = if client_height > 0 { output.height as f32 / client_height as f32 } else { 1.0 };
-        let mut sc = (dpi as f32 / 96.0 * stretch * 0.86 * (percent as f32 / 100.0)).clamp(0.58, 1.85);
+        (dpi as f32 / 96.0 * stretch * 0.86 * (percent as f32 / 100.0)).clamp(0.58, 1.85)
+    }
+
+    /// `paints` at the scale the output asks for, or a smaller one where it does not fit.
+    fn fitted(output: Output, paints: impl Fn(f32) -> figures::Painted) -> Pane {
+        let mut sc = pane_scale(output);
         let inset = ((CORNER_INSET as f32) * sc).round() as u32;
-        let mut picture = modern::render_hud(hud, sc)?;
-        if picture.width + 2 * inset > output.width || picture.height + 2 * inset > output.height {
-            let fit_w = (output.width.saturating_sub(2 * inset) as f32) / picture.width.max(1) as f32;
-            let fit_h = (output.height.saturating_sub(2 * inset) as f32) / picture.height.max(1) as f32;
+        let mut painted = paints(sc);
+        let [width, height] = painted.size();
+        if width + 2 * inset > output.width || height + 2 * inset > output.height {
+            let fit_w = (output.width.saturating_sub(2 * inset) as f32) / width.max(1) as f32;
+            let fit_h = (output.height.saturating_sub(2 * inset) as f32) / height.max(1) as f32;
             sc = (sc * fit_w.min(fit_h)).clamp(0.52, 1.85);
-            picture = modern::render_hud(hud, sc)?;
+            painted = paints(sc);
         }
-        prepare(host, &picture, format, texel(format)?, inset)
+        Pane { margin: painted.margin, scene: Arc::new(painted.scene), inset }
+    }
+
+    pub(super) fn prepare_modern_corner(hud: &figures::HudView, output: Output) -> Option<Ready> {
+        // (So that the programs are there with the first figures: this is not the thread that presents.)
+        let _ = cam_gpu::programs(crate::host::compile);
+        Some(Ready::Glass(fitted(output, |scale| figures::render_hud(hud, scale, figures::USUAL))))
     }
 
     /// Records into `list` the alpha-blended draws of the panels shown onto `back`
@@ -1309,7 +1126,77 @@ mod copy {
                 kept.append(&mut res);
             }
         }
+        if let Some((scene, opening)) = cam_stage::scene([width, height]) {
+            let corner = cam_stage::corner([width, height], scene.size);
+            kept.append(&mut record_glass(host, list, back, format, [width, height], (&scene, opening), corner, MENU));
+        }
         (!kept.is_empty()).then_some(kept)
+    }
+
+    /// The menu's place among the panes there can be at once: after those of [`PLACES`].
+    const MENU: usize = PLACES.len();
+
+    /// A pane, or the menu in the middle ([`cam`]), as glass; as plain plates where the card or its driver will not have the glass. `which`: its place
+    /// ([`MENU`]).
+    #[allow(clippy::too_many_arguments)]
+    fn record_glass(
+        host: &crate::host::Host,
+        list: &ID3D12GraphicsCommandList,
+        back: &ID3D12Resource,
+        format: DXGI_FORMAT,
+        out: [u32; 2],
+        (scene, opening): (&Arc<cam::Scene>, u64),
+        corner: [i32; 2],
+        which: usize,
+    ) -> Vec<ID3D12Resource> {
+        static GLASS: [Mutex<Option<Option<cam_gpu::Glass>>>; MENU + 1] = [const { Mutex::new(None) }; MENU + 1];
+        static PLAIN: [Mutex<Option<(Arc<cam::Scene>, Prepared)>>; MENU + 1] = [const { Mutex::new(None) }; MENU + 1];
+        // (They are compiled beside: until then nothing shows.)
+        let Some(programs) = cam_gpu::programs(crate::host::compile) else { return Vec::new() };
+        let mut glass = GLASS[which].lock().unwrap_or_else(|e| e.into_inner());
+        let had = glass.get_or_insert_with(|| {
+            programs
+                .and_then(|programs| cam_gpu::Glass::new(&host.device, programs))
+                .inspect_err(|e| tracing::warn!(error = %e, "overlay: no glass for the panels, they are plain"))
+                .ok()
+        });
+        if let Some(on) = had {
+            let turn = |copied: bool| {
+                let (from, to) = (D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE);
+                let (from, to) = if copied { (from, to) } else { (to, from) };
+                // SAFETY: the caller's open list, with `back` a render target when it comes here.
+                unsafe { list.ResourceBarrier(&[crate::host::transition(back, from, to)]) };
+            };
+            let onto = cam_gpu::Onto {
+                frame: back,
+                target: host.rtv(0, Some(back), None),
+                format,
+                size: out,
+                white: crate::hdr::hdr_active().then(crate::hdr::paper_white),
+            };
+            // SAFETY: the caller's open list, and `back` a render target; the caller of `record` expects the list's state to be another afterwards.
+            match unsafe { on.draw(list, &onto, (scene, opening), corner, &turn) } {
+                Ok(kept) => return kept,
+                Err(e) => {
+                    tracing::warn!(error = %e, "overlay: the panels' glass broke, they are plain from here on");
+                    *had = None;
+                }
+            }
+        }
+        let mut plain = PLAIN[which].lock().unwrap_or_else(|e| e.into_inner());
+        if plain.as_ref().is_none_or(|p| !Arc::ptr_eq(&p.0, scene)) {
+            let texels = scene.flat();
+            let straight = |t: &[u8; 4], i: usize| (u32::from(t[i]) * 255 / u32::from(t[3]).max(1)).min(255) as u8;
+            let picture = Picture {
+                width: scene.size[0],
+                height: scene.size[1],
+                pixels: texels.iter().map(|t| [0, 1, 2].map(|i| straight(t, i))).collect(),
+                alpha: Some(texels.iter().map(|t| t[3]).collect()),
+            };
+            *plain = texel(format).and_then(|texel| prepare(host, &picture, format, texel, 0)).map(|p| (scene.clone(), p));
+        }
+        let Some((_, panel)) = plain.as_ref() else { return Vec::new() };
+        record_at(host, list, back, format, corner.map(|c| c.max(0) as u32), out, panel).unwrap_or_default()
     }
 
     /// [`record`] for the panel at `place`.
@@ -1327,63 +1214,54 @@ mod copy {
         let output = Output::new(place, width, height, format);
         if place == Place::Corner && perf::off_present() {
             let ready = perf::drawn(output)?;
-            return record_prepared(host, list, back, format, width, height, place, &ready);
+            return record_ready(host, list, back, format, [width, height], place, &ready);
         }
         let mut drawn = DRAWN[place as usize].lock().unwrap_or_else(|e| e.into_inner());
         if drawn.as_ref().is_some_and(|d| d.output != output) {
             *drawn = None;
         }
         let d = drawn.get_or_insert_with(|| Drawn { output, panel: None, number: 0 });
-        let look_of = |panel: &Panel| match place {
-            Place::Middle => {
-                let s = scale(panel, width, height);
-                (s > 0).then(|| Look::menu(s))
-            }
-            Place::Corner | Place::Top => corner_look(panel, output),
-        };
         if let Some((number, content)) = changed_panel(place, d.number) {
             // An unrenderable replacement must not freeze the old panel.
             // Keep retrying transient upload failures on the next present.
             d.panel = None;
-            let (picture, inset) = match content {
+            d.panel = Some(match content {
                 SlotContent::Grid(panel) => {
-                    let look = look_of(&panel)?;
-                    let inset = if place == Place::Middle { 0 } else { look.px(CORNER_INSET) };
-                    if place == Place::Middle {
-                        GRID_OUTPUT.store(u64::from(width) << 32 | u64::from(height), Ordering::Relaxed);
-                    }
-                    (raster(&panel, look), inset)
+                    let look = corner_look(&panel, output)?;
+                    Ready::Plate(prepare(host, &raster(&panel, look), format, texel, look.px(CORNER_INSET))?)
                 }
-                SlotContent::ModernHud(hud) => {
-                    let (dpi, client_height) = crate::host::shown_dpi().unwrap_or((96, height));
-                    let percent = output.panel_percent.unwrap_or(100);
-                    let stretch = if client_height > 0 { height as f32 / client_height as f32 } else { 1.0 };
-                    let sc = (dpi as f32 / 96.0 * stretch * 0.86 * (percent as f32 / 100.0)).clamp(0.58, 1.85);
-                    let inset = ((CORNER_INSET as f32) * sc).round() as u32;
-                    (modern::render_hud(&hud, sc)?, inset)
-                }
-                SlotContent::ModernMenu(menu) => {
-                    let (pic, meta) = modern::render_menu(&menu, width, height)?;
-                    *MODERN_SLIDER.lock().unwrap_or_else(|e| e.into_inner()) = meta
-                        .slider_rect
-                        .map(|(sx0, sy0, sx1, sy1)| (width, height, pic.width, pic.height, sx0, sy0, sx1, sy1));
-                    *MODERN_MENU.lock().unwrap_or_else(|e| e.into_inner()) =
-                        Some(((width, height), (pic.width, pic.height), meta.layout));
-                    *MODERN_HEADER_BTNS.lock().unwrap_or_else(|e| e.into_inner()) = Some((
-                        width,
-                        height,
-                        pic.width,
-                        pic.height,
-                        meta.restart_rect,
-                        meta.exit_rect,
-                    ));
-                    (pic, 0)
-                }
-            };
-            d.panel = Some(prepare(host, &picture, format, texel, inset)?);
+                SlotContent::Figures(hud) => Ready::Glass(fitted(output, |scale| figures::render_hud(&hud, scale, figures::USUAL))),
+                SlotContent::Progress(progress) => Ready::Glass(fitted(output, |scale| figures::render_progress(&progress, scale))),
+            });
             d.number = number;
         }
-        record_prepared(host, list, back, format, width, height, place, d.panel.as_ref()?)
+        record_ready(host, list, back, format, [width, height], place, d.panel.as_ref()?)
+    }
+
+    fn record_ready(
+        host: &crate::host::Host,
+        list: &ID3D12GraphicsCommandList,
+        back: &ID3D12Resource,
+        format: DXGI_FORMAT,
+        out: [u32; 2],
+        place: Place,
+        ready: &Ready,
+    ) -> Option<Vec<ID3D12Resource>> {
+        let pane = match ready {
+            Ready::Plate(panel) => return record_prepared(host, list, back, format, out[0], out[1], place, panel),
+            Ready::Glass(pane) => pane,
+        };
+        let [wide, high] = pane.scene.size.map(|n| n - 2 * pane.margin);
+        if wide + pane.inset > out[0] || high + pane.inset > out[1] {
+            return None;
+        }
+        let x = match place {
+            Place::Corner => pane.inset,
+            Place::Top => (out[0] - wide) / 2,
+        };
+        let corner = [x, pane.inset].map(|n| n as i32 - pane.margin as i32);
+        let opening = SLOTS[place as usize].opened.load(Ordering::Acquire);
+        Some(record_glass(host, list, back, format, out, (&pane.scene, opening), corner, place as usize))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1404,10 +1282,27 @@ mod copy {
             return None;
         }
         let (x, y) = match place {
-            Place::Middle => ((width - f.Width) / 2, (height - f.Height) / 2),
             Place::Corner => (inset, inset),
             Place::Top => ((width - f.Width) / 2, inset),
         };
+        record_at(host, list, back, format, [x, y], [width, height], panel)
+    }
+
+    /// [`record_prepared`] with the panel's upper left corner at `at`.
+    fn record_at(
+        host: &crate::host::Host,
+        list: &ID3D12GraphicsCommandList,
+        back: &ID3D12Resource,
+        format: DXGI_FORMAT,
+        [x, y]: [u32; 2],
+        out: [u32; 2],
+        panel: &Prepared,
+    ) -> Option<Vec<ID3D12Resource>> {
+        let inner = &panel.0;
+        let f = inner.footprint.Footprint;
+        if x + f.Width > out[0] || y + f.Height > out[1] {
+            return None;
+        }
         let mut kept = Vec::with_capacity(2);
         if !inner.uploaded.swap(true, Ordering::AcqRel) {
             let from = D3D12_TEXTURE_COPY_LOCATION {
@@ -1480,11 +1375,10 @@ mod copy {
             assert_eq!(panel_scale(), 100);
             for (asked, kept) in [(50, 75), (75, 75), (125, 125), (200, 200), (900, 200), (100, 100)] {
                 ask_panel_scale(asked);
-                let [menu, corner, banner] = PLACES.map(output);
+                let [corner, banner] = PLACES.map(output);
                 assert_eq!(corner.panel_percent, Some(kept));
-                assert_eq!(corner == original[1], kept == 100);
-                assert_eq!(menu, original[0]);
-                assert_eq!(banner, original[2]);
+                assert_eq!(corner == original[0], kept == 100);
+                assert_eq!(banner, original[1]);
             }
         }
 
@@ -1534,59 +1428,6 @@ mod theme_tests {
             let i = (y * image.width + x) as usize;
             image.pixels[i] != blank.pixels[i]
         }));
-    }
-
-    #[test]
-    fn slider_hit_testing_follows_the_rendered_grid() {
-        let panel = Panel {
-            columns: 76,
-            rows: vec![
-                Row { band: Band::Title, spans: vec![] },
-                Row { band: Band::Rule, spans: vec![] },
-                Row {
-                    band: Band::Slider { selected: true, start: 34, end: 57, mark: u16::MAX },
-                    spans: vec![],
-                },
-            ],
-        };
-        for (width, height) in [(1280, 720), (1920, 1080), (3840, 2160), (3440, 1440)] {
-            let output = (width, height);
-            let s = scale(&panel, width, height);
-            let image = raster(&panel, Look::menu(s));
-            let x = (MARGIN + 57 * CELL_W) * s;
-            let y = (1 + TITLE_H + RULE_H + ROW_H / 2) * s;
-            assert_eq!(image.pixels[(y * image.width + x) as usize], palette().fg);
-            let u = ((width - image.width) / 2 + x) as f32 / width as f32;
-            let v = ((height - image.height) / 2 + y) as f32 / height as f32;
-            let column = slider_column(&panel, output, [u, v], false).unwrap();
-            assert!((column - 57.0).abs() < 0.001);
-            assert_eq!(slider_column(&panel, output, [u, 0.0], false), None);
-            assert_eq!(slider_column(&panel, output, [u, 0.0], true), Some(column));
-        }
-        assert_eq!(slider_column(&panel, (800, 600), [0.5; 2], true), None);
-    }
-
-    #[test]
-    fn a_point_on_the_grid_is_its_row_and_column() {
-        let bands = [Band::Title, Band::Plain, Band::Rule, Band::Selected, Band::Plain];
-        let panel = Panel { columns: 80, rows: bands.map(|band| Row { band, spans: vec![] }).into() };
-        for output in [(1280, 720), (1920, 1080), (3840, 2160)] {
-            let s = scale(&panel, output.0, output.1);
-            let (w, h) = size(&panel, &Look::menu(s));
-            let at = |x: u32, y: u32| {
-                [
-                    ((output.0 - w * s) / 2 + x * s) as f32 / output.0 as f32,
-                    ((output.1 - h * s) / 2 + y * s) as f32 / output.1 as f32,
-                ]
-            };
-            let first = 1 + TITLE_H + ROW_H + RULE_H;
-            let x = MARGIN + 47 * CELL_W + CELL_W / 2;
-            assert_eq!(grid_cell(&panel, output, at(x, first + ROW_H / 2)), Some((3, 47)));
-            assert_eq!(grid_cell(&panel, output, at(x, first + ROW_H + ROW_H / 2)), Some((4, 47)));
-            // The margin beside the text, and outside the panel.
-            assert_eq!(grid_cell(&panel, output, at(MARGIN / 2, first + ROW_H / 2)), None);
-            assert_eq!(grid_cell(&panel, output, [0.5, 0.0]), None);
-        }
     }
 
     #[test]

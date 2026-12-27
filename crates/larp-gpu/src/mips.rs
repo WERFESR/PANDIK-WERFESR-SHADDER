@@ -664,15 +664,17 @@ pub(crate) enum Op {
 // SAFETY: D3D12 resources are free-threaded.
 unsafe impl Send for Op {}
 
-static OPS: Mutex<Vec<Op>> = Mutex::new(Vec::new());
+mod pace;
+pub(crate) use pace::take;
 
-fn queue(ops: impl IntoIterator<Item = Op>) {
-    OPS.lock().unwrap_or_else(|e| e.into_inner()).extend(ops);
+/// `required`: they go with the next submission ([`pace`]).
+fn queue(ops: impl IntoIterator<Item = Op>, required: bool) {
+    pace::lock().extend(ops, required);
 }
 
-/// What waits for the submission about to start, in order.
-pub(crate) fn take() -> Vec<Op> {
-    std::mem::take(&mut *OPS.lock().unwrap_or_else(|e| e.into_inner()))
+/// Whether levels from `first` on only make finer what `r` shows already: nothing is missing while they wait ([`pace`]).
+fn only_finer(r: &Record, first: u32) -> bool {
+    r.loaded.is_none() && r.shown.as_ref().is_some_and(|(shown, _, texture)| first < *shown && texture.ready() && texture.exposed())
 }
 
 /// The record of `handle`, or the premise its use breaks: not of a
@@ -1254,10 +1256,7 @@ pub fn landed(into: Destination, ok: bool) {
     with_mips(|m| {
         let Ok(r) = record_in(&mut m.slots, handle) else { return };
         // Queued under the handles' lock, before a completion it allows.
-        if let Some(upload) = d.upload {
-            queue([upload]);
-        }
-        queue(d.gpu);
+        queue(d.upload.into_iter().chain(d.gpu), !only_finer(r, new.0));
         for (slice, image) in d.cpu {
             r.cpu_slices.insert(slice, image);
         }
@@ -1866,9 +1865,9 @@ fn complete(store: &mut Store, handle: u64, r: &mut Record, c: Change) {
 fn exchange(handle: u64, r: &Record, first: u32, shape: Arc<Shape>, hosted: Arc<Hosted>, mut ops: Vec<Op>) {
     ops.push(Op::Shows { handle, hosted: hosted.clone() });
     add(EXCHANGED, 1);
-    let mut queued = OPS.lock().unwrap_or_else(|e| e.into_inner());
+    let mut queued = pace::lock();
     crate::texevents::handle_shows(handle, r.key, first, shape, hosted);
-    queued.extend(ops);
+    queued.extend(ops, !only_finer(r, first));
 }
 
 /// A plain image of a texture's level ([`cpu_image`]: level 0;
@@ -2578,9 +2577,9 @@ pub fn hand_out_loaded(l: &Loaded) -> u64 {
                 crate::texevents::handle_shows(handle, key, 0, shape, hosted);
             } else {
                 // The entry and the inline detile's ops publish together.
-                let mut queued = OPS.lock().unwrap_or_else(|e| e.into_inner());
+                let mut queued = pace::lock();
                 crate::texevents::handle_shows(handle, key, 0, shape, hosted.clone());
-                queued.extend(upload.into_iter().chain([Op::Shows { handle, hosted }]));
+                queued.extend(upload.into_iter().chain([Op::Shows { handle, hosted }]), true);
             }
         }
         handle
@@ -2697,7 +2696,7 @@ fn publish_loaded_detile(handle: u64, hosted: &Arc<Hosted>, upload: Option<Op>, 
             loading.sent = upload.is_none();
             loading.unsent = unsent;
             loading.landing = None;
-            queue(upload.into_iter().chain([Op::Shows { handle, hosted: hosted.clone() }]));
+            queue(upload.into_iter().chain([Op::Shows { handle, hosted: hosted.clone() }]), true);
         }
     });
 }

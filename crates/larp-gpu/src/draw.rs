@@ -3643,11 +3643,20 @@ impl State {
     /// setup cost.
     pub(crate) fn replay(&mut self, list: &HostList) {
         crate::cardzones::own(list, crate::cardzones::START);
+        self.begin_part();
+        self.mark_replay_needed(false);
+    }
+
+    /// Drops what stands for the host list before the cut only. The slots
+    /// views were made at stay with the state until its last part has run.
+    fn begin_part(&mut self) {
         self.part += 1;
+        // A hit skips `readable`, which the new host list has to be asked
+        // (VODKA pull 90, the cut part, as vodka-continued has it).
+        self.byte_views.clear();
         for block in &mut self.upload_blocks {
             block.copy = None;
         }
-        self.mark_replay_needed(false);
     }
 
     /// Something not of ours recorded into `list` and left it in a state of
@@ -9229,6 +9238,15 @@ mod tests {
         assert!(picks.contains_key(&kept), "another heap's picks must stay");
         drop(guard);
         forget_heap_at(kept);
+    }
+
+    #[test]
+    fn a_cut_asks_again_for_buffer_views() {
+        let mut state = State::default();
+        state.byte_views.insert((7, [9; 4], 0), 12);
+        state.begin_part();
+        assert_eq!(state.part, 1);
+        assert!(state.byte_views.is_empty());
     }
 
     #[test]

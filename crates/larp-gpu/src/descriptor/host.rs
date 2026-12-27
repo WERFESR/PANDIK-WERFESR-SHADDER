@@ -303,11 +303,21 @@ pub(crate) fn probe_view_limit() {
 /// UAVs' one-view tables and the runs of title memory's copies
 /// (`crate::memory`). A list holds the slots it took until its submissions
 /// have run, or it is reset or released.
-const SINGLES: u32 = 1 << 17;
+///
+/// Half of [`LIST_SLOTS`]. With a third (131,072) a busy city scene used them
+/// all within 0.2 s and dropped draws, and other runs reached 75%
+/// (vodka-continued). The staged region never filled up in those runs; if it
+/// does, its views take single slots.
+const SINGLES: u32 = 3 << 16;
+
+/// Both kinds together: the total, which the limits in shaders follow from.
+const LIST_SLOTS: u32 = (1 << 17) + (1 << 18);
 
 /// The slots of the view heap made first that hold the staged views
 /// (`super::stage`), past the single slots.
-const STAGED: u32 = 1 << 18;
+const STAGED: u32 = LIST_SLOTS - SINGLES;
+
+const _: () = assert!(SINGLES == 196_608 && STAGED == 196_608);
 
 /// Where the title's slots end in a host view heap of
 /// `size` slots whose last one is null. The slot there is null too, what

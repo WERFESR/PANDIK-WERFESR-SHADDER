@@ -31,6 +31,7 @@ pub const GROUPS: [(Group, &str); 6] = [
     (Group::Cars, "Hile araclari (oyunun kendi listesi)"),
 ];
 
+#[derive(Debug, PartialEq)]
 pub struct Cheat {
     pub group: Group,
     pub label: &'static str,

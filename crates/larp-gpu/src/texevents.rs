@@ -443,6 +443,8 @@ pub(crate) struct Hosted {
     sent: AtomicU64,
     /// Copies into it queued and not drained yet.
     queued: std::sync::atomic::AtomicU32,
+    /// Something may read it: it became an entry of the registry, or a slot was made of it (`crate::mips`, `pace`: until then its copies may wait).
+    exposed: AtomicBool,
     /// Its entry left the registry (released, or replaced by a later event
     /// at its address): a slot held for it is decided again ([`due`]). A
     /// mip handle's texture may be the entry of several handles at once, and
@@ -672,6 +674,7 @@ impl Hosted {
             ready: AtomicBool::new(false),
             sent: AtomicU64::new(0),
             queued: Default::default(),
+            exposed: AtomicBool::new(false),
             left: AtomicBool::new(false),
             entries: Default::default(),
             early: Early::new(),
@@ -738,6 +741,7 @@ impl Hosted {
             ready: AtomicBool::new(false),
             sent: AtomicU64::new(0),
             queued: Default::default(),
+            exposed: AtomicBool::new(false),
             left: AtomicBool::new(false),
             entries: Default::default(),
             early: Early::new(),
@@ -783,6 +787,9 @@ impl Hosted {
     /// that asks while another makes it waits for that one's). `None`:
     /// the host had no memory for it, and has none at any later ask.
     pub(crate) fn texture(&self, by: Maker) -> Option<&ID3D12Resource> {
+        if matches!(by, Maker::Slot) {
+            self.expose();
+        }
         self.made
             .get_or_init(|| {
                 // One made early is taken; one being made early is waited
@@ -890,6 +897,15 @@ impl Hosted {
             self.entries.store(0, Relaxed);
             self.left.store(true, Relaxed);
         }
+    }
+
+    /// Whether something may read it already ([`Hosted::exposed`]'s field).
+    pub(crate) fn exposed(&self) -> bool {
+        self.exposed.load(Relaxed)
+    }
+
+    pub(crate) fn expose(&self) {
+        self.exposed.store(true, Relaxed);
     }
 
     /// Whether it has had a drain (it is in the shader-read state).
@@ -1955,6 +1971,7 @@ pub(crate) fn placed(view: &View) {
     with_registry(|r| {
         if !refilled {
             hosted.enter();
+            hosted.expose();
             let replaced = r.entries.insert(
                 address,
                 Entry {
@@ -3130,6 +3147,7 @@ pub(crate) fn handle_shows(handle: u64, key: [u32; 14], first: u32, shape: Arc<S
             add(HANDLE_WAITED, 1);
             return false;
         }
+        entry.hosted.expose();
         if let Some(old) = r.entries.insert(handle, entry) {
             old.hosted.leave();
         }
@@ -3197,6 +3215,7 @@ fn handle_sent_in(r: &mut Registry, handle: u64, hosted: &Arc<Hosted>) -> bool {
         entry.hosted.leave();
         return false;
     };
+    entry.hosted.expose();
     std::mem::replace(shown, entry).hosted.leave();
     add(HANDLE_SENT, 1);
     true

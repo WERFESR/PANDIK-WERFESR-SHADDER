@@ -144,7 +144,7 @@ impl Stats {
 
 // An inaccessible game file is skippable. Running out of memory means
 // preparation is incomplete and must surface to the launcher.
-fn check_read(path: &std::path::Path, result: std::io::Result<()>) -> Result<()> {
+pub(super) fn check_read(path: &std::path::Path, result: std::io::Result<()>) -> Result<()> {
     if let Err(error) = result
         && error.kind() == std::io::ErrorKind::OutOfMemory
     {

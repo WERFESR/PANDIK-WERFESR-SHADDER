@@ -1196,6 +1196,7 @@ pub(crate) mod host;
 pub(crate) mod samplers;
 mod make;
 mod manifest;
+pub mod offline;
 mod recent;
 mod share;
 

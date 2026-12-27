@@ -746,6 +746,7 @@ impl Shader {
         nonuniform: bool,
         props: (u32, u32),
     ) -> V {
+        let nonuniform = nonuniform || (!matches!(index, V::Const(_)) && super::lower::heap_nonuniform_here());
         let index = if self.pixel
             && !nonuniform
             && !matches!(index, V::Const(_))

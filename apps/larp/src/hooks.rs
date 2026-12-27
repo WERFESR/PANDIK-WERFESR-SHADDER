@@ -2306,6 +2306,9 @@ pub fn settings(blake3_hex: &str, base: usize) {
             Err(e) => tracing::debug!("settings: frame_settings_mgr_update at title+{:#x} not placed: {e}; its calls are not counted", f.rva),
         }
     }
+    if live && let Some(at) = larp_game::hooks::hooks(blake3_hex).and_then(|h| h.lod_scale) {
+        larp_hle::settings::lod_scale_at(base + at);
+    }
     larp_hle::settings::hooked(m, live);
 }
 

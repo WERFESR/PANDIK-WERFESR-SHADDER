@@ -59,6 +59,8 @@ const RUNTIME_ONLY: &[&str] = &[
     // Profile storage is independent of pipeline descriptions. The actual
     // post-processing settings are hashed separately in identity_now.
     "LARP_DATA_DIR",
+    // The language of the menus drawn over the game.
+    "LARP_MENU_LANG",
     "LARP_UPLOAD_ARENA_SHARED",
     "LARP_UPLOAD_ARENA_AHEAD",
     "LARP_HEAP_GROW_ONE",
@@ -66,6 +68,8 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_HOST_RAM_FLOOR_MB",
     // The memory account in the log (hostmem.rs), a log setting only.
     "LARP_MEM_LOG",
+    // How fast finer texture levels come (cardmem.rs): no pipeline knows of it.
+    "LARP_FAST_TEXTURES", "LARP_TITLE_TEX_UPGRADES",
     // Which driver objects equal pipelines share; no blob or name follows from it.
     "LARP_PSO_SHARE",
     // Where the stored containers' bytes lie; the bytes are the same.
@@ -167,6 +171,15 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_ASYNC_COMPUTE",
     "LARP_HEAP_DIRECT",
     "LARP_OBJECT_DIRECT",
+    // Guards in the title's own code, the console processor's instructions, the card's memory floor, and which pipelines
+    // are made at the start: none is in a pipeline's description.
+    "LARP_RECORD_POOL_CATCH",
+    "LARP_MODEL_NONE_GUARD",
+    "LARP_ENTRY_TYPE_GUARD",
+    "LARP_CONSOLE_INSN_PATCH",
+    "LARP_CARD_RESERVE",
+    "LARP_KNOWN_VARIANTS",
+    "LARP_STICKY_KEYS_GUARD",
     "LARP_BARRIER_MERGE",
     "LARP_SHED_DXIL",
     "LARP_COMPACT_TEXTURES",
@@ -175,6 +188,12 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_MMCSS_RELAY",
     "LARP_ALIAS_TILED",
     "LARP_LATEWARP_PATH",
+    // Whether another driver has all made again (`super::offline`).
+    "LARP_DRIVER_CHECK",
+    // The window, the pace, the language, the controls, and where the game and the upscalers lie: a player who changed one of
+    // these had every pipeline described again at the next start.
+    "LARP_RESOLUTION", "LARP_DISPLAY_MODE", "LARP_BORDERLESS", "LARP_FRAME_RATE", "LARP_FG_FPS_CAP", "LARP_LOCALE", "LARP_CONTROLS", "LARP_MNK", "LARP_WERFESR_MENU",
+    "LARP_COOP", "LARP_PARACHUTE_GUARD", "LARP_LAZY_PIPELINES", "LARP_GAME_DIR", "LARP_DLSS_PATH", "LARP_FSR_PATH", "LARP_XESS_PATH", "LARP_STREAMLINE_DIR",
 ];
 /// Nor do those with these prefixes.
 const RUNTIME_ONLY_PREFIXES: [&str; 3] = ["LARP_PRELOAD_", "LARP_LOG_", "LARP_FRAME_WARP"];
@@ -248,6 +267,8 @@ struct Loaded {
     mode: Mode,
     path: PathBuf,
     identity: [u8; IDENTITY],
+    /// ([`said`])
+    said: (String, String),
     state: Mutex<State>,
 }
 
@@ -282,7 +303,9 @@ pub(crate) fn load() {
         return;
     };
     let began = std::time::Instant::now();
-    let Some(identity) = identity_now(dir) else { return };
+    let Some(parts) = parts_now(dir) else { return };
+    let (identity, said) = (parts.identity(), parts.said());
+    tracing::info!(engine = said.0, settings = said.1, "pipeline warm manifest: what the names are for");
     let path = dir.join(FILE);
     let (entries, found) = match std::fs::read(&path) {
         Ok(bytes) => match decode(&bytes, &identity) {
@@ -296,7 +319,7 @@ pub(crate) fn load() {
         }
     };
     let count = entries.len();
-    let loaded = Loaded { mode, path, identity, state: Mutex::new(State { entries, dirty: false }) };
+    let loaded = Loaded { mode, path, identity, said, state: Mutex::new(State { entries, dirty: false }) };
     if MANIFEST.set(loaded).is_err() {
         return;
     }
@@ -316,6 +339,16 @@ pub(crate) fn load() {
 /// The mode of a loaded manifest; [`Mode::Off`] without one.
 pub(crate) fn mode() -> Mode {
     MANIFEST.get().map_or(Mode::Off, |loaded| loaded.mode)
+}
+
+/// This program, and all else the names follow from, in short: what [`super::offline`] tells a new build from another setting by.
+pub(super) fn said() -> Option<(String, String)> {
+    MANIFEST.get().map(|loaded| loaded.said.clone())
+}
+
+/// How many names there are for this build and these settings.
+pub(super) fn entries() -> usize {
+    MANIFEST.get().map_or(0, |loaded| state(loaded).entries.len())
 }
 
 /// The blob's name the manifest has for the title pipeline with `key`.
@@ -541,10 +574,16 @@ impl Parts {
         }
         *hash.finalize().as_bytes()
     }
+
+    /// The program's hash and that of the rest, their first 16 digits.
+    fn said(&self) -> (String, String) {
+        let short = |hash: [u8; 32]| blake3::Hash::from_bytes(hash).to_hex()[..16].to_owned();
+        (short(self.exe), short(Parts { exe: [0; 32], ..self.clone() }.identity()))
+    }
 }
 
-/// This run's identity, `None` (no manifest) if the executable cannot be read.
-fn identity_now(dir: &Path) -> Option<[u8; IDENTITY]> {
+/// What this run's names follow from, `None` (no manifest) if the executable cannot be read.
+fn parts_now(dir: &Path) -> Option<Parts> {
     let exe = match exe_hash() {
         Ok(exe) => exe,
         Err(e) => {
@@ -569,7 +608,7 @@ fn identity_now(dir: &Path) -> Option<[u8; IDENTITY]> {
         modules: [module("d3d12.dll"), module("D3D12Core.dll")],
         env: blob_env(std::env::vars_os()),
     };
-    Some(parts.identity())
+    Some(parts)
 }
 
 /// The settings a translation runs with, matching `crate::shader_cache::build`.
@@ -738,7 +777,7 @@ mod tests {
     #[test]
     fn the_environment_leaves_out_runtime_knobs() {
         let vars = [
-            "LARP_MEM_LOG", "LARP_PSO_SHARE", "LARP_MAP_SHADERS", "LARP_HEAP_REST", "LARP_PC_HEAP_LEAN", "LARP_RAM_PREFETCH", "LARP_WINDOW_FENCE", "LARP_HAIR_SNAPSHOT", "LARP_UPLOAD_ARENA_SHARED", "LARP_UPLOAD_ARENA_AHEAD", "LARP_HEAP_GROW_ONE", "LARP_UPLOAD_HEAP_RETAIN",
+            "LARP_MEM_LOG", "LARP_FAST_TEXTURES", "LARP_TITLE_TEX_UPGRADES", "LARP_PSO_SHARE", "LARP_MAP_SHADERS", "LARP_HEAP_REST", "LARP_PC_HEAP_LEAN", "LARP_RAM_PREFETCH", "LARP_WINDOW_FENCE", "LARP_HAIR_SNAPSHOT", "LARP_UPLOAD_ARENA_SHARED", "LARP_UPLOAD_ARENA_AHEAD", "LARP_HEAP_GROW_ONE", "LARP_UPLOAD_HEAP_RETAIN",
             "LARP_ASYNC_RESIDENT", "LARP_MIPS_READ_POOL", "LARP_TEXTURE_ALLOC_INFO_CACHE", "LARP_TEXHEAP_FAST_SEARCH",
             "LARP_PRELOAD", "LARP_PRELOAD_FLUSH_S", "LARP_KEEP_GRAPHICS_PIPELINES", "LARP_KEEP_DRAWN_PIPELINES",
             "LARP_KEEP_WORLD_LOAD", "LARP_QUAD_PREWARM", "LARP_QUAD_VARIANT_WAIT", "LARP_PIPELINE_BLOBS_MEMORY_MB",
@@ -767,6 +806,8 @@ mod tests {
             "LARP_DS_TRIGGER_STRENGTH", "LARP_DS_TRIGGER_RUMBLE", "LARP_DS_HAPTICS", "LARP_DS_LIGHTBAR",
             "LARP_DS_TOUCHPAD", "LARP_DS_SDL", "LARP_OWNED", "LARP_DSTORAGE_CACHE_GB", "LARP_SUBRENDER_WORKERS",
             "LARP_ASYNC_COMPUTE", "LARP_HOST_RAM_FLOOR_MB",
+            "LARP_RESOLUTION", "LARP_DISPLAY_MODE", "LARP_BORDERLESS", "LARP_FRAME_RATE", "LARP_FG_FPS_CAP", "LARP_LOCALE", "LARP_CONTROLS", "LARP_MNK", "LARP_WERFESR_MENU",
+            "LARP_COOP", "LARP_PARACHUTE_GUARD", "LARP_LAZY_PIPELINES", "LARP_GAME_DIR", "LARP_DLSS_PATH", "LARP_FSR_PATH", "LARP_XESS_PATH", "LARP_STREAMLINE_DIR",
             "LARP_DATA_DIR", "LARP_TILES_AFTER_COPIES", "LARP_COMPILER_GUARD",
             "LARP_THIN_THREADS", "LARP_THIN_EARLY_PRIORITY", "LARP_THIN_LARGEST_FIRST", "LARP_THIN_TRACE_MS",
             "LARP_DRIVER_CACHE_TRIM", "LARP_DXCACHE_WARM", "LARP_GROW_COUNTS_COPIES", "LARP_TRIM_LIST_BUFFERS", "LARP_FPS_CAP_KEEP", "LARP_MEMORY_SAVER", "LARP_VRAM_PACK", "LARP_COPY_SLAB_REUSE", "LARP_RT_COMPACT", "LARP_FEATURE_LOG_DIR", "LARP_XESS_MFG_UNLOCK", "LARP_XESS_FG_PACING", "LARP_XESS_FG_SLOT_PERCENT", "LARP_EXCEPTION_LOG_ALL", "LARP_DISCORD", "LARP_DISCORD_APP_ID", "LARP_DISCORD_IMAGE", "LARP_NEURAL_RENDERING", "LARP_NR_SCALE", "LARP_PRELOAD_DRAWN_PHYS_MB", "LARP_WORKING_SET_MIN_MB", "LARP_ACHIEVEMENTS", "LARP_SYSTEM_LOG", "LARP_STABILITY_GUARDS", "LARP_XMEM_LAZY_COMMIT", "LARP_RECORD_POOL", "LARP_VEH_LOCK", "LARP_VEH_FREELIST_GUARD", "LARP_CHILD_GUARD", "LARP_RECSET_GUARD", "LARP_JOIN_WAKE", "LARP_MAIN_PRIO", "LARP_NR_DIRECT_LEGACY", "LARP_KEEP_MIN_FREE_MB", "LARP_INFLATE_CACHE_MB", "LARP_INFLATE_STATS", "LARP_ARENA_KEEP",

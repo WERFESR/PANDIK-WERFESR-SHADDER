@@ -204,6 +204,14 @@ fn amd_settings() -> Vec<u8> {
             out.extend(value.as_bytes());
             out.push(0);
         }
+        for name in larp_shader::LATER_SWITCHES {
+            if let Some(value) = std::env::var_os(name) {
+                out.extend(name.as_bytes());
+                out.extend(b"=");
+                out.extend(value.as_encoded_bytes());
+                out.push(0);
+            }
+        }
     }
     out
 }
