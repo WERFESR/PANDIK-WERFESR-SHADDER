@@ -1,6 +1,6 @@
 # PANDİK
 
-Oyun dosyalarını kullanıcının kendisinin sağladığı bir Xbox Series uyumluluk katmanı: GTA VI'nın Xbox Series 1.0.2.1 sürümünü Windows'ta çalıştırır. Açık kaynak larp soyundan bir motor üzerine kurulu (bkz. Emeği geçenler). Üstüne oyun içi menümüz (F4), PANDİK launcher'ı ve isteğe bağlı performans ayarları eklendi.
+Oyun dosyalarını kullanıcının kendisinin sağladığı bir Xbox Series uyumluluk katmanı: GTA VI'nın Xbox Series 1.0.2.1 sürümünü Windows'ta çalıştırır. Pakette iki sürüm var: açık kaynak larp soyundan bir motorla çalışan **Xbox portu** ve oyunu Windows programı olarak çalıştıran **PC (Native) sürümü** (bkz. Emeği geçenler). Üstlerine cam tasarımlı menülerimiz (F4, F9, F10), PANDİK launcher'ları ve isteğe bağlı performans ayarları eklendi.
 
 > **Bu repoda oyun dosyası, oyun kodu ya da oyuna ait içerik yoktur.** Oyunun kendi kopyanız gerekir. Oyunun geliştiricisi ya da yayıncısıyla bir bağı yoktur. Yalnız tek oyunculu kullanım içindir.
 
@@ -26,6 +26,16 @@ Oyun dosyalarını kullanıcının kendisinin sağladığı bir Xbox Series uyum
 - **Güncellemeler ve sürümler:** launcher açılışta GitHub'daki yeni sürümü haber verir ve tek tıkla günceller (zip'in SHA-256'sı kontrol edilir, değişen dosyalar yedeklenir; ayarlar, tuşlar, kayıtlar ve modlar korunur). **Sürümler** sayfasından istenen sürüme geçilir; `SURUM-DEGISTIR.cmd` aynısını konsoldan yapar.
 - **Logları analiz et ve ayarla:** son oyunun logundan takılma ve FPS düşüşünün sebebini bulur, çözecek ayarı tek tek sorar ve onaylanırsa uygular. PC kurulumu sayfası disk, RAM, sürücü ve eklenti sorunlarını da gösterir.
 - **Discord:** isteğe bağlı "GTA VI oynuyor" durumu; altında oyundan okunan bilgi (karakter, araç, hız, aranma, saat).
+
+**v3.0'da neler var**
+- **PC (Native) sürümü:** `PANDIK Launcher Native.bat`. Kendi PC programını ve shader paketini sizin oyun dosyalarınızdan, sizin bilgisayarınızda yapar (yaklaşık 5 GB). Ayarları ve shader'ları Port'tan ayrı, oyun kayıtları ortak ve yedekli.
+- **Cam tasarımlı menüler:** F4, F9 ve F10 iki sürümde de aynı görünür; Türkçe ve İngilizce, fareyle kullanılır.
+- **Görüntü seviyeleri:** Çok düşükten Çok yükseğe beş seviye ve Özel; launcher'da ve F10'da. Uygulamadan önce sorar, kendi ayarlarınızı saklar.
+- **Shader'ları hazırla düğmesi:** eksik shader'ları oyunu açmadan derler, kalan süreyi gösterir.
+- **Dokular daha çabuk netleşsin (Port'ta ayar, Native'de kendiliğinden):** oyunun karede 5 doku sınırı FPS'e ve ekran kartındaki boş belleğe göre artar, okumalar oyunun istediği sırayla yapılır, yüklemeler karelere bölünür, iş yığılınca iki düşük öncelikli işçi yardıma gelir.
+- **Objelerin belirme mesafesi:** Port'ta oyun bu değeri her seferinde 1'e çeviriyordu, ayar yalnız çimleri etkiliyordu; artık tutuluyor.
+- **Native düzeltmeleri:** ışın izleme kalitesi art arda değişince çökme, her açılışta 15-20 saniyelik gereksiz shader kontrolü.
+- **Port korumaları:** kesin çökme olan üç yer, Intel'de olmayan konsol komutları, AMD düzeltmeleri, 3-12 GB kartlarda bellek ayırma (son üçü ayrı ayrı açılır).
 
 **v2.7'de neler var**
 - **Güneş gölgeleri daha ucuz:** iki gölge programı ekran kartında üçte bir sürede bitiyor (Port Gellhorn'da 6,2 ms yerine 1,9 ms). Aynı yerde kare 76,7 ms'den 71,3 ms'ye indi. Ayarı yok, herkeste açık.
@@ -72,7 +82,7 @@ Oyun dosyalarını kullanıcının kendisinin sağladığı bir Xbox Series uyum
 - Hata raporlarında aynı adresteki tekrar eden istisnalar sayılır, log şişmez.
 - Launcher: son 5 oturum ve toplam oynama süresi, güncelleme bildirimi, Sürümler sayfası, DLSS 5 seçim kartı.
 
-**F4 menüsü (MENU HUB, launcher'dan açılır)**
+**F4 menüsü (Port'ta MENU HUB, launcher'dan açılır; Native'de hep var)**
 - Silahlar ve araç spawn
 - Uçma modu, ışınlanma
 - Ölümsüzlük, aranmama
@@ -84,7 +94,7 @@ Oyun dosyalarını kullanıcının kendisinin sağladığı bir Xbox Series uyum
 
 - Windows 10/11 64 bit, NVIDIA ekran kartı ve güncel sürücü (AMD ve Intel kartlar için motorda FSR ve XeSS var)
 - GTA VI Xbox Series 1.0.2.1 dosyaları
-- En az 16 GB RAM. Oyun ve shader önbelleği **SSD'de** olmalı: HDD'de önbellek okuması çok yavaşlar.
+- En az 16 GB RAM. Native için ayrıca yaklaşık 5 GB boş yer. Oyun ve shader önbelleği **SSD'de** olmalı: HDD'de önbellek okuması çok yavaşlar.
 
 ## Derleme
 
@@ -92,7 +102,7 @@ Oyun dosyalarını kullanıcının kendisinin sağladığı bir Xbox Series uyum
 cargo build --release -p larp
 ```
 
-`target/release/` altında çıkan motor exe'si, pakette `bin\GTA6.exe` olarak durur. Paket betikleri `paket/` klasöründe.
+`target/release/` altında çıkan motor exe'si, pakette `bin\GTA6.exe` olarak durur. Paket betikleri `paket/` klasöründe. PC (Native) sürümünün kaynağı ve derleme adımları [`native/`](native/) klasöründe.
 
 ## Tuşlar
 
@@ -105,10 +115,12 @@ cargo build --release -p larp
 
 ## Emeği geçenler
 
-- **[SHADDER](https://github.com/shadder6/SHADDER)** (shadder6): motorun temeli.
+- **PC (Native) sürümünün altyapısı:** [Tequila](https://github.com/recompdev/tequila) 0.7.1 (recompdev); üstüne geldiği projeler [native/ATTRIBUTION.md](native/ATTRIBUTION.md) içinde.
+- **[SHADDER](https://github.com/shadder6/SHADDER)** (shadder6): Xbox portunun temeli.
 - **[larp / LarpCity](https://github.com/larpcity/larp)** ve katkıcıları: motorun temeli.
 - **Coroq** (GPL-3.0-or-later): `shaders/replace/by-hand/` altındaki elle yazılmış hesap programları.
 - **Whiskey** (VODKA üzerinden): güneş gölgesi programlarının hızlı hâli.
+- **[Clancy](https://github.com/ka1qux/clancy-larp)**, **[VIctory Suspect](https://github.com/DKSus17/Suspect)**, **[larp-more-better](https://github.com/larp-more-better/larp-more-better)**: çökme korumaları, Intel ve AMD düzeltmeleri, belirme mesafesinin tutulması.
 - **[VODKA](https://github.com/skuza-oss/vodka)**, **VIctory**, **CptnTrainer**, **Z-ROX**, **mandy** (ProjectLeonida), **scripthook-vi** native veritabanı: menü özellikleri ve düzeltmeler. Alındıkları yer kaynak kodda yazılı.
 - Üçüncü taraf kütüphaneler: [CREDITS.md](CREDITS.md).
 
@@ -120,7 +132,7 @@ GPL-3.0-or-later ([LICENSE](LICENSE)).
 
 ## English
 
-**PANDİK** is a Windows compatibility layer that runs the Xbox Series (GDK, "Scarlett") build 1.0.2.1 of GTA VI on PC from your own dump. It is built on the open-source larp lineage (see the credits above). It ships no game data and no title executable.
+**PANDİK** runs the Xbox Series (GDK, "Scarlett") build 1.0.2.1 of GTA VI on Windows from your own dump, in two ways: a compatibility layer of the open-source larp lineage (the **Xbox port**), and since v3.0 a **PC (Native) version** that turns the player's own executable and shaders into a Windows program on the player's PC, on Tequila's native base (see the credits above). It ships no game data and no title executable.
 
 ### How it works
 
@@ -135,6 +147,14 @@ GPL-3.0-or-later ([LICENSE](LICENSE)).
 
 ### What PANDİK adds
 
+- **PC (Native) version (v3.0):** a second launcher (`PANDIK Launcher Native.bat`) beside the port's. The Windows program, the shader pack and the pipelines are made from the player's files and stay on the PC (about 5 GB). Settings and shaders are apart from the port's; saves are shared, the newest wins, and what is replaced is backed up.
+- **One glass look for both (v3.0):** F4 trainer, F9 figures and F10 settings drawn by the same code in both engines, Turkish and English, with mouse, keyboard and pad.
+- **Graphics levels (v3.0):** five levels and the player's own, in F10 and in both launchers. A level is asked for before it is taken: how many settings change, and whether the card has the memory it needs.
+- **Shaders made ready from the launcher (v3.0):** `shaders --prepare` in both engines makes what is missing without starting the game, with progress and time left.
+- **Finer textures sooner (v3.0; `fast_textures` in the port, built in natively):** the title asks for 5 finer texture levels a frame, a number made for 30 frames a second. The cap now follows the frame time and the card's free memory (up to four times the console's pace, the title's own when memory is short). In the port real-time reads also keep the title's order, two below-normal readers help while reads pile up, and uploads past 48 MB a frame wait for the next one, whole textures at a time.
+- **The distance objects appear at (v3.0):** the port's title writes 1 over its world detail scale, so `lod_scale` and `draw_scale` moved nothing but grass. It is held now, once a frame.
+- **Native fixes (v3.0):** each change of the ray-tracing quality lost 250 to 700 MB of address space and a few in a row ended the game; the memory page the two native programs share had two layouts, so every start looked at all pipelines again (15 to 20 s here).
+- **Port guards (v3.0):** three places where the title ends for certain answer "nothing", console instructions an Intel processor lacks are replaced where they first fault, two AMD translation forms, a card memory floor on 3 to 12 GB cards.
 - **F4 menu (MENU HUB):** an in-game menu that calls the game's own script natives: weapons, vehicle spawn, fly mode, teleport, god mode, wanted level, time, weather and traffic.
 - **PANDIK launcher:** one window for every engine setting, read from the engine itself (`GTA6.exe schema`), with VRAM-based tiers (6 GB / 8-12 GB / 16 GB+), presets, an FPS estimate, a game-files check and one-click log collection.
 - **Settings chosen for the PC (v2.6):** on a new install the launcher looks at the card, RAM, CPU and disks once and sets output size, upscaler mode, console profile, frame generation and the memory options. An existing `options.ini` is left as it is; the same choice is one click away as a preset.
@@ -175,6 +195,8 @@ GPL-3.0-or-later ([LICENSE](LICENSE)).
 | Story mode: the open world loads and is drawn | ✅ |
 | Playable on foot and driving, keyboard/mouse and controller | ✅ |
 | Shader pipelines | ✅ First start compiles about 60,000 pipelines (20-30 min), later starts load them from the cache |
+| PC (Native) version | ✅ Played on an RTX 3060, see below. Not tried on AMD or Intel cards, nor on 8 GB cards |
+| v3.0's texture, distance and ray-tracing changes | 🟡 Covered by unit tests, not yet played |
 | Built-in DLSS 5 (neural rendering) | ✅ Evaluated in game on RTX 3060 (openNR route) |
 | XeSS frame generation 3x | ✅ |
 | Long session stability | ✅ 4 h 10 min in the open world without a crash (one session, RTX 3060) |
@@ -182,6 +204,15 @@ GPL-3.0-or-later ([LICENSE](LICENSE)).
 | Full story completion | 🟡 Not verified |
 
 ### Playtest and measurements
+
+Playtest of 2026-12-27, the PC (Native) version (RTX 3060 12 GB, Ryzen 5 5500, 16 GB RAM):
+
+| | |
+|---|---|
+| Settings | 1920x1080 render, 3840x2160 output, DLSS Performance, no frame generation; other settings were changed during the session |
+| Length | 18.5 min, ended normally, no crash |
+| Rendered frame rate | 22.9 fps median, 18.7 to 29.9 fps for the middle 80% (85 log lines, one every 5 to 20 s) |
+| Build | The native engine just before v3.0's texture, distance and ray-tracing changes |
 
 Measured on 2026-12-26, the engine source of v2.7 (RTX 3060 12 GB, Ryzen 5 5500, 16 GB RAM, a browser and Discord open; Series X profile, 2560x1440 render, 3840x2160 output, DLSS Quality, no frame generation):
 
@@ -259,6 +290,8 @@ cargo test --workspace
 ```
 
 Tests: `cargo test -p larp-gpu -p larp-hle -p larp` (1,084 tests passing) and `cargo test -p larp-shader` (186 tests passing, including the per-program shader rules).
+
+The native version has its own workspace and steps: see [`native/README.md`](native/README.md).
 
 The engine executable built under `target/release/` goes in the package as `bin\GTA6.exe`. Package scripts are in `paket/`.
 

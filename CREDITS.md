@@ -10,7 +10,12 @@ PANDİK is distributed under the **GNU General Public License v3.0 or later** (`
 - **NVIDIA Image Scaling (MIT):** `crates/larp-gpu/src/nis/`
 - **VI-Ultrawide (MIT):** `crates/larp-ultrawide/`
 - **Coroq 1.5.1 (GPL-3.0-or-later):** the compute programs written by hand in `shaders/replace/by-hand/`, adapted to this layer's descriptors
+- **Clancy 2.1.0 (ka1qux, GPL-3.0-or-later):** console instructions replaced where they first fault (`crates/larp-loader/src/console_patch.rs`), the guard for entries without a type (`apps/larp/src/entry_type.rs`), the list of pipelines made only in play (`known-variants.bin`), the fog tile bounds (after larp #2998) and the two AMD translation forms in `crates/larp-shader`
+- **VIctory Suspect 2.3.0 (DKSus17, GPL-3.0-or-later):** the end of the 48-byte record pool (`apps/larp/src/poolend.rs`, by @sanleesam in VODKA), the "no model" check (`apps/larp/src/model_check.rs`, from Kelvaroq-Resurrectum 0.4.0), the card memory floor (`crates/larp-gpu/src/cardmem/reserve.rs`, after larp-more-better 740) and the keyboard shortcut guard (`crates/larp-core/src/shortcuts.rs`, from Coroq)
+- **vodka-continued (GPL-3.0-or-later):** buffer views asked again after a list cut (VODKA pull 90) and the split of the lists' view slots
+- **Tequila 0.7.1 (recompdev, GPL-3.0-or-later):** the native version (`native/`, see `native/ATTRIBUTION.md`); in the port the order real-time reads start in (`crates/larp-hle/src/modules/dstorage.rs`, after VODKA v0.9.1), the helpers beside the readers, the spreading of texture uploads over the frames (`crates/larp-gpu/src/mips/pace.rs`) and the memory rule of the texture cap (`crates/larp-hle/src/settings/tex_upgrades.rs`)
+- **larp-more-better v0.8.1 (GPL-3.0-or-later):** the distance objects appear at held every frame (`crates/larp-hle/src/settings.rs`)
 - Built upon the open-source GPL-3.0 GTA VI PC compatibility runtime ecosystem.
 
 ## PANDİK
-This fork (PANDİK) is built on SHADDER (github.com/shadder6/SHADDER) and larp (github.com/larpcity/larp), GPL-3.0-or-later; see README.md.
+This fork (PANDİK) is built on SHADDER (github.com/shadder6/SHADDER) and larp (github.com/larpcity/larp); its PC (Native) version on Tequila (github.com/recompdev/tequila), which itself builds on Darner, LarpSandwich Native, Hustler and others named in `native/ATTRIBUTION.md`. All GPL-3.0-or-later; see README.md.
