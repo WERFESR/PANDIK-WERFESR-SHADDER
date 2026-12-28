@@ -20,7 +20,7 @@ const OURS: [&str; 3] = ["ws2_32.dll", "winhttp.dll", "gameinput.dll"];
 const D3D12_VERSION: u32 = 620;
 const D3D12_FOLDER: &str = ".\\D3D12\\";
 
-const DATA: &[u8; 8] = b".pcdata\0";
+pub(crate) const DATA: &[u8; 8] = b".pcdata\0";
 const CODE: &[u8; 8] = b".pctext\0";
 const MAGIC: [u8; 8] = *b"HUSTLER2";
 /// Bytes of one entry of the section table, and of the relocation block for one address.
@@ -329,7 +329,6 @@ unsafe fn read(base: usize) -> Option<Own> {
     let word = |at| read_u32(head, at);
     let long = |at| Some(u64::from(word(at)?) | u64::from(word(at + 4)?) << 32);
     let table = opt + usize::from(half(file + 16)?);
-    let image = Mapped { base, size: word(opt + 56)? };
     let sections: Option<Vec<SectionInfo>> = (0..usize::from(half(file + 2)?))
         .map(|i| {
             let row = table + i * SECTION;
@@ -345,6 +344,8 @@ unsafe fn read(base: usize) -> Option<Own> {
         })
         .collect();
     let mut sections = sections?;
+    // (Not the size its headers name: those may say the console version's by now, for the mods' sake.)
+    let image = Mapped { base, size: sections.iter().map(|s| s.rva.checked_add(s.virtual_size)).collect::<Option<Vec<_>>>()?.into_iter().max()? };
     let data = sections.iter().find(|s| s.name.as_bytes() == &DATA[..7])?;
     let kept: Kept = image.word(data.rva)?;
     if kept.magic != MAGIC || kept.sections as usize + 2 != sections.len() {
@@ -464,6 +465,12 @@ mod tests {
             assert_eq!((own.hash, own.name.as_str()), ([7; 32], "Seven (d7)"));
             assert_eq!((own.info.entry_rva, own.info.size_of_image), (info.entry_rva, info.size_of_image));
             assert_eq!((own.info.timestamp, own.info.image_base), (info.timestamp, info.image_base));
+            // Once its headers say the console version's size, for the mods, it is still known as ours.
+            crate::mods::say_the_consoles_size(base);
+            // SAFETY: as above.
+            let (now, head) = unsafe { (read(base), std::slice::from_raw_parts(base as *const u8, 0x1000)) };
+            assert_eq!(read_u32(head, layout::optional_header_offset(head).unwrap() + 56), Some(info.size_of_image));
+            assert_eq!(now.map(|now| (now.hash, now.name, now.info.size_of_image)), Some(([7; 32], "Seven (d7)".to_owned(), info.size_of_image)));
             let places = |i: &ImageInfo| {
                 let rows = i.imports.iter().flat_map(|m| m.entries.iter().map(|e| (m.dll.clone(), e.symbol.clone(), e.iat_slot_rva)));
                 (rows.collect::<Vec<_>>(), i.sections.iter().map(|s| (s.name.clone(), s.rva, s.virtual_size.min(1))).collect::<Vec<_>>())

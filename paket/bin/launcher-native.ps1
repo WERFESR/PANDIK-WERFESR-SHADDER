@@ -252,6 +252,7 @@ $script:NtXaml = @'
       </TabItem>
 
 @TROPHY@
+@MODS@
     </TabControl>
 
     @FOOT@
@@ -531,6 +532,54 @@ function Update-GameState {
 # =====================================================================================================
 #  Oyunu başlatma
 # =====================================================================================================
+# ---- Modlar sayfası (modlar.ps1) ----------------------------------------------------------------------------------
+function Get-ModLogText($Since = $null) {
+    $p = Join-Path $script:NtLogs 'tequila-native.log'
+    if ((Test-Path -LiteralPath $p) -and (-not $Since -or (Get-Item -LiteralPath $p).LastWriteTime -ge $Since)) { return (Read-SharedText $p) }
+    return ''
+}
+function Get-ModMasterText([bool]$On) {
+    if (-not $On) { return 'Kapalı: Native hiçbir modu yüklemez.' }
+    return 'Native, Port ile aynı klasördeki açık modları kendisi yükler. Modların çoğu Port için yazıldı; Native''de her biri çalışmayabilir. Oyun açılmazsa launcher hangi modda kaldığını söyler.'
+}
+
+# "Modları kontrol et": oyunun programı modları yükleyip oyunu başlatmadan kapanır.
+function Start-ModCheck {
+    if ($script:McProc) { return }
+    if (Get-AnyGameRunning) { Set-Status 'Oyun açıkken modlara bakılamaz: önce oyunu kapat.' 'warn'; return }
+    if (Test-ShaderWork) { Set-Status 'Shader''lar hazırlanıyor: bitince ya da durdurunca tekrar bas.' 'warn'; return }
+    if (-not (Test-Path -LiteralPath $script:NtGameExe)) { Set-Status 'Native daha hiç açılmamış: önce oyunu bir kez aç, sonra modlara bakılabilir.' 'warn'; return }
+    Remove-Item -LiteralPath $script:NtModLog -Force -ErrorAction SilentlyContinue
+    $script:McProc = Start-Process -FilePath 'powershell.exe' -WindowStyle Hidden -PassThru -WorkingDirectory $script:Root -ArgumentList @(
+        '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + (Join-Path $script:BinDir 'native-baslat.ps1') + '"'), '-Mods', '-PackageRoot', ('"' + $script:Root + '"'))
+    $null = $script:McProc.Handle
+    $script:UI.BtnModCheck.IsEnabled = $false; $script:UI.BtnModCheck.Content = 'Kontrol ediliyor'
+    Set-Status 'Modlara bakılıyor: oyuna girmeden yükleniyorlar, yaklaşık yarım dakika sürer.' 'info'
+    if (-not $script:McTimer) {
+        $script:McTimer = New-Object Windows.Threading.DispatcherTimer; $script:McTimer.Interval = [TimeSpan]::FromMilliseconds(700)
+        $script:McTimer.Add_Tick({ Invoke-Guard { if ($script:McProc -and $script:McProc.HasExited) { Stop-ModCheck } } })
+    }
+    $script:McTimer.Start()
+}
+
+function Stop-ModCheck {
+    $script:McTimer.Stop(); $script:McProc = $null
+    $u = $script:UI
+    $u.BtnModCheck.IsEnabled = $true; $u.BtnModCheck.Content = 'Modları kontrol et'
+    $log = if (Test-Path -LiteralPath $script:NtModLog) { Read-SharedText $script:NtModLog } else { '' }
+    $vice = Join-Path (Get-ModDir) 'ViceHook.log'
+    $r = Format-ModCheck (Get-ModCheck $log) $(if (Test-Path -LiteralPath $vice) { Read-SharedText $vice } else { '' })
+    $u.ModResultTitle.Text = $r.Title; $u.ModResultText.Text = ($r.Points -join "`n"); $u.ModResult.Visibility = 'Visible'
+    Update-ModView
+    Set-Status $r.Title $(if ($r.Ok) { 'ok' } else { 'warn' })
+}
+
+# Oyun modları yüklerken ya da hemen ardından kapandıysa: hangi mod ('' belli değil), yoksa $null.
+function Get-ModFailure([string]$Log) {
+    if ($Log -notmatch 'mods: loading ' -or $Log -match 'the game begins') { return $null }
+    return (Get-ModCulprit $Log)
+}
+
 function Start-Game([string]$Variant) {
     if (Get-GameRunning) { Update-GameState; Set-Status 'Oyun zaten açık.' 'warn'; return }
     if (@(Get-NativeMissing).Count) { Set-Status "Başlatılamaz, eksik dosya var: $((Get-NativeMissing) -join ', ')" 'err'; return }
@@ -548,8 +597,10 @@ function Start-Game([string]$Variant) {
     }
     Clear-NativeScreen
     Remove-Item -LiteralPath $script:NtRunLog -Force -ErrorAction SilentlyContinue
-    $script:StProc = Start-Process -FilePath 'powershell.exe' -WindowStyle Hidden -PassThru -WorkingDirectory $script:Root -ArgumentList @(
-        '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + (Join-Path $script:BinDir 'native-baslat.ps1') + '"'), '-Screen', '-PackageRoot', ('"' + $script:Root + '"'))
+    $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + (Join-Path $script:BinDir 'native-baslat.ps1') + '"'), '-Screen', '-PackageRoot', ('"' + $script:Root + '"'))
+    if ($Variant -eq 'nomods') { $a += '-NoMods' }
+    $script:StBegan = Get-Date
+    $script:StProc = Start-Process -FilePath 'powershell.exe' -WindowStyle Hidden -PassThru -WorkingDirectory $script:Root -ArgumentList $a
     $null = $script:StProc.Handle
     $script:StGameAt = $null; $script:StQuitAt = $null; $script:StTicks = 0
     Set-StartScreen $null
@@ -599,8 +650,14 @@ function Step-StartScreen {
     if ($script:StTicks % 4) { return }
     if ((Get-NativeRunning) -eq 'game') {
         if (-not $script:StGameAt) { $script:StGameAt = Get-Date }
-        elseif (((Get-Date) - $script:StGameAt).TotalSeconds -ge 6) { $script:StTimer.Stop(); $script:ClosingForGame = $true; $script:Win.Close() }
+        elseif (((Get-Date) - $script:StGameAt).TotalSeconds -ge 6 -and (Test-ModsIn ((Get-Date) - $script:StGameAt).TotalSeconds)) { $script:StTimer.Stop(); $script:ClosingForGame = $true; $script:Win.Close() }
     }
+}
+
+# Modlar açıkken pencere, oyun gerçekten başlayana kadar bekler: modla açılamazsa söyleyecek biri kalsın (en çok 2 dakika).
+function Test-ModsIn([double]$Seconds) {
+    if ($Seconds -gt 120 -or [string]$script:St.OptOrig['mods'] -eq '0' -or -not @(Get-ModList (Get-ModDir) | Where-Object { $_.On }).Count) { return $true }
+    return ((Get-ModLogText $script:StBegan) -match 'the game begins')
 }
 
 function Read-SharedText([string]$Path) {
@@ -622,7 +679,18 @@ function Stop-StartScreen([string]$Why = '') {
             $Why = 'Motor beklenmedik şekilde kapandı.' + $(if ($err -match '(?m)^Error: (.+)$') { ' Söylediği: ' + (Get-NativeReason $Matches[1].Trim()).TrimEnd('.') + '.' } else { '' }) + ' Ayrıntısı Günlük sayfasında; sürerse oradaki Logları topla ile zip''i gönder.'
         }
     }
-    Update-GameState; Update-NtPlayTime
+    Update-GameState; Update-NtPlayTime; Update-ModView
+    # Modlar yüklenirken kapandıysa sebebi büyük ihtimalle bellidir: o modu kapatıp ya da modsuz yeniden denenir.
+    $mod = $(if ($quit) { $null } else { Get-ModFailure (Get-ModLogText $script:StBegan) })
+    if ($null -ne $mod) {
+        Set-Status 'Oyun modlarla açılamadı.' 'err'
+        $one = @(Get-ModList (Get-ModDir) | Where-Object { $_.On -and $mod -and $_.Name -ieq $mod })
+        $say = $(if ($one.Count) { "$mod yüklenirken oyun kapandı." } else { 'Modlar yüklendikten hemen sonra oyun kapandı; hangisinin yaptığı belli değil. Modsuz açılırsa modları Modlar sayfasından birer birer dene.' })
+        $b = @($(if ($one.Count) { "$mod kapat ve yeniden aç" }), 'Bu sefer modsuz aç', 'Vazgeç' | Where-Object { $_ })
+        $r = $b[(Show-Dialog 'Oyun modlarla açılamadı' $say @() $b)]
+        if ($one.Count -and $r -eq $b[0]) { Set-ModOn (Get-ModDir) $one[0] $false; Update-ModView; Start-Game '' } elseif ($r -eq 'Bu sefer modsuz aç') { Start-Game 'nomods' }
+        return
+    }
     if ($Why) { Set-Status 'Oyun açılamadı.' 'err'; [void](Show-Dialog 'Oyun açılamadı' $Why @() @('Tamam')) }
     else { Set-Status $(if ($quit) { 'Başlatma iptal edildi. Hazırlananlar kaldı.' } else { 'Oyun kapandı.' }) 'info' }
 }
@@ -639,7 +707,7 @@ function Stop-NtEngine {
 #  Pencereyi kur
 # =====================================================================================================
 function Build-MainWindow {
-    $xaml = $script:NtXaml.Replace('@SHEETS@', (Get-SheetTabsXaml)).Replace('@SHADERS@', $script:ShaderCardXaml).Replace('@KONTROL@', $script:NtKontrol).Replace('@FOOT@', $script:NtFoot).Replace('@TROPHY@', $script:NtTrophy).Replace('@NS@', $script:NS).Replace('@RES@', (Get-FullResources))
+    $xaml = $script:NtXaml.Replace('@SHEETS@', (Get-SheetTabsXaml)).Replace('@SHADERS@', $script:ShaderCardXaml).Replace('@KONTROL@', $script:NtKontrol).Replace('@FOOT@', $script:NtFoot).Replace('@TROPHY@', $script:NtTrophy).Replace('@MODS@', $script:ModXaml).Replace('@NS@', $script:NS).Replace('@RES@', (Get-FullResources))
     $script:Win = New-Xaml $xaml
     $w = $script:Win
     $ui = @{}
@@ -665,6 +733,10 @@ function Build-MainWindow {
     Update-Dirty
 
     Register-ControlEvents
+    if ($script:HasMods) {
+        Register-ModEvents; $ui.BtnModCheck.Visibility = 'Visible'
+        $ui.BtnModCheck.Add_Click({ param($snd, $ea) Invoke-Guard { Start-ModCheck } })
+    }
     foreach ($rb in 'QcS', 'QcX') { $ui[$rb].Add_Checked({ param($snd, $ea) if ($script:Loading) { return } Invoke-Guard { Set-NtOption 'console' ([string]$snd.Tag) } }) }
     $ui.SaveShared.Add_Click({ param($snd, $ea) Invoke-Guard { Set-NtOption 'shared_saves' $(if ($snd.IsChecked) { '1' } else { '0' }) } })
     $ui.BtnAllSettings.Add_Click({ param($snd, $ea) $script:UI.Tabs.SelectedIndex = 1 })
@@ -693,7 +765,7 @@ function Build-MainWindow {
         try { Start-Process explorer.exe ('/select,"' + $r.Path + '"') } catch { } } })
     $ui.BtnLogRefresh.Add_Click({ param($snd, $ea) Invoke-Guard { Update-LogView } })
     $ui.Tabs.Add_SelectionChanged({ param($snd, $ea) if ($ea.OriginalSource -ne $snd) { return }
-        Invoke-Guard { if ($snd.SelectedIndex -eq 3) { Update-LogView } elseif ($snd.SelectedIndex -eq 2) { Update-NtFiles } elseif ($snd.SelectedIndex -eq 4) { Update-TrophyView } } })
+        Invoke-Guard { if ($snd.SelectedIndex -eq 3) { Update-LogView } elseif ($snd.SelectedIndex -eq 2) { Update-NtFiles } elseif ($snd.SelectedIndex -eq 4) { Update-TrophyView } elseif ($snd.SelectedIndex -eq 5) { Update-ModView } } })
 
     $w.Add_PreviewKeyDown({ param($snd, $ea)
         if ($ea.Key -eq 'S' -and ([Windows.Input.Keyboard]::Modifiers -band [Windows.Input.ModifierKeys]::Control)) { $ea.Handled = $true; Invoke-Guard { [void](Save-All); Sync-Options } } })
@@ -724,10 +796,10 @@ function Invoke-NtRender([string]$OutDir) {
     $pages = @(@(0, -1, 'oyna'), @(0, -1, 'oyna-uzun'))
     $n = $u.SetTabs.Items.Count
     for ($i = 0; $i -lt $n; $i++) { $pages += , @(1, $i, ('ayarlar-' + (@(Get-Sheets | ForEach-Object { $_.Id }) + 'kontroller', 'baslatma')[$i])) }
-    $pages += @(@(2, -1, 'dosyalar'), @(3, -1, 'gunluk'), @(4, -1, 'basarimlar'))
+    $pages += @(@(2, -1, 'dosyalar'), @(3, -1, 'gunluk'), @(4, -1, 'basarimlar'), @(5, -1, 'modlar'))
     foreach ($pg in $pages) {
         $u.Tabs.SelectedIndex = $pg[0]; if ($pg[1] -ge 0) { $u.SetTabs.SelectedIndex = $pg[1] }
-        if ($pg[0] -eq 3) { Update-LogView } elseif ($pg[0] -eq 4) { Update-TrophyView }
+        if ($pg[0] -eq 3) { Update-LogView } elseif ($pg[0] -eq 4) { Update-TrophyView } elseif ($pg[0] -eq 5) { Update-ModView }
         Save-Png $root (Join-Path $OutDir "native-$($pg[2]).png") 1240 $(if ($pg[2] -like '*uzun') { 1500 } else { 820 })
     }
     $u.Tabs.SelectedIndex = 1; $u.SetTabs.SelectedIndex = $n - 1
@@ -747,6 +819,11 @@ function Invoke-NtSelfTest {
     $script:NtOk = 0; $script:NtBad = 0
     function T([string]$Name, [bool]$Is) { if ($Is) { $script:NtOk++ } else { $script:NtBad++; Write-Host "HATA  $Name" } }
     # Ayar listesi: varsayılanlar geçerli, adlar tek, ortam kuralları düzgün.
+    if ($script:HasMods) {
+        Test-Mods { param($n, $is) T $n $is }
+        $ml = "x mods: loading a.dll`r`nx mod loaded mod_name=a path=D:\a.dll`r`nx mods: loading b.dll`r`n"
+        T 'modla açılamayan oyun' ((Get-ModFailure $ml) -eq 'b.dll' -and (Get-ModFailure ($ml + "x mods: in place count=2`r`n")) -eq '' -and $null -eq (Get-ModFailure ($ml + 'x everything is in place; the game begins')) -and $null -eq (Get-ModFailure 'x started'))
+    } else { T 'modlar.ps1 pakette' $false }
     T 'ayar adları tek' ($script:NtById.Count -eq $script:NtDefs.Count)
     foreach ($d in $script:NtDefs) {
         T "varsayılan geçerli: $($d.id)" (Test-NativeOption ([string]$d.id) ([string]$d.default))
@@ -779,6 +856,10 @@ function Invoke-NtSelfTest {
     $tx = [ordered]@{}; foreach ($k in $o.Keys) { $tx[$k] = $o[$k] }; foreach ($k in 'textureKeep', 'finerTextures', 'driveTextures', 'worldLoader', 'aniso16') { $tx[$k] = '1' }; $xe = Get-NativeEnvironment $tx 'X:\oyun' $cpu
     $late = [ordered]@{ LARP_TEXTURE_KEEP = '15'; LARP_FINER_TEXTURES = '1'; LARP_FAST_DRIVE_TEXTURES = '1'; LARP_READ_HELPERS = '2'; LARP_WORLD_LOADER = 'late'; LARP_NEAR_DETAIL = '1'; LARP_ANISO_ALL = '1' }
     T 'geç gelen dokular' (@($late.Keys | Where-Object { [string]$xe[$_] -cne $late[$_] -or $e.Contains($_) }).Count -eq 0)
+    # (Modlar: Port'un klasörü ve çalışma klasörü; kapalıyken hiçbiri.)
+    $mo = [ordered]@{}; foreach ($k in $o.Keys) { $mo[$k] = $o[$k] }; $mo['mods'] = '0'; $mo['modsKeepJobs'] = '1'; $me = Get-NativeEnvironment $mo 'X:\oyun' $cpu
+    $hasMods = Test-Path -LiteralPath (Join-Path $script:Root 'bin\mods')
+    T 'modların ortamı' ($me['LARP_NO_MODS'] -eq '1' -and $me['LARP_MODS_KEEP_JOB_HOOKS'] -eq '1' -and -not $me.Contains('LARP_MODS_DIR') -and -not $e.Contains('LARP_NO_MODS') -and -not $e.Contains('LARP_MODS_KEEP_JOB_HOOKS') -and $e.Contains('LARP_MODS_DIR') -eq $hasMods -and (-not $hasMods -or $e['LARP_MODS_HOME'] -eq $script:Root))
     # (Sayı yazılmadıkça motorun 40 GB boş yer şartı durur.)
     $dc = [ordered]@{}; foreach ($k in $o.Keys) { $dc[$k] = $o[$k] }; $dc['dstorageCacheGb'] = '9'; $de = Get-NativeEnvironment $dc 'X:\oyun' $cpu
     T 'doku önbelleği' ($de['LARP_DSTORAGE_CACHE_GB'] -eq '9' -and $de['LARP_KEEP_MIN_FREE_MB'] -eq '6144' -and -not $e.Contains('LARP_DSTORAGE_CACHE_GB') -and -not $e.Contains('LARP_KEEP_MIN_FREE_MB'))
@@ -812,6 +893,11 @@ function Invoke-NtSelfTest {
         T 'kayıt: ikinci kez iş yok' ((Sync-NativeSaves $t) -eq '')
         [IO.File]::WriteAllText("$t\data\7952987A\saves\p\v2\1", 'ileri')
         T 'kayıt: Port ilerleyince tersi' ((Sync-NativeSaves $t) -eq 'port' -and (Test-Path "$t\data-native\7952987A\saves\p\v2\1"))
+        [IO.File]::WriteAllText("$t\data\homestead-owned.tsv", 'port'); [IO.File]::WriteAllText("$t\data-native\homestead-owned.tsv", 'native')
+        [IO.File]::SetLastWriteTimeUtc("$t\data\homestead-owned.tsv", (Get-Date).ToUniversalTime().AddMinutes(-5))
+        [IO.File]::WriteAllText("$t\data\homestead-ledger.tsv", 'defter'); [IO.File]::WriteAllText("$t\data\homestead-layout.lock", '')
+        T 'kayıt: modların kayıtları, yenisi ikisine' ((Sync-ModRecords $t) -eq 2 -and [IO.File]::ReadAllText("$t\data\homestead-owned.tsv") -eq 'native' -and [IO.File]::ReadAllText("$t\data-native\homestead-ledger.tsv") -eq 'defter')
+        T 'kayıt: modların kilidi geçmez, eskisi yedekte' (-not (Test-Path "$t\data-native\homestead-layout.lock") -and @(Get-ChildItem "$t\data\kayit-yedek\mod-kayitlari" -Filter '*-port-homestead-owned.tsv').Count -eq 1 -and (Sync-ModRecords $t) -eq 0)
         Remove-Item -LiteralPath "$t\data" -Recurse -Force
         T 'kayıt: Port hiç yoksa' ((Sync-NativeSaves $t) -eq 'native' -and (Test-Path "$t\data\7952987A\saves\p\v2\1"))
     } finally { Remove-Item -LiteralPath $t -Recurse -Force -ErrorAction SilentlyContinue }

@@ -761,6 +761,27 @@
    }
   },
   {
+   "id": "mods",
+   "group": "Modlar",
+   "label": "Modları yükle",
+   "hint": "Port'un mod klasöründeki (bin\\mods) .dll ve .asi modlar Native'de de yüklenir; ayrıca bir şey kopyalamana gerek yok. Tek tek açıp kapatmak ve oyuna girmeden kontrol etmek için Modlar sayfasını kullan. Klasör boşsa hiçbir şey değişmez.",
+   "type": "bool",
+   "default": "1"
+  },
+  {
+   "id": "modsKeepJobs",
+   "group": "Modlar",
+   "label": "Modluyken işlemci hızlandırmaları açık kalsın",
+   "hint": "Mod varken motorun altı işlemci hızlandırması kapanır, çünkü çoğu modla çakışıyor. Bunu açarsan modlu oyunda da çalışırlar: FPS biraz artabilir, oyun çökebilir. Yalnız modların sorunsuz çalıştığını gördükten sonra dene.",
+   "type": "bool",
+   "default": "0",
+   "env": {
+    "1": {
+     "LARP_MODS_KEEP_JOB_HOOKS": "1"
+    }
+   }
+  },
+  {
    "id": "shared_saves",
    "group": "PANDİK",
    "label": "Kayıtlar Port ile ortak",

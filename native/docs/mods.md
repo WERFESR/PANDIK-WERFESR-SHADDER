@@ -16,6 +16,12 @@ mods, so they are off while mods are loaded, which is a little slower.
 you name. Changes made with any of the tools below apply at
 the next start.
 
+The native engine loads mods at the same point, right before the title starts. Mods made for the port, where
+the game is `larp-image-<build>.dll`, find it there too, and its headers in memory say the console version's
+size, by which many of them know their build. `LARP_MODS_HOME=<folder>` names the working folder for
+mods that open files as `mods\Name\...`, and `LARP_MODS_CHECK=1` loads the mods, writes to the log which places
+in the game they changed, and ends without playing.
+
 ## The mods folder
 
 ```

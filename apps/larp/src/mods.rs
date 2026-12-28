@@ -75,6 +75,8 @@ fn load_folders(folders: Vec<Vec<PathBuf>>, mut load: impl FnMut(&Path) -> Resul
     let lower = |p: &Path| p.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase());
     let mut seen: HashSet<String> = HashSet::new();
     let mut load_one = |path: PathBuf, event: &mut dyn FnMut(ModEvent)| -> bool {
+        // (Said before: if a mod takes the program down with it, the log's last line names it.)
+        tracing::info!("mods: loading {}", path.file_name().unwrap_or_default().to_string_lossy());
         match load(&path) {
             Ok(()) => {
                 event(ModEvent::Loaded(path));

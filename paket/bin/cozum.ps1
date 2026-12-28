@@ -10,17 +10,31 @@
 
 $script:Inv = [Globalization.CultureInfo]::InvariantCulture
 
+# Eşit aralıklarla gelen uzun kareler (0,15 sn ve üstü). $Frames: her birinin başladığı an, saniye. Motorun kuralıyla aynı (rhythm.rs): art arda
+# 8 aralığın en az 6'sı ortancasından en çok %12 sapar. Dönen: aralık (sn) ve bu kurala uyan yer sayısı; ritim yoksa $null.
+function Get-Rhythm([double[]]$Frames) {
+    $found = @()
+    for ($i = 8; $i -lt $Frames.Count; $i++) {
+        $g = @(for ($k = $i - 7; $k -le $i; $k++) { $Frames[$k] - $Frames[$k - 1] }); $s = @($g | Sort-Object); $mid = [double]$s[4]
+        if ($mid -lt 0.8 -or $mid -gt 12) { continue }
+        if (@($g | Where-Object { [math]::Abs($_ / $mid - 1) -le 0.12 }).Count -ge 6) { $found += $mid }
+    }
+    if (-not $found.Count) { return $null }
+    $s = @($found | Sort-Object)
+    return [pscustomobject]@{ Every = [double]$s[[int][math]::Floor($s.Count / 2)]; Places = $found.Count }
+}
+
 # Son oyunun logundan sayılar. Dünyaya giriş: ilk shader takılması ya da 3000'den fazla çizimli ilk FPS satırı.
 function Get-LogMetrics([string]$Text) {
     $m = [ordered]@{
         Entry = $null; WorldSec = 0.0; Stalls = 0; StallMs = 0.0; Hitches = 0; BigHitches = 0; Fps = @(); FpsMedian = 0.0
         Floor1Phys = $null; Kept = $null; Int8 = $false; Mfg = $false; Generator = ''; Multiplier = 0
-        Disk112 = $false; NrUs = $null; NrOn = $false; NrInterrupted = $false; Lines = 0; Sys = @(); DeviceSec = 0.0
+        Disk112 = $false; NrUs = $null; NrOn = $false; NrInterrupted = $false; Lines = 0; Sys = @(); DeviceSec = 0.0; Rhythm = $null; RhythmSaid = $false; RhythmLooks = 0; RhythmBy = @{}
     }
     if (-not $Text) { return [pscustomobject]$m }
     $lines = $Text -split "`r?`n"
     $m.Lines = $lines.Count
-    $last = $null; $devFrom = $null
+    $last = $null; $devFrom = $null; $long = New-Object 'Collections.Generic.List[double]'
     $tsRe = [regex]'^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?)Z'
     foreach ($ln in $lines) {
         $tm = $tsRe.Match($ln)
@@ -41,6 +55,9 @@ function Get-LogMetrics([string]$Text) {
         if ($ln -match 'DLSS frame generation: on, (\d) generated') { $m.Generator = 'dlss'; $m.Multiplier = 1 + [int]$Matches[1] }
         if ($ln -match 'XeSS frame generation: [\d.]+ presents a second' -and $m.Generator -ne 'dlss') { $m.Generator = 'xess' }
         if ($ln -match 'os error 112') { $m.Disk112 = $true }
+        if ($ln -match 'hitch rhythm: the long frames come evenly') { $m.RhythmSaid = $true }
+        if ($ln -match 'hitch rhythm: this ran inside .*?module=(.+?) seen=(\d+) looks=(\d+)') { $m.RhythmBy[$Matches[1].Trim('"')] = [int]$Matches[2]; $m.RhythmLooks = [int]$Matches[3] }
+        if ($ln -match 'hitch rhythm: no mod ran inside .*?looks=(\d+)') { $m.RhythmLooks = [int]$Matches[1] }
         if ($ln -match 'DLSS neural rendering: the first frame was evaluated') { $m.NrOn = $true }
         if ($ln -match 'DLSS neural rendering: GPU timing .*gpu_eval_us=([\d.]+)') { $m.NrUs = [double]::Parse($Matches[1], $script:Inv) }
         if ($ln -match 'Previous NR session was interrupted') { $m.NrInterrupted = $true }
@@ -54,10 +71,12 @@ function Get-LogMetrics([string]$Text) {
             $d = [double]::Parse($Matches[1], $script:Inv)
             if ($d -gt 100) { $m.Hitches++ }
             if ($d -gt 500) { $m.BigHitches++ }
+            if ($d -ge 150 -and $last) { $long.Add($last.TimeOfDay.TotalSeconds + 86400 * ($last.Date - $m.Entry.Date).Days - $d / 1000) }
         }
         if ($ln -match 'larp_gpu::host: ([\d.]+) fps, ') { $m.Fps += [double]::Parse($Matches[1], $script:Inv) }
     }
     if ($m.Entry -and $last) { $m.WorldSec = [math]::Max(0, ($last - $m.Entry).TotalSeconds) }
+    $m.Rhythm = Get-Rhythm $long.ToArray()
     if ($m.Fps.Count) { $s = @($m.Fps | Sort-Object); $m.FpsMedian = $s[[int][math]::Floor($s.Count / 2)] }
     return [pscustomobject]$m
 }
@@ -95,6 +114,25 @@ function Get-LogFindings([string]$Bin, $M, [hashtable]$Opt, [hashtable]$F10, $Sy
         try { $dx = [double](Get-ChildItem -LiteralPath $dxDir -File -ErrorAction Stop | Measure-Object Length -Sum).Sum / 1GB } catch { }
         $size = if ($dx -ge 1) { " (şu an {0:0.#} GB)" -f $dx } else { '' }
         & $add 'dxcache' 'warn' 'Ekran kartı sürücüsü çok geç açıldı' ("Oyun açılırken NVIDIA sürücüsü {0:0} saniye bekletti (normali birkaç saniye). Sürücü büyük ihtimalle kendi shader önbelleğini{1} baştan sona okudu; bu sırada RAM doluyor ve motor daha az boş RAM ile başlıyor.{2} Çözüm: oyun kapalıyken %LOCALAPPDATA%\NVIDIA\DXCache klasörünün içini boşalt. Sürücü onu yeniden oluşturur; sonraki ilk açılışta shader'lar bir kez yeniden hazırlanabilir. (Bu otomatik yapılmaz.)" -f $M.DeviceSec, $size, $moved) @()
+    }
+    # 0b. Eşit aralıklarla gelen takılma: biri oyunun iş parçacığında düzenli bir iş yapıyor. Motor birkaçına bakıp kimin çalıştığını yazar.
+    if ($M.Rhythm -and ($M.Rhythm.Places -ge 5 -or $M.RhythmSaid)) {
+        $run = if (Get-Command Get-ModRun -ErrorAction SilentlyContinue) { Get-ModRun $Text } else { @{} }
+        $mods = @($run.Keys | Where-Object { $run[$_] -in 'yes', 'host' } | Sort-Object)
+        $dir = if ($Bin) { Join-Path $Bin 'mods' } else { '' }
+        $half = [math]::Max(2, [math]::Ceiling($M.RhythmLooks / 2))
+        # (ViceHook ötekileri çalıştıran moddur: her birinin altında görünür, tek başına suçlanmaz.)
+        $by = @($M.RhythmBy.Keys | Where-Object { $M.RhythmBy[$_] -ge $half -and $_ -ine 'ViceHook.dll' -and $mods -contains [IO.Path]::GetFileNameWithoutExtension($_).ToLowerInvariant() } | Sort-Object { -$M.RhythmBy[$_] })
+        $why = "Son oyunda her {0:0.0} saniyede bir, saat gibi düzenli gelen uzun takılmalar var. Rastgele takılmanın çok sebebi olur; böyle düzenli olanı, oyunun içinde belli aralıkla iş yapan bir şey yapar ve bu çoğu zaman bir moddur." -f $M.Rhythm.Every
+        $ch = @()
+        if ($by.Count) {
+            $why += " Motor bu takılmaların {0} tanesine o anda baktı; {1} tanesinde oyunun içinde {2} çalışıyordu. Çözüm: bu modu kapatıp tekrar oyna; takılma geçmezse Modlar sayfasından geri aç." -f $M.RhythmLooks, $M.RhythmBy[$by[0]], $by[0]
+            $f = if ($dir) { Join-Path $dir $by[0] } else { '' }
+            if ($f -and (Test-Path -LiteralPath $f)) { $ch += @{ Kind = 'off'; Path = $f } }
+        } elseif ($mods.Count) {
+            $why += " Yüklü modlar: {0}. Hangisi olduğu bu logdan belli değil. Modlar sayfasında 'Modları yükle' anahtarını kapatıp bir kez oyna: takılma geçerse modları birer birer geri aç." -f ($mods -join ', ')
+        } else { $why += " Bu oyunda yüklü mod yoktu; Logları topla ile zip'i gönder ki sebebine bakılsın." }
+        & $add 'ritim' 'warn' ("Her {0:0.0} saniyede bir takılma" -f $M.Rhythm.Every) $why $ch
     }
     # 1. Boş RAM azken dünyada çizilen pipeline'lar önceden hazırlanmadı: oyun içinde shader takılması.
     if ($null -ne $M.Floor1Phys -and (& $o 'drawn_preload_low_ram') -ne '1' -and ($M.Stalls -ge 15 -or ($null -ne $M.Kept -and $M.Kept -lt 1000))) {

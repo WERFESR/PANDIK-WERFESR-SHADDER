@@ -29,6 +29,13 @@ Oyun dosyalarını kullanıcının kendisinin sağladığı bir Xbox Series uyum
 - **Logları analiz et ve ayarla:** son oyunun logundan takılma ve FPS düşüşünün sebebini bulur, çözecek ayarı tek tek sorar ve onaylanırsa uygular. PC kurulumu sayfası disk, RAM, sürücü ve eklenti sorunlarını da gösterir.
 - **Discord:** isteğe bağlı "GTA VI oynuyor" durumu; altında oyundan okunan bilgi (karakter, araç, hız, aranma, saat).
 
+**v3.2'de neler var**
+- **Port modları Native'de:** `bin\mods` klasöründeki `.dll` ve `.asi` modları iki sürüm de kendiliğinden yükler. Motor oyunu modlara konsoldaki adıyla ve boyutuyla gösterir; bunlar olmadan birçok mod yükleniyor ama oyunu tanımayıp kapanıyordu.
+- **Modlar sayfası (iki launcher'da da):** modları tek tek ya da hepsini birden aç kapa. Native'de "Modları kontrol et" modları oyuna girmeden dener; oyun bir mod yüzünden açılmazsa launcher söyler ve modsuz açmayı önerir.
+- **Homestead kayıtları** oyun kayıtları gibi iki sürümde ortaktır.
+- **Düzenli takılma teşhisi (Port):** birkaç saniyede bir gelen uzun takılmalarda oyunun içinde hangi modun çalıştığını motor günlüğe yazar, "Logları analiz et ve ayarla" söyler.
+- **RAM dolunca (Port):** sürücünün shader dosyaları, doku ayarlarından biri açıkken oyun sırasında da geri verilir.
+
 **v3.1'de neler var**
 - **Geç netleşen dokular ve sonradan beliren parçalar (iki sürümde de, ayrı ayrı açılan dört ayar):** sebepleri oyunun kendi yükleme kurallarında bulundu.
   - *Dokuları elde tut:* oyun, yarım saniye görünmeyen dokuyu yer olsa da atıyordu; yer varken 15 saniye tutulur.
@@ -167,6 +174,9 @@ GPL-3.0-or-later ([LICENSE](LICENSE)).
 - **One glass look for both (v3.0):** F4 trainer, F9 figures and F10 settings drawn by the same code in both engines, Turkish and English, with mouse, keyboard and pad.
 - **Graphics levels (v3.0):** five levels and the player's own, in F10 and in both launchers. A level is asked for before it is taken: how many settings change, and whether the card has the memory it needs.
 - **Shaders made ready from the launcher (v3.0):** `shaders --prepare` in both engines makes what is missing without starting the game, with progress and time left.
+- **The port's mods in the native version (v3.2):** `.dll` and `.asi` files in `bin\mods` are loaded by both. The game answers to its console name (`larp-image-<build>.dll`) for modules of the mods folder, and its headers in memory say the console version's image size; without the second, mods that check their build by it loaded and then stayed off. Mods load last, after the engine's own patches, and `LARP_MODS_CHECK=1` loads them, lists the places they changed and ends without playing. With 13 mods on the test PC: 10 places hooked instead of 1, none shared with ours. Not played yet.
+- **A page for mods in both launchers (v3.2):** single mods or all of them on and off, a check without entering the game, and a way out when a mod keeps the native version from starting.
+- **Hitches that come like a clock (v3.2, port):** after nine evenly spaced long frames the engine reads every thread's stack in the next six of them and logs which modules ran inside the title's threads; the launcher's log analysis names the mod.
 - **Late textures and pop-in (v3.1, both engines, four opt-in switches):** the causes are in the title's own streaming rules. It drops a texture half a second after it was last in view, room or not (`texture_keep`: 15 s while the pool, the card and the RAM have room); it picks texture detail for the drawn picture and not for the upscaled one (`finer_textures`); above 100 km/h it stops refining small things (`drive_textures`); and the thread that puts trees, car parts and buildings into the world runs at the lowest rank and starves on six cores (`world_loader`).
 - **Ground drawn again (v3.1; built in natively, with `fast_textures` in the port):** the title renders the ground into its own tile cache once and does not repeat it when finer textures arrive. Tiles are drawn again then, and the cache is larger.
 - **Memory given back in play (v3.1, native, with one of the texture switches):** the driver's mapped shader files leave the working set when less than 2 GiB has been free for 20 s. Before, they left only after a minute without driver compile work, which does not come while playing.

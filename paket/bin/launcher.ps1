@@ -12,7 +12,7 @@ param(
     [switch]$AsLibrary   # yalnız işlevler ve görünüm: launcher-native.ps1 böyle yükler
 )
 $ErrorActionPreference = 'Stop'
-$script:LauncherVersion = '3.1'
+$script:LauncherVersion = '3.2'
 
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Xaml
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
@@ -47,6 +47,9 @@ if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'cozum.ps1')) { . (Join-Path
 # Başarımlar sayfası: bin\basarim.ps1 (kupa listesi, oyunun gönderdiği kayıtlar).
 $script:HasTrophies = $false
 if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'basarim.ps1')) { . (Join-Path $PSScriptRoot 'basarim.ps1'); $script:HasTrophies = $true }
+# Modlar sayfası: bin\modlar.ps1 (iki launcher da kullanır; modların kendisi bin\mods'tadır).
+$script:HasMods = $false; $script:ModXaml = ''
+if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'modlar.ps1')) { . (Join-Path $PSScriptRoot 'modlar.ps1'); $script:HasMods = $true }
 # Ayar sayfaları ve hazır görüntü seviyeleri: bin\grafik.ps1. Shader analizi ve hazırlama: bin\shader.ps1. (İkisini native launcher da kullanır.)
 $script:HasTrainer = $false
 if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'trainer.ps1')) { . (Join-Path $PSScriptRoot 'trainer.ps1'); $script:HasTrainer = $true }
@@ -564,7 +567,7 @@ function Join-Keys($arr) { return (@($arr) -join ', ') }
 $script:OptDefaults = [ordered]@{
     auto_setup = '0'; frame_rate = '60'; stream_budget = 'tier'; mouse_keyboard = '1'; mouse_sensitivity = 'default'
     mouse_invert_y = '0'; tr_patch_update = '1'; werfesr_menu = '1'; cache_dir = 'default'; fullscreen = '1'
-    button_prompts = 'auto'; rt_sun_shadow_floor = '1'; range_allocator_fix = '1'; title_watchdog = '1'; mip_bias = 'off'; coop = 'off'; mfg_unlocker = '0'; console = 's'; anisotropy16 = '0'; ray_reconstruction = '0'; fg_low_latency = '0'; fast_inflate = '0'; cold_skip = '0'; short_pipeline_wait = '0'; dlss_preset = 'default'; recording_threads = 'default'; skip_intro = '0'; keep_world_load = '0'; quad_prewarm = '0'; pipeline_frame_wait = '0'; audio_lock = '0'; fast_first_compile = '0'; cvv = '0'; no_tearing = '0'; dxcache_warm = '0'; dlss_int8 = '0'; vram_pack = '0'; copy_slab_reuse = '0'; rt_compact = '0'; visual_fixes = '0'; driver_check = '0'; neural_rendering = '0'; neural_rendering_scale = '0.5'; drawn_preload_low_ram = '0'; ram_protect = '0'; achievements = '0'; detailed_logs = '0'; stability_guards = '0'; ram_v115 = '0'; ram_lean = '0'; ram_prefetch = '0'; window_fence = '0'; hair_snapshot = '0'; gpu_times = '0'; hitch_stacks = '0'; texture_budget = 'tier'; pso_prebind = '0'; recent_pipelines = '0'; fresh_writes = '0'; ssd_heap = '0'; direct_reads = '0'; hand_shaders = '0'; free_copies = '0'; fast_textures = '0'; texture_keep = '0'; finer_textures = '0'; drive_textures = '0'; world_loader = '0'; crash_catch = '1'; title_guards = '1'; title_heap_high = '0'; water_glass = '0'; cpu_patch = '1'; card_reserve = '0'; known_variants = '0'; direct_writes = '0'; amd_fixes = '0'; sticky_keys_guard = '0'; pipeline_pin = '0'; driver_cache_ssd = '0'; xess_free_base = '0'; memory_saver = '0'; grow_counts_copies = '0'; trim_list_buffers = '0'; fps_cap_keep = '0'; discord = '0'; discord_app_id = ''; inflate_cache = '0'; dstorage_staging = 'default'
+    button_prompts = 'auto'; rt_sun_shadow_floor = '1'; range_allocator_fix = '1'; title_watchdog = '1'; mip_bias = 'off'; coop = 'off'; mfg_unlocker = '0'; console = 's'; anisotropy16 = '0'; ray_reconstruction = '0'; fg_low_latency = '0'; fast_inflate = '0'; cold_skip = '0'; short_pipeline_wait = '0'; dlss_preset = 'default'; recording_threads = 'default'; skip_intro = '0'; keep_world_load = '0'; quad_prewarm = '0'; pipeline_frame_wait = '0'; audio_lock = '0'; fast_first_compile = '0'; cvv = '0'; no_tearing = '0'; dxcache_warm = '0'; dlss_int8 = '0'; vram_pack = '0'; copy_slab_reuse = '0'; rt_compact = '0'; visual_fixes = '0'; driver_check = '0'; neural_rendering = '0'; neural_rendering_scale = '0.5'; drawn_preload_low_ram = '0'; ram_protect = '0'; achievements = '0'; detailed_logs = '0'; stability_guards = '0'; ram_v115 = '0'; ram_lean = '0'; ram_prefetch = '0'; window_fence = '0'; hair_snapshot = '0'; gpu_times = '0'; hitch_stacks = '0'; texture_budget = 'tier'; pso_prebind = '0'; recent_pipelines = '0'; fresh_writes = '0'; ssd_heap = '0'; direct_reads = '0'; hand_shaders = '0'; free_copies = '0'; fast_textures = '0'; texture_keep = '0'; finer_textures = '0'; drive_textures = '0'; world_loader = '0'; mods = '1'; crash_catch = '1'; title_guards = '1'; title_heap_high = '0'; water_glass = '0'; cpu_patch = '1'; card_reserve = '0'; known_variants = '0'; direct_writes = '0'; amd_fixes = '0'; sticky_keys_guard = '0'; pipeline_pin = '0'; driver_cache_ssd = '0'; xess_free_base = '0'; memory_saver = '0'; grow_counts_copies = '0'; trim_list_buffers = '0'; fps_cap_keep = '0'; discord = '0'; discord_app_id = ''; inflate_cache = '0'; dstorage_staging = 'default'
     shadder_tier = 'auto'; card_budget = 'tier'; kept_mips_mb = 'tier'; arena_keep_mb = 'tier'; anisotropy = 'tier'; rt_minimize_memory = 'tier'; rt_positions_mb = 'tier'; rt_fast_trace = 'tier'; dstorage_cache_gb = 'default'; fma_split = '1'; hair_tile_shadows = '1'; weather_fix = '1'; lazy_pipelines = '0'; parachute_guard = '1'; async_compute = '1'; perf_overlay_start = '0'; hide_pipeline_banner = '0'; gpu_crash_diag = '0'; above_normal_priority = '1'; vsync = '0'; fg_fps_cap = 'off'; ultrawide = 'auto'
 }
 
@@ -926,6 +929,7 @@ function Test-OptValue([string]$Key, [string]$Value) {
         'finer_textures' { return $Value -in '0', '1' }
         'drive_textures' { return $Value -in '0', '1' }
         'world_loader' { return $Value -in '0', '1' }
+        'mods' { return $Value -in '0', '1' }
         'crash_catch' { return $Value -in '0', '1' }
         'title_guards' { return $Value -in '0', '1' }
         'title_heap_high' { return $Value -in '0', '1' }
@@ -2234,6 +2238,13 @@ function Invoke-LogFix {
 }
 
 # ---- Başarımlar (bin\basarim.ps1) -----------------------------------------------------------------------
+# Modlar sayfasının launcher'a bağlı kısmı (modlar.ps1; launcher-native.ps1 kendininkini koyar).
+function Get-ModLogText { return (Read-PlayLogs $script:Root) }
+function Get-ModMasterText([bool]$On) {
+    if (-not $On) { return 'Kapalı: Port hiçbir modu yüklemez. Takılma ya da çökme moddan mı diye bakmanın en kısa yolu budur.' }
+    return 'Port açılırken klasördeki açık modlar yüklenir. Bu anahtar yalnız Port içindir; Native''inki kendi launcher''ındadır.'
+}
+
 function Update-TrophyView {
     $u = $script:UI
     if (-not $script:HasTrophies -or -not $u.ContainsKey('TrophyList')) { return }
@@ -2360,6 +2371,18 @@ function Invoke-SelfTest {
         $fx2 = @(Get-LogFindings '' $lm @{ drawn_preload_low_ram = '1' } @{} $null ($fake -join "`n"))
         Assert (-not @($fx2 | Where-Object { $_.Id -eq 'lowram' }).Count) 'log analizi: acik ayar tekrar onerilmez'
         Assert ((Get-LogFindings '' (Get-LogMetrics '') @{} @{} $null '').Count -eq 0) 'log analizi: bos logda oneri yok'
+        # Düzenli takılma: bir oyuncunun logundaki aralıklar (her 2,1 sn), modlu; motorun baktığı logda modun adı da vardır.
+        $rl = @('2026-12-28T00:00:00.000Z  INFO larp::mods: mod loaded mod_name=ViceHook path=X:\ViceHook.dll', '2026-12-28T00:00:00.000Z  INFO larp::mods: mod left to its plugin host mod_name=Kotu Mod path=X:\Kotu Mod.asi host=X:\ViceHook.dll', '2026-12-28T00:00:01.000Z  INFO larp_gpu::host: 30.0 fps, 33.3 ms/frame, 5000 draws/frame')
+        for ($ri = 1; $ri -le 16; $ri++) { $rl += ('2026-12-28T00:00:{0:00}.{1:000}Z  WARN larp_gpu::host: hitch: frame interval exceeded threshold dt_ms=300.0' -f [math]::Floor(2.1 * $ri), [int](1000 * ((2.1 * $ri) % 1))) }
+        $rm = Get-LogMetrics ($rl -join "`n"); $rf = @((Get-LogFindings '' $rm @{} @{} $null ($rl -join "`n")) | Where-Object { $_.Id -eq 'ritim' })
+        Assert ($rm.Rhythm -and [math]::Abs($rm.Rhythm.Every - 2.1) -lt 0.05 -and $rf.Count -eq 1 -and $rf[0].Why -match 'kotu mod, vicehook' -and $rf[0].Changes.Count -eq 0) 'log analizi: duzenli takilma bulunur, modlar sayilir'
+        $rl += '2026-12-28T00:00:40.000Z  WARN larp_gpu::rhythm: hitch rhythm: this ran inside the title''s threads in the late frames module=ViceHook.dll seen=6 looks=6'
+        $rl += '2026-12-28T00:00:40.000Z  WARN larp_gpu::rhythm: hitch rhythm: this ran inside the title''s threads in the late frames module=Kotu Mod.asi seen=5 looks=6'
+        $rt = $rl -join "`n"; $rf = @((Get-LogFindings '' (Get-LogMetrics $rt) @{} @{} $null $rt) | Where-Object { $_.Id -eq 'ritim' })
+        Assert ($rf.Count -eq 1 -and $rf[0].Why -match '5 tanesinde oyunun içinde Kotu Mod\.asi') 'log analizi: duzenli takilmada modun adi soylenir'
+        Assert ($null -eq (Get-Rhythm @(0, 0.4, 3, 9.5, 10, 17, 19, 30, 31, 45, 46.2)) -and $null -eq (Get-Rhythm @())) 'log analizi: duzensiz takilma ritim sayilmaz'
+        if ($script:HasMods) { Test-Mods { param($n, $is) Assert $is $n } } else { Assert $false 'modlar.ps1 pakette' }
+        Assert ((Test-OptValue 'mods' '0') -and -not (Test-OptValue 'mods' '2') -and $script:OptDefaults['mods'] -eq '1') 'ayar: mods'
         $dm = Get-LogMetrics ''; $dm.WorldSec = 300.0; $dm.BigHitches = 4
         $ds = { param($ram, $on) @((Get-LogFindings '' $dm @{ direct_reads = $on; memory_saver = '1' } @{} ([pscustomobject]@{ Ram = [pscustomobject]@{ TotalGB = $ram } }) '') | Where-Object { $_.Id -eq 'dosyaoku' }) }
         Assert (@(& $ds 15.9 '0').Count -eq 1 -and @(& $ds 15.9 '1').Count -eq 0 -and @(& $ds 31.9 '0').Count -eq 0 -and (& $ds 15.9 '0')[0].Changes[0].Key -eq 'direct_reads') 'log analizi: uzun donmada onbellege girmeden okuma onerilir'
@@ -4379,6 +4402,7 @@ $script:MainXaml = @'
           </StackPanel>
         </ScrollViewer>
       </TabItem>
+@MODS@
     </TabControl>
 
     <!-- Alt serit (vodka gibi): durum, FPS, kaydet, OYNA -->
@@ -6004,7 +6028,7 @@ function Update-LogView {
 
 # ---- Pencereyi kur ------------------------------------------------------------------------------------------------
 function Build-MainWindow {
-    $xaml = $script:MainXaml.Replace('@SHEETS@', (Get-SheetTabsXaml)).Replace('@SHADERS@', $script:ShaderCardXaml).Replace('@NS@', $script:NS).Replace('@RES@', (Get-FullResources))
+    $xaml = $script:MainXaml.Replace('@MODS@', $script:ModXaml).Replace('@SHEETS@', (Get-SheetTabsXaml)).Replace('@SHADERS@', $script:ShaderCardXaml).Replace('@NS@', $script:NS).Replace('@RES@', (Get-FullResources))
     $script:Win = New-Xaml $xaml
     $w = $script:Win
     $ui = @{}
@@ -6061,6 +6085,7 @@ function Build-MainWindow {
             Set-OptNow 'console' ([string]$snd.Tag)
             Set-Status ("Konsol profili: Series {0}. Oyna bununla başlatır." -f ([string]$snd.Tag).ToUpperInvariant()) 'info' } })
     }
+    if ($script:HasMods) { Register-ModEvents }
     $ui.BtnAllSettings.Add_Click({ param($snd, $ea) $script:UI.Tabs.SelectedIndex = 2 })
     $ui.QcRt.Add_SelectionChanged({ param($snd, $ea) if ($script:Loading) { return }
         Invoke-Guard { $sel = $snd.SelectedItem; if ($sel -and [string]$sel.Tag -ne 'custom' -and [string]$sel.Tag -ne (Get-RtPresetNow)) { Set-RtPreset ([string]$sel.Tag) } } })
@@ -6338,13 +6363,13 @@ function Invoke-RenderPng([string]$OutDir) {
     $k = 0
     foreach ($s in (Get-Sheets)) { $pages += , @(2, $k, "ayarlar-$($s.Id)"); $k++ }
     $kon = $k; $pages += , @(2, $kon, 'ayarlar-kontroller'); $pages += , @(2, ($kon + 1), 'ayarlar-motor'); $pages += , @(2, ($kon + 2), 'ayarlar-paket')
-    $pages += @(@(3, -1, 'calisma'), @(4, -1, 'konsol'), @(5, -1, 'surumler'), @(6, -1, 'basarimlar'))
+    $pages += @(@(3, -1, 'calisma'), @(4, -1, 'konsol'), @(5, -1, 'surumler'), @(6, -1, 'basarimlar'), @(7, -1, 'modlar'))
     $n = 0
     foreach ($pg in $pages) {
         $n++
         $script:UI.Tabs.SelectedIndex = $pg[0]
         if ($pg[1] -ge 0) { $script:UI.SetTabs.SelectedIndex = $pg[1] }
-        if ($pg[0] -eq 3) { Update-RuntimeView } elseif ($pg[0] -eq 4) { Update-LogView } elseif ($pg[0] -eq 6) { Update-TrophyView } elseif ($pg[0] -eq 5) { if ($script:HasVersions) { try { $script:Releases = @(Get-PandikReleases); $script:PandikUpdate = Find-PandikUpdate $script:Releases (Get-InstalledTag) } catch { } }; Update-VersionView }
+        if ($pg[0] -eq 3) { Update-RuntimeView } elseif ($pg[0] -eq 4) { Update-LogView } elseif ($pg[0] -eq 6) { Update-TrophyView } elseif ($pg[0] -eq 7) { Update-ModView } elseif ($pg[0] -eq 5) { if ($script:HasVersions) { try { $script:Releases = @(Get-PandikReleases); $script:PandikUpdate = Find-PandikUpdate $script:Releases (Get-InstalledTag) } catch { } }; Update-VersionView }
         $p = Join-Path $OutDir ("{0}-{1}.png" -f $n, $pg[2]); Save-Png $root $p $W $H; Write-Host "  $p"
     }
     foreach ($pg in @(@(0, -1, 'oyna-uzun'), @(1, -1, 'pc-kurulumu-uzun'), @(2, 0, 'ayarlar-graphics-uzun'), @(2, ($kon + 1), 'ayarlar-motor-uzun'), @(2, ($kon + 2), 'ayarlar-paket-uzun'), @(3, -1, 'calisma-uzun'))) {
@@ -6405,6 +6430,7 @@ $script:Win.Add_ContentRendered({ Invoke-Guard { Start-StartupCheck } })
 $script:Win.Add_ContentRendered({ Invoke-Guard { Start-ShaderCheck } })
 $script:Win.Add_ContentRendered({ Invoke-Guard { Update-VersionView; Start-VersionCheck } })
 $script:Win.Add_ContentRendered({ Invoke-Guard { Update-TrophyView } })
+$script:Win.Add_ContentRendered({ Invoke-Guard { Update-ModView } })
 $gameTimer = New-Object Windows.Threading.DispatcherTimer
 $gameTimer.Interval = [TimeSpan]::FromSeconds(3)
 $gameTimer.Add_Tick({ Invoke-Guard { Update-GameState } })

@@ -1,4 +1,4 @@
-//! Trims cold NVIDIA DXCache mappings from the Windows working set.
+//! Trims cold NVIDIA DXCache mappings from the Windows working set, at the start ([`run`]) and, when the PC is short of memory, in play ([`Play`]).
 
 use std::sync::Once;
 use std::time::{Duration, Instant};
@@ -253,6 +253,94 @@ fn run(every: u64, trim: bool) {
             },
             skipped,
             t0.elapsed().as_millis(),
+        );
+    }
+    if trim {
+        in_play();
+    }
+}
+
+// ---- PANDIK: the driver's cache while somebody plays ----------------------------------------------
+// The looks above end after five minutes, and take out only what they have not taken out before: what the driver reads again in play
+// stays in the game's working set. On a PC of 16 GB that was gigabytes with less than 1 GB free, and the textures were held back for
+// want of that room (`larp_loader::texture_keep` leaves 1.5 GiB alone). As in the native version (`system/trim.rs`, `Play`).
+
+/// When the driver's files go in play.
+#[derive(Default)]
+struct Play {
+    /// Since when the PC is short of memory without a break.
+    short: Option<Instant>,
+    /// When a pipeline was wanted last.
+    wanted: Option<Instant>,
+    /// When they went last.
+    went: Option<Instant>,
+}
+
+impl Play {
+    /// Less than this is free: what the textures want to be left alone, and some more.
+    const BELOW: u64 = 2 << 30;
+    /// It has been so for this long: not a moment's need.
+    const LASTS: Duration = Duration::from_secs(20);
+    /// Nobody has waited for a pipeline for this long (the driver holds a lock while it reads its files).
+    const CALM: Duration = Duration::from_secs(2);
+    /// What the driver wants again comes back, and may stay for so long.
+    const EVERY: Duration = Duration::from_secs(120);
+
+    /// One look at `now`: whether they go.
+    fn may(&mut self, now: Instant, free: u64, wanted: bool) -> bool {
+        let since = |when: Option<Instant>| when.map(|when| now.saturating_duration_since(when));
+        if wanted {
+            self.wanted = Some(now);
+        }
+        if free < Self::BELOW {
+            self.short.get_or_insert(now);
+        } else {
+            self.short = None;
+        }
+        let goes = since(self.short).is_some_and(|short| short >= Self::LASTS)
+            && since(self.wanted).is_none_or(|quiet| quiet >= Self::CALM)
+            && since(self.went).is_none_or(|went| went >= Self::EVERY);
+        if goes {
+            self.went = Some(now);
+        }
+        goes
+    }
+}
+
+/// Whether the textures want the room: with the rules for them off nothing here happens.
+static WANTS_ROOM: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// One of the rules for textures is on (`larp_loader::texture_keep::wants_room`): from now on the driver's files go in play as well
+/// (not with `LARP_RAM_TRIM_PLAY=0`).
+pub fn room_for_textures_wanted() {
+    WANTS_ROOM.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn in_play() {
+    if std::env::var("LARP_RAM_TRIM_PLAY").is_ok_and(|v| matches!(v.trim(), "0" | "off")) {
+        return;
+    }
+    let mut play = Play::default();
+    loop {
+        std::thread::sleep(Duration::from_secs(1));
+        if !WANTS_ROOM.load(std::sync::atomic::Ordering::Relaxed) {
+            continue;
+        }
+        let free = || crate::host::available_physical_ram();
+        let Some(before) = free() else { return };
+        if !play.may(Instant::now(), before, crate::pipeline::making() != 0) {
+            continue;
+        }
+        let t0 = Instant::now();
+        let views = find();
+        let skipped: u64 = views.iter().map(take_out).sum();
+        tracing::info!(
+            free_before_mb = before >> 20,
+            free_mb = free().unwrap_or(0) >> 20,
+            views = views.len(),
+            skipped,
+            ms = t0.elapsed().as_millis() as u64,
+            "driver shader cache: taken out of the working set in play, as the PC is short of memory (LARP_RAM_TRIM_PLAY)"
         );
     }
 }
@@ -617,6 +705,23 @@ mod tests {
     fn the_log_names_a_mapped_file_without_its_folder() {
         assert_eq!(file_name(r"\Device\HarddiskVolume3\Users\someone\NVIDIA\DXCache\ab.nvph"), "ab.nvph");
         assert_eq!(file_name("ab.nvph"), "ab.nvph");
+    }
+
+    #[test]
+    fn in_play_they_go_when_it_stays_short_and_not_again_at_once() {
+        let start = Instant::now();
+        let at = |s: u64| start + Duration::from_secs(s);
+        let (short, plenty) = (1 << 30, 3 << 30);
+        let mut play = Play::default();
+        assert!((0..20).all(|s| !play.may(at(s), short, false)));
+        // A pipeline is wanted just then: later.
+        assert!(!play.may(at(20), short, true) && !play.may(at(21), short, false));
+        assert!(play.may(at(22), short, false));
+        assert!((23..142).all(|s| !play.may(at(s), short, false)));
+        assert!(play.may(at(142), short, false));
+        // Enough for a moment: the time begins again.
+        assert!(!play.may(at(300), plenty, false) && !play.may(at(301), short, false));
+        assert!(!play.may(at(320), short, false) && play.may(at(321), short, false));
     }
 
     #[test]

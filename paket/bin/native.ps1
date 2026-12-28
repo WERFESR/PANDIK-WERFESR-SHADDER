@@ -19,6 +19,7 @@ function Initialize-NativePaths([string]$Root) {
     $script:NtRunLog = Join-Path $script:NtLogs 'baslat.log'
     $script:NtShaderLog = Join-Path $script:NtLogs 'shader.log'
     $script:NtShaderStop = Join-Path $script:NtLogs 'shader-dur.txt'
+    $script:NtModLog = Join-Path $script:NtLogs 'mod-kontrol.log'
 }
 
 # ---- Ayarlar ---------------------------------------------------------------------------------------------------
@@ -172,6 +173,10 @@ function Get-NativeEnvironment($Opt, [string]$GameDir, $Cpu = $null, $Cards = $n
     if ([string]$Opt['skipIntro'] -eq '1' -and (Read-NativeSetting 'skip_intro') -ne 'all') { $e['LARP_SKIP_INTRO'] = 'on' }
     # Motor çözünürlüğü settings.ini'den okumaz, açılışta bu değişkenle ister; yoksa oyun hep 3840x2160 açılır.
     if ((Read-NativeSetting 'resolution') -match '^\d{3,5}x\d{3,5}$') { $e['LARP_RESOLUTION'] = $Matches[0] }
+    # Modlar Port ile ortak: aynı klasör (bin\mods), aynı çalışma klasörü (modların çoğu dosyalarını 'mods\Ad' diye arar).
+    $mods = Join-Path $script:NtRoot 'bin\mods'
+    if ([string]$Opt['mods'] -eq '0') { $e['LARP_NO_MODS'] = '1' }
+    elseif (Test-Path -LiteralPath $mods) { $e['LARP_MODS_DIR'] = $mods; $e['LARP_MODS_HOME'] = $script:NtRoot }
     $owned = @(); if ([string]$Opt['ultimateEdition'] -eq '1') { $owned += '9PN4LLBR8RCH' }; if ([string]$Opt['viceCityPack'] -eq '1') { $owned += '9PLVSSH8849X' }
     if ($owned.Count) { $e['LARP_OWNED'] = $owned -join ',' }
     $cpu2 = Get-NativeCpu $Opt $Cpu
@@ -358,6 +363,32 @@ function Sync-NativeSaves([string]$Root) {
     return $was
 }
 
+# Modların kendi kayıtlarından motorun veri klasöründe duranlar (Homestead: alınan evler, ödemeler, yerleşim) da iki sürümde aynı olsun: her dosyanın
+# yenisi ikisine de konur, yerine yazılanın kopyası data\kayit-yedek\mod-kayitlari içinde kalır (son 30). Dönen: kaç dosya geçti.
+$script:NtModRecords = @('homestead*.tsv', 'homestead*.txt')
+function Sync-ModRecords([string]$Root) {
+    $a = Join-Path $Root 'data'; $b = Join-Path $Root 'data-native'; $n = 0
+    if (-not (Test-Path -LiteralPath $a) -or -not (Test-Path -LiteralPath $b)) { return 0 }
+    $names = @(foreach ($d in $a, $b) { foreach ($p in $script:NtModRecords) { [IO.Directory]::GetFiles($d, $p) | ForEach-Object { [IO.Path]::GetFileName($_) } } }) | Sort-Object -Unique
+    foreach ($name in $names) {
+        $pa = Join-Path $a $name; $pb = Join-Path $b $name
+        $ta = [datetime]::MinValue; $tb = [datetime]::MinValue
+        if (Test-Path -LiteralPath $pa) { $ta = [IO.File]::GetLastWriteTimeUtc($pa) }
+        if (Test-Path -LiteralPath $pb) { $tb = [IO.File]::GetLastWriteTimeUtc($pb) }
+        if ($ta -eq $tb) { continue }
+        if ($ta -gt $tb) { $from = $pa; $to = $pb; $t = $ta; $old = 'native' } else { $from = $pb; $to = $pa; $t = $tb; $old = 'port' }
+        if (Test-Path -LiteralPath $to) {
+            $keep = Join-Path $Root 'data\kayit-yedek\mod-kayitlari'
+            [void](New-Item -ItemType Directory -Force $keep)
+            [IO.File]::Copy($to, (Join-Path $keep ('{0:yyyyMMdd-HHmmss}-{1}-{2}' -f (Get-Date), $old, $name)), $true)
+            $all = @(Get-ChildItem -LiteralPath $keep -File | Sort-Object Name)
+            for ($i = 0; $i -lt $all.Count - 30; $i++) { Remove-Item -LiteralPath $all[$i].FullName -Force }
+        }
+        [IO.File]::Copy($from, $to, $true); [IO.File]::SetLastWriteTimeUtc($to, $t); $n++
+    }
+    return $n
+}
+
 # Başlatmadan önce, iki sürümden de çağrılır: Native hiç kurulmamışsa ya da ortaklık kapalıysa bir şey yapmaz.
 function Invoke-SharedSaves([string]$Root) {
     if (-not (Test-Path -LiteralPath (Join-Path $Root 'data-native'))) { return '' }
@@ -366,6 +397,8 @@ function Invoke-SharedSaves([string]$Root) {
     if ((Get-NativeRunning) -eq 'game' -or (Test-PortGame)) { return '' }
     if (-not $script:NtDefs) { Read-NativeDefs }
     if ([string](Read-NativeOptions $script:NtOptPath)['shared_saves'] -ne '1') { return '' }
+    # (Modların kayıtları geçmezse oyun kayıtları yine geçer, oyun da açılır.)
+    try { [void](Sync-ModRecords $Root) } catch { Write-Warning "Modların kayıtları iki sürüme konamadı: $($_.Exception.Message)" }
     return (Sync-NativeSaves $Root)
 }
 

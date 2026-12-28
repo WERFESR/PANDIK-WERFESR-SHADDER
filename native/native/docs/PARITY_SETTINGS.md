@@ -528,6 +528,10 @@ Unless marked otherwise these are process-start or first-use inputs, not live en
 | `LARP_MNK_BINDINGS` | L/process.rs:431 | H/modules/gameinput/mnk.rs:1314 | I/mnk.rs:1277 | same — path to the bindings file including live rebind writes |
 | `LARP_MODS_DIR` | docs/mods.md:25 | A/mods.rs:178 | P/mods.rs:238 | same — extra mods directory at startup |
 | `LARP_MODS_KEEP_JOB_HOOKS` | CHANGELOG.md:181 | A/mods.rs:280 | P/mods.rs:255 | same — explicit override for mod compatibility exclusions |
+| `LARP_MODS_FIRST` | — | — | P/mods.rs | ours only — mods before our own changes, as it was before |
+| `LARP_MODS_NAMES` | — | — | P/mods/compat.rs | ours only — `0`: a mod that asks for `larp-image-<build>.dll` finds nothing, and the program's headers keep their true size, by which many mods take it for another game |
+| `LARP_MODS_HOME` | — | — | P/mods.rs | ours only — the working folder while the game runs with mods |
+| `LARP_MODS_CHECK` | — | — | P/mods/check.rs | ours only — loads the mods, says what they changed, does not play |
 | `LARP_NEXTGEN_CODEGEN` | docs/notes/whiskey-switches.tsv:44 | C/larp-shader/src/emit/bitcode/opt.rs:156 | C/larp-pack/src/lib.rs:182, C/larp-shader/src/emit/bitcode/opt.rs:156 | same — shared emitter at pack creation, no runtime toggle |
 | `LARP_NO_MODS` | docs/mods.md:43 | C/larp-modman/src/lib.rs:31 | P/mods.rs:234 | same — suppresses mod discovery |
 | `LARP_NO_TEARING` | L/process.rs:569 | G/host.rs:22260 | P/render/screen.rs:779 | same — suppresses tearing where available, off unless requested |

@@ -196,10 +196,10 @@ fn set_up() -> Result<Option<usize>, String> {
     tracing::info!("the PC: {}", panels::pc());
     at.own = player::begins(&at.data, &at.game);
     render::begins_again(&places);
-    // (Others' changes go into the program as it is, before ours.)
-    mods::load_mods();
     let image = larp_loader::own_program(own.info, at.game.join(title::PROGRAM)).map_err(said)?;
     let base = image.base();
+    // (What the mods want left out is known before our changes; they themselves come after them.)
+    let others = mods::begin(base);
     settings::load(at.data.join("settings.ini"));
     rows::begins(base, image.info().size_of_image as usize);
     larp_core::i18n::initialize(None);
@@ -263,6 +263,9 @@ fn set_up() -> Result<Option<usize>, String> {
     let programs: Vec<_> = std::iter::once((title::PROGRAM, &image)).chain(libraries.iter().map(|(name, library)| (&**name, library))).collect();
     // (Only with `LARP_PC_CENSUS`.)
     system::census::install(&programs)?;
+    if !mods::load_mods(&others, base, &at.game.join(title::PROGRAM))? {
+        return Ok(None);
+    }
     system::ends_with_its_start();
     // (`tequila.exe` waits for this line: apps/larp/src/native.rs.)
     tracing::info!("everything is in place; the game begins");

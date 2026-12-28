@@ -1,4 +1,4 @@
-PANDİK 3.1 - GTA VI, Xbox Series 1.0.2.1 dosyalarıyla Windows'ta
+PANDİK 3.2 - GTA VI, Xbox Series 1.0.2.1 dosyalarıyla Windows'ta
 ==================================================================
 
 GEREKENLER
@@ -27,7 +27,7 @@ GÖRÜNTÜ SEVİYELERİ
   Launcher > Ayarlar > Grafik'te ve oyunda F10 > Grafik'te: Çok düşük, Düşük, Orta, Yüksek, Çok yüksek, Özel.
   Uygulamadan önce sorar. Kendi ayarların saklanır; Özel'e basınca geri gelir.
   Obje ve ağaçlar gözünün önünde beliriyorsa: "Objelerin belirme mesafesi" 1.25 ya da 1.5 (FPS'i biraz düşürür).
-  Sürerken yollar, ağaçlar geç netleşiyorsa ya da araba parçaları sonradan geliyorsa (3.1'de yeni, kapalı gelir, 10 GB ve üstü kartlar için):
+  Sürerken yollar, ağaçlar geç netleşiyorsa ya da araba parçaları sonradan geliyorsa (kapalı gelir, 10 GB ve üstü kartlar için):
   Native'de Dokular ve sahne, Port'ta Paket ayarları: "Dokuları elde tut", "Dokuları ekrandaki boyuta göre yükle",
   "Hızlı sürerken de netleştir", "Sahnedeki şeyler geç gelmesin". Port'ta "Dokular daha çabuk netleşsin" de.
   Yeni kurulumda Port başlatıcısı bilgisayarı bir kez inceler ve ayarları kendisi seçer; eski options.ini'ye dokunmaz.
@@ -41,6 +41,12 @@ OYUNDA TUŞLAR
   Menülerde fare: tekerlek kaydırır, tık seçer, < ve > değeri değiştirir, sağ tık geri döner.
   Klavye ve fare açık gelir: WASD yürü, sol tık ateş, sağ tık nişan, Shift koş, Space zıpla, F araca bin, R şarjör, Q siper,
   Ctrl eğil, Tab silah çarkı, V kamera, Esc duraklat. Hepsi başlatıcının Kontroller sekmesinden değişir.
+
+MODLAR (pakette mod yoktur)
+  .dll ve .asi modları yanlarındaki dosyalarla bin\mods klasörüne koy: Port da Native de oradan kendisi yükler.
+  Başlatıcının Modlar sayfasından tek tek ya da hepsini birden aç, kapat. Kapatılan mod bin\mods\disabled içine taşınır, silinmez.
+  Native'de "Modları kontrol et" modları oyuna girmeden dener. Modlar Port için yazıldığından Native'de her biri çalışmayabilir.
+  Oyun takılıyor ya da çöküyorsa önce modsuz dene: aynı sayfada "Modları yükle"yi kapat.
 
 EKLER (pakette gelmez, istersen Port başlatıcısı > Çalışma dosyaları'ndan indirilir)
   MFG Unlocker (dashdogy/MFG-Unlocker): DLSS kare üretimini RTX 20/30 kartlarda da açar. Resmî sürüm indirilir, SHA-256'sı denetlenir.

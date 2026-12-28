@@ -14,6 +14,7 @@ pub(crate) fn frame() {
     if !texture_keep::wants_room() || !FRAMES.fetch_add(1, Relaxed).is_multiple_of(EVERY) {
         return;
     }
+    larp_gpu::driver_files_make_room();
     texture_keep::frame(Room {
         card: larp_gpu::cardmem::room_for_textures(),
         memory: larp_gpu::memory_left(),

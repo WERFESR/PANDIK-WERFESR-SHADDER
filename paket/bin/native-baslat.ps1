@@ -2,16 +2,18 @@
 #
 #   native-baslat.ps1                        oyunu açar, kapanana kadar bekler (logs\native\baslat.log)
 #   native-baslat.ps1 -Shaders look          shader'ların durumu; prepare: eksikleri hazırlar; again: hepsini yeniden; closely: tek tek bakar
+#   native-baslat.ps1 -Mods                  modlara bakar: oyuna girmeden yükler, neyi değiştirdiklerini yazar (logs\native\mod-kontrol.log)
+#   native-baslat.ps1 -NoMods                oyunu bu seferlik modsuz açar
 #   native-baslat.ps1 -Screen                hazırlama ekranını motor değil launcher gösterir (logs\native\ekran)
 #   native-baslat.ps1 -Show                  hiçbir şeyi başlatmaz, verilecek ortamı ve komutu yazar
-param([ValidateSet('', 'look', 'closely', 'prepare', 'again')][string]$Shaders = '', [switch]$Screen, [switch]$Show, [string]$PackageRoot = '')
+param([ValidateSet('', 'look', 'closely', 'prepare', 'again')][string]$Shaders = '', [switch]$Mods, [switch]$NoMods, [switch]$Screen, [switch]$Show, [string]$PackageRoot = '')
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'native.ps1')
 if (-not $PackageRoot) { $PackageRoot = Split-Path -Parent $PSScriptRoot }
 Initialize-NativePaths ([IO.Path]::GetFullPath($PackageRoot).TrimEnd('\'))
 Read-NativeDefs
 [void](New-Item -ItemType Directory -Force $script:NtLogs, (Split-Path -Parent $script:NtSettings))
-$log = if ($Shaders) { $script:NtShaderLog } else { $script:NtRunLog }
+$log = if ($Shaders) { $script:NtShaderLog } elseif ($Mods) { Join-Path $script:NtLogs 'mod-kontrol-baslat.log' } else { $script:NtRunLog }
 function Write-Line([string]$t) { Write-Host $t; if (-not $Show) { [IO.File]::AppendAllText($log, $t + "`r`n", (New-Object Text.UTF8Encoding($false))) } }
 
 # Motoru çalıştırır; çıktısı günlüğe eklenir. Dönen: çıkış kodu.
@@ -33,6 +35,24 @@ function Invoke-Engine([string[]]$Arguments, [string]$Priority = '', [int]$MaxSe
     return $p.ExitCode
 }
 
+# Modlara bakış: oyunun kendi programı her şeyi hazırlar, modları yükler, değiştirdikleri yerleri yazar ve oyunu başlatmadan kapanır. Kayıtlara ve
+# ayarlara dokunmasın diye boş bir veri klasörüyle.
+function Invoke-ModCheck($Around) {
+    if (-not (Test-Path -LiteralPath $script:NtGameExe)) { throw 'Native daha hiç açılmamış: önce oyunu bir kez aç, sonra modlara bakılabilir.' }
+    if (-not (Test-Path -LiteralPath (Join-Path $script:NtRoot 'bin\mods'))) { throw 'bin\mods klasörü yok: bakılacak mod da yok.' }
+    $data = Join-Path $script:NtLogs 'mod-kontrol-veri'
+    if (Test-Path -LiteralPath $data) { Remove-Item -LiteralPath $data -Recurse -Force }
+    [void](New-Item -ItemType Directory -Force $data)
+    Remove-Item -LiteralPath $script:NtModLog -Force -ErrorAction SilentlyContinue
+    foreach ($k in 'LARP_ENGINE', 'LARP_DISCORD', 'LARP_MFG_UNLOCKER', 'LARP_ACHIEVEMENTS') { Remove-Item "env:$k" -ErrorAction SilentlyContinue }
+    $env:LARP_DATA_DIR = $data; $env:LARP_LOG_FILE = $script:NtModLog; $env:LARP_MODS_CHECK = '1'; $env:LARP_PC_RENDER_PREPARE = '0'
+    $i = New-Object Diagnostics.ProcessStartInfo
+    $i.FileName = $script:NtGameExe; $i.WorkingDirectory = $script:NtFolder; $i.UseShellExecute = $false; $i.CreateNoWindow = $true
+    $p = [Diagnostics.Process]::Start($i)
+    try { if ($p.WaitForExit(150000)) { return $p.ExitCode }; Write-Line 'MODLAR sure doldu'; $p.Kill(); [void]$p.WaitForExit(10000); return -1 }
+    finally { for ($n = 0; $n -lt 10 -and (Test-Path -LiteralPath $data); $n++) { try { Remove-Item -LiteralPath $data -Recurse -Force -ErrorAction Stop } catch { Start-Sleep -Milliseconds 300 } } }
+}
+
 try {
     if (-not $Show) { [IO.File]::WriteAllText($log, "PANDIK Native  $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')`r`n") }
     $missing = @(Get-NativeMissing)
@@ -49,6 +69,7 @@ try {
 
     if (-not (Test-Path -LiteralPath $script:NtOptPath) -and (Test-Path -LiteralPath $script:NtOptDefaultPath) -and -not $Show) { Copy-Item -LiteralPath $script:NtOptDefaultPath -Destination $script:NtOptPath }
     $opt = Read-NativeOptions $script:NtOptPath
+    if ($NoMods) { $opt['mods'] = '0' } elseif ($Mods) { $opt['mods'] = '1' }
     $around = Get-NativeEnvironment $opt $gameDir
     $arguments = @(Get-NativeArguments $opt $gameExe)
     if ($Show) {
@@ -63,6 +84,7 @@ try {
     foreach ($k in $around.Keys) { Set-Item "env:$k" ([string]$around[$k]) }
 
     if ($Shaders) {
+        Remove-Item env:LARP_MODS_DIR, env:LARP_MODS_HOME -ErrorAction SilentlyContinue   # (shader işinde mod işi yok)
         $a = @('shaders', ('"' + $gameExe + '"'), '--stop', ('"' + $script:NtShaderStop + '"'))
         if ($Shaders -eq 'closely') { $a += '--closely' }
         if ($Shaders -in 'prepare', 'again') { $a += '--prepare' }
@@ -73,6 +95,7 @@ try {
     }
 
     if ((Get-NativeRunning) -eq 'game') { throw 'Oyun zaten açık.' }
+    if ($Mods) { $code = Invoke-ModCheck $around; Write-Line "EXIT $code"; exit $code }
     if (Test-PortGame) { throw 'Port sürümü açık. İkisi aynı anda çalışmaz: önce onu kapat.' }
     # Port'un süren shader hazırlaması da durur (yaptıkları kalır): ekran kartı ve işlemci oyuna kalsın.
     $work = $null

@@ -154,6 +154,7 @@ mod texture;
 mod titleviews;
 mod planes;
 pub mod hitchstacks;
+mod rhythm;
 mod stall;
 pub mod streamed;
 pub mod tablefill;
@@ -172,6 +173,10 @@ pub use host::{
 };
 pub use hostmem::title_wc_heap;
 pub use titleviews::title_memory_view;
+/// The textures want room in the PC's memory: the graphics driver's files leave the working set in play as well ([`drivercache`]).
+pub fn driver_files_make_room() {
+    drivercache::room_for_textures_wanted();
+}
 /// How much of the PC's memory is left, in bytes.
 pub fn memory_left() -> Option<u64> {
     host::available_physical_ram()

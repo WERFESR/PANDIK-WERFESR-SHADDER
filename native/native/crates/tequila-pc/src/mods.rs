@@ -17,14 +17,26 @@
 //! testers found (0.4.3). `LARP_MODS_KEEP_JOB_HOOKS=1` keeps them, and so does a switch of theirs that the player sets for that one;
 //! `LARP_MODS_DISABLE_JOB_HOOKS=<name>,..` leaves out only those, to find the one that clashes.
 //!
-//! The game's program is there already when a mod loads. If one changes a place in it that we change too, ours finds other bytes there and the game does
-//! not start: then [`blamed`] names the mods.
+//! The game's program is there already when a mod loads, so the order counts. Ours come first and the mods last, just before the game begins
+//! ([`load_mods`]): then our changes find the program as they know it, and a mod's change goes on top of ours, as in the console version of the port, for
+//! which most mods are made. The other way round a mod that changes the program on a thread of its own (ViceHook does) works on it at the same time as
+//! we do. `LARP_MODS_FIRST=1` asks for that all the same, for a mod that has to be there before anything else; if one then changes a place that we change
+//! too, ours finds other bytes there and the game does not start: [`blamed`] names the mods.
+//!
+//! `LARP_MODS_HOME=<folder>`: the working folder while the game runs with mods. Many keep their files under a path like `mods\Name`, which is meant
+//! from the folder the port's launcher starts the game in ([`go_home`]).
+//!
+//! [`compat`]: the game by the names mods know it by. [`check`]: a look at what the mods change, without playing (`LARP_MODS_CHECK=1`).
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+mod check;
+mod compat;
 mod host_name;
+#[cfg(test)]
+pub(crate) use compat::say_the_consoles_size;
 
 /// Those that were loaded, by their files' names, and those left to a plugin host.
 static LOADED: OnceLock<Vec<String>> = OnceLock::new();
@@ -223,39 +235,112 @@ fn load_winmm(program: &Path) {
     }
 }
 
-/// Loads a `winmm.dll` proxy, then the `.dll` and `.asi` mods ([`dirs_of`], [`load_folders`]), the mods unless `LARP_NO_MODS=1`.
-pub fn load_mods() {
+/// What was found out about the mods at the start.
+#[derive(Default)]
+pub struct Found {
+    dirs: Vec<PathBuf>,
+    /// Whether they are still to be loaded.
+    waiting: bool,
+}
+
+/// The files that will be loaded out of `dirs`, by us or by a plugin host: none if mods are off.
+fn to_load(dirs: &[PathBuf]) -> Vec<PathBuf> {
+    if dirs.iter().any(|dir| larp_modman::is_all_off(dir)) {
+        return Vec::new();
+    }
+    dirs.iter().flat_map(|dir| larp_modman::mod_files(dir).unwrap_or_default()).collect()
+}
+
+/// The first step, before anything of ours goes into the game's program: loads a `winmm.dll` proxy, sees which mods there are and leaves out what clashes
+/// with them. With `LARP_MODS_FIRST=1` it loads them too ([`load_mods`] else). `game`: where the game's program is.
+pub fn begin(game: usize) -> Found {
     let program = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.to_owned()));
     let folder = |variable: &str| std::env::var_os(variable).filter(|value| !value.is_empty()).map(PathBuf::from);
-    let _name = host_name::apply();
-    if let Some(program) = &program {
-        load_winmm(program);
+    {
+        let _name = host_name::apply();
+        if let Some(program) = &program {
+            load_winmm(program);
+        }
     }
     if larp_modman::env_off() {
         tracing::info!("mods: off (LARP_NO_MODS=1)");
-        return;
+        return Found::default();
     }
     let dirs = dirs_of(folder("LARP_MODS_DIR"), program.as_deref());
     let there: Vec<String> = dirs.iter().filter(|dir| dir.is_dir()).map(|dir| dir.display().to_string()).collect();
     tracing::info!("mods: folders read: {}", if there.is_empty() { "none is there".to_owned() } else { there.join(", ") });
-    let mut loaded = Vec::new();
-    load_from(&dirs, load_library, |event| {
-        if let ModEvent::Loaded(path) | ModEvent::LeftToHost { asi: path, .. } = &event {
-            loaded.extend(path.file_name().map(|name| name.to_string_lossy().into_owned()));
-        }
-        if let ModEvent::Loaded(path) = &event
-            && path.file_name().is_some_and(|name| tequila_input::DUALSENSE_MOD.iter().any(|known| name.eq_ignore_ascii_case(known)))
-        {
+    let files = to_load(&dirs);
+    if !files.is_empty() {
+        let is = |path: &PathBuf, names: &[&str]| path.file_name().is_some_and(|name| names.iter().any(|known| name.eq_ignore_ascii_case(known)));
+        if files.iter().any(|path| is(path, &tequila_input::DUALSENSE_MOD)) {
             tequila_input::defer_haptics_to_mod();
         }
-        report(event);
-    });
-    if !loaded.is_empty() {
         let said = |name: &str| std::env::var(name).ok();
         for name in quiet_job_hooks(said, said("LARP_MODS_KEEP_JOB_HOOKS").as_deref(), said("LARP_MODS_DISABLE_JOB_HOOKS").as_deref()) {
             // SAFETY: Windows guards its environment block; the switches are read later, when our changes go in.
             unsafe { std::env::set_var(name, "0") };
         }
+        compat::begin(&dirs, game, check::wanted());
+    }
+    let found = Found { waiting: true, dirs };
+    if std::env::var("LARP_MODS_FIRST").is_ok_and(|v| v.trim() == "1") && !check::wanted() {
+        tracing::info!("mods: loaded before our own changes (LARP_MODS_FIRST=1)");
+        load(&found.dirs);
+        return Found { waiting: false, ..found };
+    }
+    found
+}
+
+/// The last step before the game begins: loads the `.dll` and `.asi` mods ([`dirs_of`], [`load_folders`]). Whether it may begin: not if this was only
+/// to look at the mods ([`check`]). `game`, `file`: the game's program in memory and on the disk.
+pub fn load_mods(found: &Found, game: usize, file: &Path) -> Result<bool, String> {
+    if check::wanted() {
+        let look = check::Check::begin(game, file)?;
+        if found.waiting {
+            load(&found.dirs);
+        }
+        look.end();
+        return Ok(false);
+    }
+    if found.waiting {
+        load(&found.dirs);
+    }
+    Ok(true)
+}
+
+/// Makes `home` the working folder, if it is a whole path to a folder that is there. Whether it did.
+fn go_home(home: Option<PathBuf>) -> bool {
+    let Some(home) = home.filter(|home| !home.as_os_str().is_empty()) else { return false };
+    let went = home.is_absolute() && std::env::set_current_dir(&home).is_ok();
+    if went {
+        tracing::info!("mods: working folder {}", home.display());
+    } else {
+        tracing::warn!("mods: LARP_MODS_HOME is no folder that is there ({}): the working folder stays", home.display());
+    }
+    went
+}
+
+fn load(dirs: &[PathBuf]) {
+    let began = std::time::Instant::now();
+    if !to_load(dirs).is_empty() {
+        go_home(std::env::var_os("LARP_MODS_HOME").map(PathBuf::from));
+    }
+    let _name = host_name::apply();
+    let mut loaded = Vec::new();
+    // (Said before each one: if a mod takes the whole program down with it, the log's last line names it.)
+    let one = |path: &Path| {
+        tracing::info!("mods: loading {}", path.file_name().unwrap_or_default().to_string_lossy());
+        load_library(path)
+    };
+    load_from(dirs, one, |event| {
+        if let ModEvent::Loaded(path) | ModEvent::LeftToHost { asi: path, .. } = &event {
+            loaded.extend(path.file_name().map(|name| name.to_string_lossy().into_owned()));
+        }
+        report(event);
+    });
+    compat::say();
+    if !loaded.is_empty() {
+        tracing::info!(count = loaded.len(), ms = began.elapsed().as_millis() as u64, "mods: in place");
     }
     let _ = LOADED.set(loaded);
 }
@@ -356,7 +441,7 @@ fn report(event: ModEvent) {
 
 #[cfg(test)]
 mod tests {
-    use super::{JOB_HOOKS, ModEvent, dirs_of, error_meaning, load_folders, load_from, quiet_job_hooks, with_mods};
+    use super::{JOB_HOOKS, ModEvent, dirs_of, error_meaning, go_home, load_folders, load_from, quiet_job_hooks, to_load, with_mods};
     use std::path::{Path, PathBuf};
 
     #[test]
@@ -526,6 +611,30 @@ mod tests {
         temp.write("two/b.dll", "");
         let marker = temp.write("two/all-off.txt", "");
         assert_eq!(from(&[&temp.0.join("one"), &temp.0.join("two")], &[]), vec![ModEvent::Off(marker)]);
+    }
+
+    /// What is left out for the mods is decided before they load, by what will be loaded.
+    #[test]
+    fn what_will_be_loaded_is_known_before() {
+        let temp = Temp::new("before");
+        let (one, two) = (temp.0.join("one"), temp.0.join("two"));
+        assert!(to_load(&[one.clone(), two.clone()]).is_empty());
+        temp.write("one/disabled/a.dll", "");
+        temp.write("one/readme.txt", "");
+        assert!(to_load(&[one.clone(), two.clone()]).is_empty());
+        let b = temp.write("two/b.asi", "");
+        assert_eq!(to_load(&[one.clone(), two.clone()]), [b]);
+        temp.write("one/all-off.txt", "");
+        assert!(to_load(&[one, two]).is_empty());
+    }
+
+    /// (Nothing here changes the working folder: the other tests run in it.)
+    #[test]
+    fn the_working_folder_is_a_whole_path_that_is_there() {
+        for home in [None, Some(""), Some("mods"), Some(r"Q:\no\such\folder")] {
+            assert!(!go_home(home.map(PathBuf::from)), "{home:?}");
+        }
+        assert!(go_home(Some(std::env::current_dir().unwrap())));
     }
 
     #[test]

@@ -8,7 +8,7 @@
 
 use std::io::Write;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
 /// A frame this long after the one before is late.
@@ -25,7 +25,7 @@ static DUMP: OnceLock<fn() -> String> = OnceLock::new();
 static FRAME: AtomicU64 = AtomicU64::new(0);
 static AT: AtomicU64 = AtomicU64::new(0);
 
-fn since() -> Instant {
+pub(crate) fn since() -> Instant {
     static START: OnceLock<Instant> = OnceLock::new();
     *START.get_or_init(Instant::now)
 }
@@ -50,26 +50,41 @@ fn due(late: Duration, made: u32) -> bool {
     }
 }
 
+/// A look at a few late frames is under way ([`look_at`]).
+static LOOKING: AtomicBool = AtomicBool::new(false);
+
 /// The title presented a frame.
 pub(crate) fn presented() {
-    if file().is_none() {
+    if file().is_none() && !LOOKING.load(Relaxed) {
         return;
     }
     AT.store(since().elapsed().as_micros() as u64, Relaxed);
-    if FRAME.fetch_add(1, Relaxed) == 0 {
-        let _ = std::thread::Builder::new().name("larp-hitch-stacks".into()).spawn(watch);
+    if FRAME.fetch_add(1, Relaxed) == 0 && let Some(path) = file() {
+        let _ = std::thread::Builder::new().name("larp-hitch-stacks".into()).spawn(move || match std::fs::File::create(path) {
+            Ok(out) => watch(Some(out), MOST, Duration::MAX),
+            Err(e) => tracing::warn!("hitch stacks: {path} not made ({e}); none are written"),
+        });
     }
 }
 
-fn watch() {
-    let (Some(path), Some(dump)) = (file(), DUMP.get()) else { return };
-    let mut out = match std::fs::File::create(path) {
-        Ok(out) => out,
-        Err(e) => {
-            tracing::warn!("hitch stacks: {path} not made ({e}); none are written");
-            return;
-        }
-    };
+/// Looks at the next `most` late frames, one dump each, and says whose code ran in the title's threads ([`crate::rhythm`]); no more
+/// once none came for `give_up`. The stacks go to `path` too, if there is one. (Not beside [`file`]'s own dumps, which are of the same frames.)
+pub(crate) fn look_at(path: Option<&'static str>, most: u32, give_up: Duration) {
+    if file().is_some() || LOOKING.swap(true, Relaxed) {
+        return;
+    }
+    AT.store(since().elapsed().as_micros() as u64, Relaxed);
+    let _ = std::thread::Builder::new().name("larp-hitch-rhythm".into()).spawn(move || {
+        watch(path.and_then(|path| std::fs::File::create(path).ok()), most, give_up);
+        LOOKING.store(false, Relaxed);
+    });
+}
+
+fn watch(mut out: Option<std::fs::File>, most: u32, give_up: Duration) {
+    let Some(dump) = DUMP.get() else { return };
+    let few = give_up != Duration::MAX;
+    let mut inside = crate::rhythm::Inside::default();
+    let mut last = Instant::now();
     // SAFETY: this thread's own priority. The processor is full when a frame
     // is late: a thread of the usual priority would look too late.
     unsafe {
@@ -78,14 +93,16 @@ fn watch() {
     }
     tracing::info!(late_ms = LATE.as_millis() as u64, "hitch stacks: every thread's stack while a frame is late (LARP_HITCH_STACKS)");
     let (mut frame, mut made, mut all) = (0, 0, 0);
-    while all < MOST {
+    while all < most && last.elapsed() < give_up {
         std::thread::sleep(LOOK);
         let now = FRAME.load(Relaxed);
         if now != frame {
             (frame, made) = (now, 0);
         }
         let late = since().elapsed().saturating_sub(Duration::from_micros(AT.load(Relaxed)));
-        if !due(late, made) || crate::pipeline::startup_active() {
+        // (For the rhythm only frames that count for it: on a slow PC every frame may take what is late elsewhere.)
+        let due = if few { made == 0 && late >= crate::rhythm::LONG } else { due(late, made) };
+        if !due || crate::pipeline::startup_active() {
             continue;
         }
         let begun = Instant::now();
@@ -93,6 +110,11 @@ fn watch() {
         let taken = begun.elapsed();
         made += 1;
         all += 1;
+        last = Instant::now();
+        if few {
+            inside.look(&text);
+        }
+        let Some(out) = &mut out else { continue };
         let utc = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
         let s = utc.as_secs() % 86_400;
         let _ = writeln!(
@@ -105,6 +127,9 @@ fn watch() {
             late.as_millis(),
             taken.as_secs_f64() * 1e3,
         );
+    }
+    if few {
+        inside.say();
     }
 }
 
