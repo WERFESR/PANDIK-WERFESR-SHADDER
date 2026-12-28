@@ -27,6 +27,7 @@ mod cached;
 pub(crate) mod canvas;
 mod capture;
 mod card;
+mod card_reserve;
 mod cardawake;
 pub(crate) mod clock;
 pub(crate) mod compared;

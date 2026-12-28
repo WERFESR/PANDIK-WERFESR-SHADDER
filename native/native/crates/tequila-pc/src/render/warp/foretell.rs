@@ -17,6 +17,11 @@
 //!   cannot see, is smoothed, and stays within the reach: a soft knee keeps it below the
 //!   angle where NVIDIA's runtime leaves its clean single-pass kernel.
 //! - A cut, a look lock, a menu, a view switch or a missed present forgets all of it.
+//!
+//! **Pictures turned as they are shown** (ours; [`super::Late`]). With generated pictures several are shown to a frame of the engine's, each at a time
+//! of its own. What a frame teaches is learned once ([`PoseTracker::learn`]); how far a picture is turned is foretold for each, right before it is
+//! shown ([`PoseTracker::aim`]), a generated one from the camera and the input between two frames, where it shows the world ([`Seen::between`]). It
+//! may turn as far as so many pictures a second allow, not as so many frames do.
 
 use std::collections::VecDeque;
 use std::sync::{Mutex, OnceLock};
@@ -27,8 +32,10 @@ use super::super::generate::View;
 /// Fixed-point scale of the integrated stick (`deflection * seconds`, 1e-6 steps).
 pub(super) const STICK_SCALE: f64 = 1_000_000.0;
 
-/// The longest interval over which one poll can stand for the held stick.
+/// The longest interval over which one poll can stand for the held stick. (Longer with frames that are ([`PoseTracker::stick_fresh`]): it is read once
+/// in each.)
 const STICK_FRESH_NS: u64 = 50_000_000;
+const STICK_FRESH_MOST_NS: u64 = 120_000_000;
 
 static EPOCH: OnceLock<Instant> = OnceLock::new();
 
@@ -231,6 +238,61 @@ pub(super) struct MouseSample {
     y: i64,
 }
 
+/// What a frame of the engine's taught, for whoever foretells from it.
+#[derive(Clone, Copy)]
+pub(super) struct Seen {
+    /// The frame before, what it had taken, and this one.
+    v: View,
+    p: ConsumedInput,
+    view: View,
+    /// How far the camera turned from there, and how far off the last turn was.
+    observed: [f64; 2],
+    error: [f64; 2],
+    /// What the frame took of both devices, and whether the stick was read for it.
+    mouse: [f64; 2],
+    stick: [f64; 2],
+    sampled: bool,
+    /// From one to the next.
+    dt: u64,
+}
+
+impl Seen {
+    /// How the world is seen `part` of the way (0 to 1) from the frame before to this one (`view`, `c`), and what was taken by then.
+    pub(super) fn between(&self, view: &View, c: ConsumedInput, part: f64) -> (View, ConsumedInput) {
+        let back = part.clamp(0.0, 1.0) - 1.0;
+        let mut then = orbit_view(view, self.observed[0] * back, self.observed[1] * back, 0.0);
+        translate(&mut then, [0, 1, 2].map(|i| (view.to_world[3][i] - self.v.to_world[3][i]) * back));
+        let p = self.p;
+        let at = |from: i64, to: i64| to + ((to - from) as f64 * back).round() as i64;
+        let when = |from: u64, to: u64| if from == 0 || from > to { to } else { to - ((to - from) as f64 * -back) as u64 };
+        let taken = ConsumedInput {
+            mouse_ts: when(p.mouse_ts, c.mouse_ts),
+            stick_ts: when(p.stick_ts, c.stick_ts),
+            frame_ns: when(p.frame_ns, c.frame_ns),
+            mouse_x: at(p.mouse_x, c.mouse_x),
+            mouse_y: at(p.mouse_y, c.mouse_y),
+            stick_x: at(p.stick_x, c.stick_x),
+            stick_y: at(p.stick_y, c.stick_y),
+            ..c
+        };
+        (then, taken)
+    }
+}
+
+/// How long what a turn goes by may have lain back, in nanoseconds: (from an anchor's camera to the present, from the frame's camera to a newer one's);
+/// how far apart those two may look (radians) and stand (metres).
+struct Reach {
+    anchor: u64,
+    newer: u64,
+    apart: (f64, f64),
+}
+
+/// For a frame's own present, as ever.
+const AT_ONCE: Reach = Reach { anchor: 100_000_000, newer: 55_000_000, apart: (0.15, 0.6) };
+/// For pictures that are turned as they are shown: the last of a frame's may come most of a frame later, and those are long where pictures are made
+/// between them. What a newer camera says is no guess, however far it went.
+const AS_SHOWN: Reach = Reach { anchor: 250_000_000, newer: 130_000_000, apart: (0.35, 4.0) };
+
 pub(super) struct PoseTracker {
     pub(super) tuning: CameraTuning,
     pub(super) consumed: ConsumedInput,
@@ -322,7 +384,7 @@ impl PoseTracker {
             return;
         }
         let elapsed = ts_ns - prev_ts;
-        if prev_ts == 0 || generation != self.stick_generation || elapsed > STICK_FRESH_NS {
+        if prev_ts == 0 || generation != self.stick_generation || elapsed > self.stick_fresh() {
             // The old direction never counts across a pause or a look lock.
             self.consumed.stick_epoch = self.consumed.stick_epoch.wrapping_add(1);
         } else if elapsed != 0 {
@@ -334,6 +396,11 @@ impl PoseTracker {
         self.consumed.stick_ts = ts_ns;
         self.stick_generation = generation;
         (self.stick_rx, self.stick_ry) = (rx, ry);
+    }
+
+    /// How long the last poll of the stick stands for it: it comes once a frame.
+    fn stick_fresh(&self) -> u64 {
+        ((self.frame_s * 1.6e9) as u64).clamp(STICK_FRESH_NS, STICK_FRESH_MOST_NS)
     }
 
     /// Forgets all that was learned of the camera's recent motion: the stick's rate, the
@@ -400,7 +467,7 @@ impl PoseTracker {
     /// more. A stick report older than 50 ms or a camera rate older than 150 ms: nothing.
     pub(super) fn stick_rate(&self, now: u64) -> [f64; 2] {
         if self.consumed.stick_ts == 0
-            || now.saturating_sub(self.consumed.stick_ts) >= STICK_FRESH_NS
+            || now.saturating_sub(self.consumed.stick_ts) >= self.stick_fresh()
             || self.cam_rate_ns == 0
             || now.saturating_sub(self.cam_rate_ns) >= 150_000_000
         {
@@ -427,10 +494,15 @@ impl PoseTracker {
     /// `delay` nanoseconds of input left out; `reset` forgets first. `reach_deg` is the
     /// most a frame turns before the camera's, frame rate's and zoom's shares.
     pub(super) fn predict(&mut self, view: &View, c: ConsumedInput, now: u64, delay: u64, reset: bool, reach_deg: f64) -> Prediction {
+        self.learn(view, c, now, reset).map_or_else(Prediction::default, |seen| self.aim(view, c, &seen, now, delay, reach_deg, None))
+    }
+
+    /// What the frame drawn with `view` after input `c` teaches, once for each; none: it has nothing before it, and all is forgotten.
+    pub(super) fn learn(&mut self, view: &View, c: ConsumedInput, now: u64, reset: bool) -> Option<Seen> {
         let prev = self.prev_view.zip(self.prev_consumed);
         self.prev_view = Some(*view);
         self.prev_consumed = Some(c);
-        let Some((v, p)) = prev else { return Prediction::default() };
+        let (v, p) = prev?;
         let (yaw, pitch, jump) = observed_camera_delta(&v, view);
         let dt = c.frame_ns.saturating_sub(p.frame_ns);
         if reset
@@ -443,7 +515,7 @@ impl PoseTracker {
             || dot3(axis(&v, 1), axis(view, 1)) < 0.9
         {
             self.reset_prediction();
-            return Prediction::default();
+            return None;
         }
         let mouse = [(c.mouse_x - p.mouse_x) as f64, (c.mouse_y - p.mouse_y) as f64];
         let stick = [(c.stick_x - p.stick_x) as f64 / STICK_SCALE, (c.stick_y - p.stick_y) as f64 / STICK_SCALE];
@@ -468,7 +540,7 @@ impl PoseTracker {
         // A frame can span two polls one time and three the next: only the mean goes by the reports' own times.
         let continuous = c.stick_epoch == p.stick_epoch && p.stick_ts != 0;
         let sampled = continuous && c.stick_ts > p.stick_ts;
-        let unchanged = continuous && c.stick_ts == p.stick_ts && stick == [0.0; 2] && now.saturating_sub(c.stick_ts) < STICK_FRESH_NS;
+        let unchanged = continuous && c.stick_ts == p.stick_ts && stick == [0.0; 2] && now.saturating_sub(c.stick_ts) < self.stick_fresh();
         let new_stick_mean = if sampled {
             let stick_s = (c.stick_ts - p.stick_ts) as f64 * 1e-9;
             stick.map(|axis| axis / stick_s)
@@ -521,6 +593,15 @@ impl PoseTracker {
         if !c.first && !c.vehicle {
             self.orbit.observe(&v, view, input_turn);
         }
+        Some(Seen { v, p, view: *view, observed, error, mouse, stick, sampled, dt })
+    }
+
+    /// The turn of a picture that shows the world as `view` saw it after input `c`, at `now`, by what its frame taught. `shown`: so many pictures are
+    /// shown to a frame, each turned as it is; none: the frame's own, at its present.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn aim(&mut self, view: &View, c: ConsumedInput, seen: &Seen, now: u64, delay: u64, reach_deg: f64, shown: Option<u32>) -> Prediction {
+        let &Seen { p, observed, error, mouse, stick, sampled, dt, .. } = seen;
+        let within = if shown.is_some() { AS_SHOWN } else { AT_ONCE };
         // A newer camera the render thread read, where it went on: its input snapshot stands
         // in for this frame's for what is still to come.
         let newer = self.latest.filter(|(n, b)| {
@@ -529,11 +610,11 @@ impl PoseTracker {
                 && b.compatible(c)
                 && b.frame_ns > c.frame_ns
                 && b.frame_ns <= now
-                && b.frame_ns - c.frame_ns < 55_000_000
+                && b.frame_ns - c.frame_ns < within.newer
                 && (n.fov - view.fov).abs() < 0.015
                 && (b.mouse_x != c.mouse_x || b.mouse_y != c.mouse_y || b.stick_x != c.stick_x || b.stick_y != c.stick_y)
-                && x.hypot(y) < 0.15
-                && d < 0.6
+                && x.hypot(y) < within.apart.0
+                && d < within.apart.1
                 && dot3(axis(n, 1), axis(view, 1)) > 0.99
         });
         let (base, b) = newer.unwrap_or((*view, c));
@@ -544,7 +625,7 @@ impl PoseTracker {
         // the camera, not how far it turns it.
         let mut pad = [(self.consumed.stick_x - b.stick_x) as f64 / STICK_SCALE, (self.consumed.stick_y - b.stick_y) as f64 / STICK_SCALE];
         let elapsed = now.saturating_sub(self.consumed.stick_ts);
-        if self.consumed.stick_ts != 0 && elapsed < STICK_FRESH_NS {
+        if self.consumed.stick_ts != 0 && elapsed < self.stick_fresh() {
             let (sx, sy) = stick_curve(self.stick_rx, self.stick_ry);
             let seconds = elapsed.min(35_000_000) as f64 * 1e-9;
             pad[0] += sx * seconds;
@@ -556,8 +637,9 @@ impl PoseTracker {
         // frame to the next while frames show at an even pace: the turn of the even time.
         let consumed = if use_mouse { c.mouse_ts } else { c.stick_ts };
         let span = now.saturating_sub(consumed) as f64 * 1e-9;
+        let longest = within.anchor as f64 * 1e-9;
         let mut even = 1.0;
-        if consumed > 0 && span > 0.002 && span < 0.1 {
+        if consumed > 0 && span > 0.002 && span < longest {
             self.span = if self.span == 0.0 { span } else { self.span + (span - self.span) * 0.08 };
             even = (self.span / span).clamp(0.6, 1.6);
         }
@@ -565,13 +647,13 @@ impl PoseTracker {
         let valid = if use_mouse {
             // A camera that stood still while the mouse did needs only the newest anchor for the first flick after.
             let start = if p.mouse_ts == b.mouse_ts && observed == [0.0; 2] { b } else { p };
-            anchors_valid(start, b, self.consumed.mouse_ts.max(b.mouse_ts), now)
+            anchors_valid(start, b, self.consumed.mouse_ts.max(b.mouse_ts), now, within.anchor)
         } else {
-            ts > 0 && now.saturating_sub(ts) < 100_000_000
+            ts > 0 && now.saturating_sub(ts) < within.anchor
         };
         if valid {
             // The even time from the input foretold from (this frame's or a newer one's).
-            let whole = if self.span > 0.0 { self.span } else { span.min(0.1) };
+            let whole = if self.span > 0.0 { self.span } else { span.min(longest) };
             let reach = if span > 0.0 { whole * (now.saturating_sub(ts) as f64 * 1e-9 / span).clamp(0.0, 1.0) } else { 0.0 };
             let turn = if use_mouse {
                 // Many counts are the turn itself. A few are a count more or less from frame
@@ -604,8 +686,11 @@ impl PoseTracker {
         } else {
             0.013
         };
-        let alpha = 1.0 - (-seconds / response).exp();
-        let time_gain = (0.0167 / seconds).clamp(0.45, 1.0);
+        // (Pictures that are each turned as they are shown follow one another by a part of the frame.)
+        let seconds = dt as f64 * 1e-9;
+        let step = shown.map_or(seconds, |pictures| self.frame_s.max(1e-3) / f64::from(pictures.max(1)));
+        let alpha = 1.0 - (-step / response).exp();
+        let time_gain = (0.0167 / step).clamp(0.45, 1.0);
         self.budget += (time_gain - self.budget) * 0.2;
         let profile = if c.first {
             1.0
@@ -629,7 +714,7 @@ impl PoseTracker {
         // The stick needs no learning. The mouse does, until its scale is known and held.
         let trusted = newer.is_some() || !use_mouse || [&self.mouse_yaw, &self.mouse_pitch].iter().any(|a| a.known && a.eased > 0.05);
         // In the first person the eye is carried on too, instead of an orbit.
-        let translation = if c.first && !c.vehicle { translation(&v, view, now.saturating_sub(c.frame_ns), dt) } else { [0.0; 3] };
+        let translation = if c.first && !c.vehicle { translation(&seen.v, &seen.view, now.saturating_sub(c.frame_ns), dt) } else { [0.0; 3] };
         Prediction {
             translation,
             before: p.frame_ns,
@@ -692,14 +777,16 @@ fn fresh(anchor: u64, stamp: u64) -> bool {
 }
 
 /// The earlier anchor can well be over 100 ms old at the present: it only had to be good when its camera was read.
-fn anchors_valid(a: ConsumedInput, b: ConsumedInput, live: u64, now: u64) -> bool {
+fn anchors_valid(a: ConsumedInput, b: ConsumedInput, live: u64, now: u64, most: u64) -> bool {
     a.compatible(b)
         && fresh(a.mouse_ts, a.frame_ns)
         && fresh(b.mouse_ts, b.frame_ns)
         && b.frame_ns <= now
-        && now - b.frame_ns <= 100_000_000
+        && now - b.frame_ns <= most
         && a.mouse_ts <= b.mouse_ts
-        && fresh(live, now)
+        && live != 0
+        && live <= now
+        && now - live <= most
 }
 
 /// Where between two of the mouse's reports `cutoff` is, in counts, from the last eight intervals; never across a pause.

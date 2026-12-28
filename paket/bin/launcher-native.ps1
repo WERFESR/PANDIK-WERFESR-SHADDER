@@ -74,6 +74,8 @@ function Get-NtValueName($Def, [string]$Value) {
 #  Pencere
 # =====================================================================================================
 $script:NtKontrol = ([regex]::Match($script:MainXaml, '(?s)<TabItem Header="Kontroller".*?</TabItem>').Value).Replace('bin\bindings.ini', 'data-native\bindings.ini')
+# Başarımlar sayfası da Port'unki; yalnız ayarın yeri başka.
+$script:NtTrophy = [regex]::Replace([regex]::Match($script:MainXaml, '(?s)<!-- =+ 7\. BASARIMLAR =+ -->.*?</TabItem>').Value, '(?<=Text="Başarımlar"/>\s*<TextBlock Style="\{StaticResource Dim\}"[^>]*Text=")[^"]*', 'GTA VI''ın 55 kupası (PlayStation listesi). Kayıt açıkken oyunun kazandığını söylediği başarımlar burada görünür; Port''un ve Native''in kayıtları birlikte sayılır.')
 $script:NtFoot = [regex]::Match($script:MainXaml, '(?s)<!-- Alt serit.*?</Border>\s*</Grid>\s*</Window>').Value -replace '(?s)</Grid>\s*</Window>$', ''
 # (Alt şeritteki FPS tahmini yalnız Port'undur.)
 $script:NtFoot = $script:NtFoot.Replace('<Border x:Name="FpsBarPill"', '<Border x:Name="FpsBarPill" Visibility="Collapsed"')
@@ -110,6 +112,7 @@ $script:NtXaml = @'
           <StackPanel Margin="40,32,40,28">
             <TextBlock Style="{StaticResource PageTitle}"><Run Text="Native "/><Run Text="sürüm" Foreground="#FF6B1A"/></TextBlock>
             <TextBlock x:Name="PlayNote" Style="{StaticResource Dim}" Margin="0,6,0,0"/>
+            <TextBlock x:Name="PlayTime" Style="{StaticResource Dim}" Margin="0,4,0,0" Visibility="Collapsed"/>
 
 @SHADERS@
 
@@ -247,6 +250,8 @@ $script:NtXaml = @'
           <TextBox x:Name="LogView" Grid.Row="1" Style="{StaticResource LogBox}" MinHeight="160"/>
         </Grid>
       </TabItem>
+
+@TROPHY@
     </TabControl>
 
     @FOOT@
@@ -505,6 +510,11 @@ function Export-NtLogs([string]$OutDir = '') {
     } finally { $script:OptPath, $script:F10Path, $script:CtlPath, $script:MsPath, $script:CtlMode = $keep }
 }
 
+function Update-NtPlayTime {
+    $t = Get-NativePlayText (Read-NativeSessions)
+    $script:UI.PlayTime.Text = $t; $script:UI.PlayTime.Visibility = $(if ($t) { 'Visible' } else { 'Collapsed' })
+}
+
 function Update-GameState {
     $u = $script:UI
     $run = $false
@@ -612,7 +622,7 @@ function Stop-StartScreen([string]$Why = '') {
             $Why = 'Motor beklenmedik şekilde kapandı.' + $(if ($err -match '(?m)^Error: (.+)$') { ' Söylediği: ' + (Get-NativeReason $Matches[1].Trim()).TrimEnd('.') + '.' } else { '' }) + ' Ayrıntısı Günlük sayfasında; sürerse oradaki Logları topla ile zip''i gönder.'
         }
     }
-    Update-GameState
+    Update-GameState; Update-NtPlayTime
     if ($Why) { Set-Status 'Oyun açılamadı.' 'err'; [void](Show-Dialog 'Oyun açılamadı' $Why @() @('Tamam')) }
     else { Set-Status $(if ($quit) { 'Başlatma iptal edildi. Hazırlananlar kaldı.' } else { 'Oyun kapandı.' }) 'info' }
 }
@@ -629,7 +639,7 @@ function Stop-NtEngine {
 #  Pencereyi kur
 # =====================================================================================================
 function Build-MainWindow {
-    $xaml = $script:NtXaml.Replace('@SHEETS@', (Get-SheetTabsXaml)).Replace('@SHADERS@', $script:ShaderCardXaml).Replace('@KONTROL@', $script:NtKontrol).Replace('@FOOT@', $script:NtFoot).Replace('@NS@', $script:NS).Replace('@RES@', (Get-FullResources))
+    $xaml = $script:NtXaml.Replace('@SHEETS@', (Get-SheetTabsXaml)).Replace('@SHADERS@', $script:ShaderCardXaml).Replace('@KONTROL@', $script:NtKontrol).Replace('@FOOT@', $script:NtFoot).Replace('@TROPHY@', $script:NtTrophy).Replace('@NS@', $script:NS).Replace('@RES@', (Get-FullResources))
     $script:Win = New-Xaml $xaml
     $w = $script:Win
     $ui = @{}
@@ -651,6 +661,7 @@ function Build-MainWindow {
     Update-NtSaves
     Update-NtFiles
     Update-GameState
+    Update-NtPlayTime
     Update-Dirty
 
     Register-ControlEvents
@@ -682,7 +693,7 @@ function Build-MainWindow {
         try { Start-Process explorer.exe ('/select,"' + $r.Path + '"') } catch { } } })
     $ui.BtnLogRefresh.Add_Click({ param($snd, $ea) Invoke-Guard { Update-LogView } })
     $ui.Tabs.Add_SelectionChanged({ param($snd, $ea) if ($ea.OriginalSource -ne $snd) { return }
-        Invoke-Guard { if ($snd.SelectedIndex -eq 3) { Update-LogView } elseif ($snd.SelectedIndex -eq 2) { Update-NtFiles } } })
+        Invoke-Guard { if ($snd.SelectedIndex -eq 3) { Update-LogView } elseif ($snd.SelectedIndex -eq 2) { Update-NtFiles } elseif ($snd.SelectedIndex -eq 4) { Update-TrophyView } } })
 
     $w.Add_PreviewKeyDown({ param($snd, $ea)
         if ($ea.Key -eq 'S' -and ([Windows.Input.Keyboard]::Modifiers -band [Windows.Input.ModifierKeys]::Control)) { $ea.Handled = $true; Invoke-Guard { [void](Save-All); Sync-Options } } })
@@ -713,10 +724,10 @@ function Invoke-NtRender([string]$OutDir) {
     $pages = @(@(0, -1, 'oyna'), @(0, -1, 'oyna-uzun'))
     $n = $u.SetTabs.Items.Count
     for ($i = 0; $i -lt $n; $i++) { $pages += , @(1, $i, ('ayarlar-' + (@(Get-Sheets | ForEach-Object { $_.Id }) + 'kontroller', 'baslatma')[$i])) }
-    $pages += @(@(2, -1, 'dosyalar'), @(3, -1, 'gunluk'))
+    $pages += @(@(2, -1, 'dosyalar'), @(3, -1, 'gunluk'), @(4, -1, 'basarimlar'))
     foreach ($pg in $pages) {
         $u.Tabs.SelectedIndex = $pg[0]; if ($pg[1] -ge 0) { $u.SetTabs.SelectedIndex = $pg[1] }
-        if ($pg[0] -eq 3) { Update-LogView }
+        if ($pg[0] -eq 3) { Update-LogView } elseif ($pg[0] -eq 4) { Update-TrophyView }
         Save-Png $root (Join-Path $OutDir "native-$($pg[2]).png") 1240 $(if ($pg[2] -like '*uzun') { 1500 } else { 820 })
     }
     $u.Tabs.SelectedIndex = 1; $u.SetTabs.SelectedIndex = $n - 1
@@ -759,10 +770,27 @@ function Invoke-NtSelfTest {
     $cpu = [pscustomobject]@{ Name = 'AMD Ryzen 5 5500'; NumberOfCores = 6; NumberOfLogicalProcessors = 12 }
     $e = Get-NativeEnvironment $o 'X:\oyun' $cpu
     T 'varsayılan ortam' ($e['LARP_ENGINE'] -eq 'native' -and $e['LARP_CONSOLE'] -eq 'series-x' -and $e['LARP_SUBRENDER_WORKERS'] -eq 'auto' -and -not $e.Contains('LARP_ASYNC_COMPUTE') -and -not $e.Contains('LARP_VSYNC') -and -not $e.Contains('LARP_OWNED') -and $e['LARP_WEATHER_FIX'] -eq '1')
-    foreach ($k in 'resolution', 'dlssPreset', 'mipBias') { T "ortam F10'un önüne geçmez: $k" (-not $e.Contains(@{ resolution = 'LARP_RESOLUTION'; dlssPreset = 'LARP_DLSS_PRESET'; mipBias = 'LARP_MIP_BIAS' }[$k])) }
+    # (Çözünürlük dosyadan okunmaz: motor onu yalnız bu değişkenden alır.)
+    $rs = [string](Read-NativeSetting 'resolution'); T 'çözünürlük motora gider' ([string]$e['LARP_RESOLUTION'] -eq $(if ($rs -match '^\d+x\d+$') { $rs } else { '' }))
+    # (Korumalar motorda açık durur, cam yalnız istenince.)
+    $tg = [ordered]@{}; foreach ($k in $o.Keys) { $tg[$k] = $o[$k] }; $tg['titleGuards'] = '0'; $tg['waterGlass'] = '1'; $te = Get-NativeEnvironment $tg 'X:\oyun' $cpu
+    T 'çökme korumaları ve su altı camı' ($te['LARP_TITLE_GUARDS'] -eq '0' -and $te['LARP_WATER_GLASS'] -eq '1' -and -not $e.Contains('LARP_TITLE_GUARDS') -and -not $e.Contains('LARP_WATER_GLASS'))
+    # (Geç gelen dokular ve parçalar: hiçbiri istenmeden motora gitmez.)
+    $tx = [ordered]@{}; foreach ($k in $o.Keys) { $tx[$k] = $o[$k] }; foreach ($k in 'textureKeep', 'finerTextures', 'driveTextures', 'worldLoader', 'aniso16') { $tx[$k] = '1' }; $xe = Get-NativeEnvironment $tx 'X:\oyun' $cpu
+    $late = [ordered]@{ LARP_TEXTURE_KEEP = '15'; LARP_FINER_TEXTURES = '1'; LARP_FAST_DRIVE_TEXTURES = '1'; LARP_READ_HELPERS = '2'; LARP_WORLD_LOADER = 'late'; LARP_NEAR_DETAIL = '1'; LARP_ANISO_ALL = '1' }
+    T 'geç gelen dokular' (@($late.Keys | Where-Object { [string]$xe[$_] -cne $late[$_] -or $e.Contains($_) }).Count -eq 0)
+    # (Sayı yazılmadıkça motorun 40 GB boş yer şartı durur.)
+    $dc = [ordered]@{}; foreach ($k in $o.Keys) { $dc[$k] = $o[$k] }; $dc['dstorageCacheGb'] = '9'; $de = Get-NativeEnvironment $dc 'X:\oyun' $cpu
+    T 'doku önbelleği' ($de['LARP_DSTORAGE_CACHE_GB'] -eq '9' -and $de['LARP_KEEP_MIN_FREE_MB'] -eq '6144' -and -not $e.Contains('LARP_DSTORAGE_CACHE_GB') -and -not $e.Contains('LARP_KEEP_MIN_FREE_MB'))
+    foreach ($k in 'dlssPreset', 'mipBias') { T "ortam F10'un önüne geçmez: $k" (-not $e.Contains(@{ dlssPreset = 'LARP_DLSS_PRESET'; mipBias = 'LARP_MIP_BIAS' }[$k])) }
     $o['vsync'] = '1'; $o['allowTearing'] = '0'; $o['ultimateEdition'] = '1'; $o['viceCityPack'] = '1'; $o['streamBudget'] = '2500'; $o['cpuProfile'] = 'x3d'; $o['dlssInt8'] = 'm-perf'; $o['dsLightbar'] = 'red'; $o['skipIntro'] = '0'; $o['console'] = 'series-s'
     $e = Get-NativeEnvironment $o 'X:\oyun' $cpu
     T 'seçilen ortam' ($e['LARP_VSYNC'] -eq '1' -and $e['LARP_NO_TEARING'] -eq '1' -and $e['LARP_OWNED'] -eq '9PN4LLBR8RCH,9PLVSSH8849X' -and $e['LARP_STREAM_BUDGET_MB'] -eq '2500' -and $e['LARP_SUBRENDER_WORKERS'] -eq '8' -and $e['LARP_ASYNC_COMPUTE'] -eq '0' -and $e['LARP_DLSS_INT8'] -eq 'm-perf' -and $e['LARP_DS_LIGHTBAR'] -eq 'red' -and -not $e.Contains('LARP_SKIP_INTRO'))
+    $o['useMfgUnlocker'] = '0'
+    foreach ($c in @(@('NVIDIA GeForce RTX 3060', $true), @('NVIDIA GeForce RTX 4070', $false), @('AMD Radeon RX 6700 XT', $false))) {
+        $has = (Get-NativeEnvironment $o 'X:\oyun' $cpu @('Parsec Virtual Display Adapter', $c[0])).Contains('LARP_DLSS_INT8_FG')
+        T "INT8 kare üretir: $($c[0])" ($has -eq ($c[1] -and (Test-Path -LiteralPath (Get-NativeShared 'streamline\sl.interposer.dll')) -and (Read-NativeSetting 'frame_generator') -ne 'xess'))
+    }
     T 'komut' (((Get-NativeArguments $o 'X:\o y\g.exe') -join ' ') -ceq 'run "X:\o y\g.exe" --execute --console series-s --stream-budget 2500')
     $p = @{ cpuProfile = 'auto'; subrenderWorkers = '6'; asyncCompute = '1' }
     T 'işlemci: X3D' ((Get-NativeCpu $p ([pscustomobject]@{ Name = 'AMD Ryzen 7 7800X3D'; NumberOfCores = 8; NumberOfLogicalProcessors = 16 }))[0] -eq '8')
@@ -803,6 +831,43 @@ function Invoke-NtSelfTest {
         $is = { param($gb) New-NativeOptions $script:NtOptDefaultPath $t $gb; [string](Read-NativeOptions $t)['console'] }
         T 'ilk ayar: kart belleğine göre konsol' ((& $is 8) -eq 'series-s' -and (& $is 11.7) -eq 'series-x' -and (& $is 0) -eq 'series-x')
     } finally { Remove-Item -LiteralPath $t -Force -ErrorAction SilentlyContinue }
+    # Türkçe yama, Discord numarası, oturumlar: küçük bir paket klasöründe.
+    $t = Join-Path ([IO.Path]::GetTempPath()) ('pandik-native-parca-' + $PID); $keep = $script:NtRoot
+    try {
+        [void](New-Item -ItemType Directory -Force "$t\bin", "$t\bin-native", "$t\logs\native", "$t\data-native\7952987A"); Initialize-NativePaths $t
+        T 'yama kurulu değil' ((Set-NativeTurkish $true) -eq 'yok' -and (Set-NativeTurkish $false) -eq 'kapali')
+        [IO.File]::WriteAllText("$t\bin\winmm.dll.kapali", 'yama 1')
+        T 'yama Port''tan gelir' ((Set-NativeTurkish $true) -eq 'acik' -and [IO.File]::ReadAllText("$t\bin-native\winmm.dll") -eq 'yama 1')
+        [IO.File]::WriteAllText("$t\bin\winmm.dll.kapali", 'yama 2')
+        T 'yama yenilenir' ((Set-NativeTurkish $true) -eq 'acik' -and [IO.File]::ReadAllText("$t\bin-native\winmm.dll") -eq 'yama 2')
+        T 'yama kalkar' ((Set-NativeTurkish $false) -eq 'kapali' -and -not (Test-Path "$t\bin-native\winmm.dll") -and (Test-Path "$t\bin\winmm.dll.kapali"))
+        [IO.File]::WriteAllText("$t\bin-native\winmm.dll", 'oyuncunun')
+        T 'başkasının dosyasına dokunulmaz' ((Set-NativeTurkish $true) -eq 'baska' -and (Set-NativeTurkish $false) -eq 'baska' -and [IO.File]::ReadAllText("$t\bin-native\winmm.dll") -eq 'oyuncunun')
+        $cpu = [pscustomobject]@{ Name = 'x'; NumberOfCores = 6; NumberOfLogicalProcessors = 12 }
+        $o = [ordered]@{}; foreach ($d in $script:NtDefs) { $o[[string]$d.id] = [string]$d.default }
+        $e = Get-NativeEnvironment $o 'C:\x' $cpu @(); T 'yeni ayarlar kapalıyken ortamda yok' (-not @($e.Keys | Where-Object { $_ -match 'DISCORD|DIRECT|WORKING_SET|RESERVE|STICKY|HOST_NAME' }).Count)
+        foreach ($k in 'discord', 'directReads', 'ramProtect', 'cardReserve', 'stickyKeys', 'trPatch') { $o[$k] = '1' }
+        $e = Get-NativeEnvironment $o 'C:\x' $cpu @(); T 'Discord numarasız açılmaz' (-not $e.Contains('LARP_DISCORD') -and $e['LARP_DSTORAGE_DIRECT'] -eq '1' -and $e['LARP_WORKING_SET_MIN_MB'] -eq 'auto' -and $e['LARP_CARD_RESERVE'] -eq 'auto' -and $e['LARP_STICKY_KEYS_GUARD'] -eq '1' -and $e['LARP_HOST_NAME'] -eq 'GTA6.exe')
+        T 'DLSS 5 dosyası yok' (-not $e.Contains('LARP_DLSSNR_PATH')); [void](New-Item -ItemType Directory -Force "$t\bin\dlss-nr-compat"); [IO.File]::WriteAllText("$t\bin\dlss-nr-compat\nvngx_dlssnr.dll", 'x')
+        $e = Get-NativeEnvironment $o 'C:\x' $cpu @(); T 'DLSS 5 dosyası Port''tan' ($e['LARP_DLSSNR_PATH'] -eq "$t\bin\dlss-nr-compat")
+        [IO.File]::WriteAllText("$t\options.ini", "discord_app_id = 123456789012345678`r`n")
+        $e = Get-NativeEnvironment $o 'C:\x' $cpu @(); T 'Discord numarası Port''tan' ($e['LARP_DISCORD'] -eq '1' -and $e['LARP_DISCORD_APP_ID'] -eq '123456789012345678')
+        $o['discordAppId'] = '1111111111111111111'; $e = Get-NativeEnvironment $o 'C:\x' $cpu @(); T 'Discord numarası kendisininki' ($e['LARP_DISCORD_APP_ID'] -eq '1111111111111111111' -and (Test-NativeOption 'discordAppId' '1111111111111111111') -and -not (Test-NativeOption 'discordAppId' '12'))
+        $log = @('2026-12-27T19:00:00.1Z  INFO larp_gpu::host: 60.0 fps, 16.7 ms/frame, 12 draws/frame', '2026-12-27T19:00:01.1Z  INFO tequila_pc::render::frames: long frame 5: 9000.0 ms, usual 16.7')
+        T 'başarım yok' (-not (Import-PortAchievements) -and (Get-AchievementRecords $t).Count -eq 0)
+        [void](New-Item -ItemType Directory -Force "$t\data\7952987A"); [IO.File]::WriteAllText("$t\data\7952987A\basarimlar.txt", "1`t100`t1797796325`n13`t9`t1797796326`n")
+        T 'başarımlar Port''tan gelir' ((Import-PortAchievements) -and [IO.File]::ReadAllText("$t\data-native\7952987A\achievements.txt").StartsWith('1'))
+        [IO.File]::WriteAllText("$t\data-native\7952987A\achievements.json", '{ "schema": 1, "entries": { "1": { "percent": 100, "unlocked_at": null, "imported": true }, "2": { "percent": 100, "unlocked_at": 1797900000, "imported": false }, "13": { "percent": 12, "unlocked_at": null, "imported": false } } }')
+        $a = Get-AchievementRecords $t; T 'başarımlar birlikte' (-not (Import-PortAchievements) -and $a['1'].Unlocked -eq 1797796325 -and $a['2'].Unlocked -eq 1797900000 -and $a['13'].Percent -eq 12 -and -not $a['13'].Unlocked)
+        T 'yalnız menü oturum değildir' ($null -eq (Add-NativeSession))
+        [IO.File]::WriteAllLines("$t\logs\native\tequila-native.log", [string[]]$log); T 'oyuna girilmeyen oturum yazılmaz' ($null -eq (Add-NativeSession))
+        foreach ($f in 18, 20, 22) { $log += "2026-12-27T19:30:0$($f % 10).1Z  INFO larp_gpu::host: $f.5 fps, 50.0 ms/frame, 9000 draws/frame" }
+        $log += '2026-12-27T19:31:30.1Z  INFO tequila_pc::render::frames: long frame 9: 812.4 ms, usual 50.0'
+        [IO.File]::WriteAllLines("$t\logs\native\tequila-native.log", [string[]]$log); $s = Add-NativeSession
+        T 'oturum okunur' ($s.minutes -eq '31.5' -and $s.fps_p50 -eq '20.5' -and $s.long_500ms -eq '1' -and $s.longest_ms -eq '812')
+        T 'aynı oturum bir kez yazılır' ($null -eq (Add-NativeSession) -and @(Read-NativeSessions).Count -eq 1)
+        T 'oturum satırı' ((Get-NativePlayText (Read-NativeSessions)) -like 'Toplam 32 dakika, 1 oturum. Son oturum *20,5 FPS, yarım saniyeyi geçen 1 takılma.' -and (Get-NativePlayText @()) -eq '')
+    } finally { Initialize-NativePaths $keep; Remove-Item -LiteralPath $t -Recurse -Force -ErrorAction SilentlyContinue }
     # Günlük zip'i: Native'in dosyaları içinde, ayar yolları yerine döner.
     $t = Join-Path ([IO.Path]::GetTempPath()) ('pandik-native-zip-' + $PID); [void](New-Item -ItemType Directory -Force $t)
     try {
@@ -821,6 +886,7 @@ function Invoke-NtSelfTest {
     T 'seviye sormadan uygulanmaz' ((Get-LevelNow) -eq 4 -and $null -eq (Get-LevelQuestion 4) -and (Get-LevelQuestion 3).Title -eq 'Yüksek uygulansın mı?' -and $q.Count -ge 5)
     $script:CardGb = 11.7; $w = @((Get-LevelQuestion 0).Points).Count; Set-Level 0
     T 'küçük karta uyarı' (@((Get-LevelQuestion 4).Points).Count -eq $w + 1 -and @((Get-LevelQuestion 3).Points).Count -eq $w); $script:CardGb = $null
+    $script:UI.Tabs.SelectedIndex = 4; Update-TrophyView; T 'başarımlar sayfası' ($script:UI.TrophyList.Children.Count -eq 55 -and ($script:UI.TrophyRaw.Text -like '*Başlatma > PANDİK*' -or [string]$script:St.OptCur['achievements'] -eq '1') -and $script:NtTrophy -like '*birlikte sayılır*')
     Undo-All; T 'geri al' ((Get-Changes).Count -eq 0)
     foreach ($s in 'nothing', 'driver', 'unchecked', 'not_ready', 'small', 'ready') {
         $script:SdState = [pscustomobject]@{ state = $s; listed = 10; ready = 5; missing = 5; more_known = 0; refused = 0; blobs = 5; behind = $false; adapter = 'NVIDIA X'; driver = '32.0.16.1088'; made_with = '32.0.15.9999'; same_engine = $true; same_settings = $true }

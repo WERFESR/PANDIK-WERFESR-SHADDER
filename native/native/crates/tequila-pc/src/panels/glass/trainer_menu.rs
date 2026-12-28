@@ -9,7 +9,8 @@ use larp_game::panel::{Tongue, say, tongue};
 use super::cam::{Control, Detail, Hit, LINES, Line, Part, Tab, Tone, View};
 use super::menu::{BACK, CONFIRM, DOWN, LEFT, NEXT_PAGE, PREV_PAGE, RIGHT, UP};
 use super::{cam_stage, menumouse, trainer_words as words};
-use crate::trainer::{self, ACTIONS, LOADOUTS, SEA_LEVELS, VEHICLE_CLASSES, WEAPON_CLASSES, WINDS, rows};
+use super::pandik_words;
+use crate::trainer::{self, ACTIONS, LOADOUTS, SEA_LEVELS, VEHICLE_CLASSES, WEAPON_CLASSES, WINDS, pandik, rows};
 
 const REPEAT_AFTER: Duration = Duration::from_millis(350);
 const REPEAT_EVERY: Duration = Duration::from_millis(80);
@@ -39,6 +40,10 @@ struct Entry {
 
 const SPAWN: usize = 2;
 const WEAPONS: usize = 3;
+const TELEPORT: usize = 5;
+const WORLD: usize = 6;
+const CHARACTER: usize = 7;
+const CHEATS: usize = 9;
 
 static RAIL: &[Entry] = &[
     Entry {
@@ -47,8 +52,9 @@ static RAIL: &[Entry] = &[
         about: ["Can, güç, hareket ve görünüş.", "Health, strength, moving and looks."],
         groups: &[
             group("Can", "Health", &["invincible", "heal", "fast_regen", "proofs", "no_fall_damage", "never_drown"]),
-            group("Güç ve hareket", "Strength and moving", &["infinite_stamina", "infinite_focus", "ragdoll", "super_strength", "noclip"]),
-            group("Görünüş", "Looks", &["visibility", "hide_me", "wetness"]),
+            group("Güç ve hareket", "Strength and moving", &["infinite_stamina", "infinite_focus", "ragdoll", "super_strength", "super_jump", "fast_run", "moon", "noclip"]),
+            group("Görünüş ve hâl", "Looks and state", &["armour", "visibility", "hide_me", "wetness", "clean_up", "drunk"]),
+            group("Çevre", "Around you", &["panic", "explode_look"]),
             group("Hepsi", "All of them", &["all_off"]),
         ],
     },
@@ -59,7 +65,8 @@ static RAIL: &[Entry] = &[
         groups: &[
             group("Bakım", "Care", &["fix_vehicle", "auto_repair", "always_clean", "make_filthy", "refuel", "infinite_fuel"]),
             group("Koruma", "Protection", &["invincible_vehicle", "no_dents", "tyres_never_burst", "seatbelt"]),
-            group("Sürüş", "Driving", &["flip", "auto_flip", "boost", "unlimited_nitrous", "stop_vehicle", "freeze_vehicle"]),
+            group("Sürüş", "Driving", &["flip", "auto_flip", "boost", "unlimited_nitrous", "stop_vehicle", "freeze_vehicle", "strong_engine", "top_speed", "vehicle_jump"]),
+            group("Son bindiğin araç", "The vehicle you were in last", &["last_vehicle", "explode_vehicle"]),
             group("Donanım", "Its parts", &["engine", "lights", "doors", "hazards", "sirens", "lock_vehicle", "neon", "invisible_vehicle", "radio_next", "remove_tracker"]),
         ],
     },
@@ -74,7 +81,7 @@ static RAIL: &[Entry] = &[
         name: ["Silahlar", "Weapons"],
         about: ["Seçtiğin silah mermisiyle birlikte silah çarkına gelir.", "The weapon you choose goes on your wheel, with ammunition."],
         groups: &[
-            group("Mermi ve hasar", "Ammunition and damage", &["infinite_ammo", "damage", "fire_ammo", "explosive_ammo"]),
+            group("Mermi ve hasar", "Ammunition and damage", &["infinite_ammo", "endless_magazine", "max_ammo", "damage", "fire_ammo", "explosive_ammo"]),
             group("Bakım", "Care", &["no_weapon_wear", "clean_weapon"]),
         ],
     },
@@ -84,7 +91,7 @@ static RAIL: &[Entry] = &[
         about: ["Yıldızlar ve polisin sana bakışı.", "Stars, and how the police see you."],
         groups: &[
             group("Aranma seviyesi", "Wanted level", &["clear_wanted", "wanted", "never_wanted"]),
-            group("Tepki", "What they do", &["police_ignore", "everyone_ignores", "no_random_police"]),
+            group("Tepki", "What they do", &["police_ignore", "no_crime", "everyone_ignores", "no_random_police"]),
             group("Şüpheli yıldızları", "Suspect stars", &["suspect", "lock_suspect_stars"]),
         ],
     },
@@ -94,8 +101,9 @@ static RAIL: &[Entry] = &[
         about: ["Haritanın her yerine tek tuşla git.", "Anywhere on the map with one press."],
         groups: &[
             group("Harita", "The map", &["waypoint", "auto_waypoint", "objective"]),
-            group("Yakında", "Nearby", &["nearest_road", "nearest_vehicle", "forward_5"]),
+            group("Yakında", "Nearby", &["nearest_road", "nearest_vehicle", "forward_5", "blink", "lift_10", "lift_50"]),
             group("Kendi yerin", "Your own place", &["save_position", "load_position", "go_back"]),
+            group("Kalıcı kayıtlar", "Places that are kept", &["slot", "save_slot", "go_slot"]),
         ],
     },
     Entry {
@@ -103,10 +111,10 @@ static RAIL: &[Entry] = &[
         name: ["Dünya", "World"],
         about: ["Saat, hava, deniz ve sokaklar.", "Time, weather, the sea and the streets."],
         groups: &[
-            group("Saat", "Time", &["time_of_day", "sync_clock"]),
-            group("Hava", "Weather", &["weather", "weather_rain", "wind", "weather_cycle"]),
+            group("Saat", "Time", &["time_of_day", "hour_on", "hour_back", "clock_stopped", "sync_clock", "game_speed"]),
+            group("Hava", "Weather", &["weather", "weather_rain", "wind", "weather_cycle", "lightning"]),
             group("Deniz", "The sea", &["waves", "sea_level"]),
-            group("Sokaklar ve harita", "Streets and map", &["area_clear", "nuke_waypoint", "reveal_map"]),
+            group("Sokaklar ve harita", "Streets and map", &["area_clear", "low_gravity", "no_trains", "nuke_waypoint", "reveal_map"]),
         ],
     },
     Entry {
@@ -116,6 +124,7 @@ static RAIL: &[Entry] = &[
         groups: &[
             group("Para", "Money", &["add_cash"]),
             group("Jason ve Lucia", "Jason and Lucia", &["switch_character", "jason_profile", "lucia_profile"]),
+            group("Başkasının görünüşü", "Somebody else's looks", &["nearest_person", "own_looks"]),
         ],
     },
     Entry {
@@ -128,6 +137,12 @@ static RAIL: &[Entry] = &[
             group("Hikâye", "Story", &["skip_cutscenes", "auto_skip_fail"]),
         ],
     },
+    Entry {
+        icon: '\u{E734}',
+        name: ["Oyunun hileleri", "The game's cheats"],
+        about: ["Kodu menü girer. Oyun bu kaydı hileli diye işaretler.", "The menu enters the code. The game marks the save as cheated."],
+        groups: &[],
+    },
 ];
 
 /// Where the menu is: a page of the rail, or a list behind one.
@@ -136,6 +151,9 @@ enum Page {
     Rail(usize),
     Vehicles(usize),
     Weapons(usize),
+    Cities,
+    Places(usize),
+    People,
 }
 
 impl Page {
@@ -144,6 +162,8 @@ impl Page {
             Page::Rail(i) => i,
             Page::Vehicles(_) => SPAWN,
             Page::Weapons(_) => WEAPONS,
+            Page::Cities | Page::Places(_) => TELEPORT,
+            Page::People => CHARACTER,
         }
     }
 
@@ -161,6 +181,14 @@ enum Do {
     Spawn(u64),
     Give(u32),
     Set(usize),
+    /// One of the Port's options.
+    Own(usize),
+    /// To a place whose height is known.
+    Go([f32; 3]),
+    /// Somebody else's model.
+    Become(u64),
+    /// A cheat of the game's, so many times.
+    Cheat(&'static str, usize),
 }
 
 struct Row {
@@ -190,6 +218,10 @@ struct Menu {
     binds: Option<(usize, Vec<u8>)>,
     /// What the trainer said last.
     heard: String,
+    /// The player's own places and people were read from their files.
+    read: bool,
+    /// People the player added, or became.
+    people: Vec<(String, u64)>,
 }
 
 static MENU: Mutex<Option<Menu>> = Mutex::new(None);
@@ -260,6 +292,54 @@ fn option_row(i: usize, t: Tongue) -> Row {
     Row { label: label.into(), about: about.into(), control, act: Do::Option(i) }
 }
 
+/// A row of one of the Port's options.
+fn own_row(i: usize, t: Tongue) -> Row {
+    let (id, kind) = pandik::ITEMS[i];
+    let (label, about) = pandik_words::option(id, t);
+    let control = match kind {
+        pandik::Kind::Switch => Control::Switch(pandik::is_on(i)),
+        pandik::Kind::Once => Control::Do(say(t, "Uygula", "Do it").into()),
+        pandik::Kind::Pick(_) => Control::Choice(own_pick(i, pandik::picked(i), t)),
+    };
+    Row { label: label.into(), about: about.into(), control, act: Do::Own(i) }
+}
+
+/// What a pick of the Port's options is called.
+fn own_pick(i: usize, at: usize, t: Tongue) -> String {
+    if pandik::ITEMS[i].0 == "slot" {
+        let there = match pandik::kept()[at] {
+            Some([x, y, _]) => format!("{x:.0}, {y:.0}"),
+            None => say(t, "boş", "empty").into(),
+        };
+        return format!("{} · {there}", at + 1);
+    }
+    let speed = pandik::SPEEDS[at];
+    if speed == 1.0 { "Normal".into() } else { words::pick(&format!("{:.0}%", speed * 100.0), t) }
+}
+
+/// Where the player is, and the game's clock.
+fn here(t: Tongue) -> Vec<Row> {
+    let Some(now) = pandik::status().filter(|_| trainer::ready()) else { return Vec::new() };
+    let read = |label: &str, about: &str, value: String| Row { label: label.into(), about: about.into(), control: Control::Value(value), act: Do::Nothing };
+    let mut out = vec![read(say(t, "Şu anki yerin", "Where you are"), say(t, "Haritadaki yerin: doğu, kuzey ve yükseklik.", "Your place on the map: east, north and height."), format!("{:.0}, {:.0}, {:.0}", now.at[0], now.at[1], now.at[2]))];
+    if let Some([h, minute]) = now.clock {
+        out.push(read(say(t, "Oyunda saat", "The game's clock"), say(t, "Oyun dünyasındaki saat.", "What time it is in the game."), format!("{h:02}:{minute:02}")));
+    }
+    out
+}
+
+/// The people the player can become: those the game has, of the known names and of the player's own.
+fn people(m: &Menu, t: Tongue) -> Vec<(String, u64)> {
+    let known = pandik::PEOPLE.iter().map(|name| (pandik_words::person(name, t), pandik::model_key(name)));
+    let mut out: Vec<(String, u64)> = Vec::new();
+    for (name, model) in known.chain(m.people.iter().cloned()) {
+        if out.iter().all(|p| p.1 != model) {
+            out.push((name, model));
+        }
+    }
+    out
+}
+
 fn rows_of(m: &Menu, t: Tongue) -> Vec<Row> {
     let heading = |name: [&'static str; 2]| Row { label: say(t, name[0], name[1]).into(), about: String::new(), control: Control::Heading, act: Do::Nothing };
     let list = |name: &'static str, count: usize, about: &str, act| Row { label: words::class(name, t).into(), about: about.into(), control: Control::Link(count.to_string()), act };
@@ -268,7 +348,7 @@ fn rows_of(m: &Menu, t: Tongue) -> Vec<Row> {
         Page::Rail(at) => {
             for g in RAIL[at].groups {
                 out.push(heading(g.name));
-                out.extend(g.keys.iter().filter_map(|key| trainer::action_index(key)).map(|i| option_row(i, t)));
+                out.extend(g.keys.iter().filter_map(|key| trainer::action_index(key).map(|i| option_row(i, t)).or_else(|| pandik::index(key).map(|i| own_row(i, t)))));
             }
             if at == SPAWN {
                 out.push(heading(["Araç türleri", "Kinds of vehicles"]));
@@ -283,6 +363,45 @@ fn rows_of(m: &Menu, t: Tongue) -> Vec<Row> {
                 let about = say(t, "Bu türdeki silahların listesini açar.", "Opens the list of this kind.");
                 out.extend(WEAPON_CLASSES.iter().enumerate().map(|(c, of)| list(of.key, of.weapons.len(), about, Do::Open(Page::Weapons(c)))));
             }
+            let link = |label: String, count: usize, about: &str, to| Row { label, about: about.into(), control: Control::Link(count.to_string()), act: Do::Open(to) };
+            if at == TELEPORT {
+                out.push(heading(["Bilinen yerler", "Known places"]));
+                let (cities, about) = pandik_words::list("cities", t);
+                out.push(link(cities.into(), pandik::CITIES.len(), about, Page::Cities));
+                out.extend((0..pandik::PLACE_LISTS).map(|l| {
+                    let (name, about) = pandik_words::list(pandik::list_name(l), t);
+                    link(name.into(), pandik::places(l).len(), about, Page::Places(l))
+                }));
+                let now = here(t);
+                if !now.is_empty() {
+                    out.push(heading(["Şu an", "Now"]));
+                    out.extend(now);
+                }
+            }
+            if at == CHARACTER {
+                let about = say(t, "Oyunun bu sürümünde olan kişilerin listesini açar.", "Opens the list of the people this build of the game has.");
+                let there = people(m, t).iter().filter(|p| pandik::there(p.1) == Some(true)).count();
+                let mut row = link(say(t, "Bilinen kişiler", "Known people").into(), there, about, Page::People);
+                if there == 0 {
+                    row.control = Control::Link(String::new());
+                }
+                out.push(row);
+            }
+            if at == CHEATS {
+                for (name, cheats) in pandik_words::CHEATS {
+                    out.push(heading(*name));
+                    out.extend(cheats.iter().map(|c| {
+                        let code: String = c.code.chars().map(|d| match d { 'U' => "↑ ", 'D' => "↓ ", 'L' => "← ", _ => "→ " }).collect();
+                        let about = match (c.times, t) {
+                            (1, Tongue::Turkish) => format!("Oyunun kendi hilesi. Menüyü kapatınca kodu kendiliğinden girilir: {code}"),
+                            (1, Tongue::English) => format!("The game's own cheat. Its code is entered once the menu is closed: {code}"),
+                            (n, Tongue::Turkish) => format!("Aynı hile arka arkaya {n} kez girilir. Menüyü kapatınca başlar, 10 saniye kadar sürer: {code}"),
+                            (n, Tongue::English) => format!("The same cheat {n} times. It begins once the menu is closed and takes about 10 seconds: {code}"),
+                        };
+                        Row { label: say(t, c.name[0], c.name[1]).into(), about, control: Control::Do(say(t, "Gir", "Enter").into()), act: Do::Cheat(c.code, c.times) }
+                    }));
+                }
+            }
         }
         Page::Vehicles(c) => {
             let stage = trainer::spawn_stage();
@@ -296,6 +415,22 @@ fn rows_of(m: &Menu, t: Tongue) -> Vec<Row> {
                 };
                 Row { label: name.into(), about: about.into(), control, act: Do::Spawn(key) }
             }));
+        }
+        Page::Cities | Page::Places(_) => {
+            let about = say(t, "Oraya ışınlanırsın. Araçtaysan aracınla birlikte. Dönmek için Işınlanma sayfasında geri dön seçeneği var.", "Takes you there, with your vehicle if you are in one. The way back is on the teleport page.");
+            let row = |name: &str, at: [f32; 3]| Row { label: name.into(), about: about.into(), control: Control::Do(say(t, "Git", "Go").into()), act: Do::Go(at) };
+            match page(m) {
+                Page::Places(l) => out.extend(pandik::places(l).iter().map(|(name, at)| row(name, *at))),
+                _ => out.extend(pandik::CITIES.iter().map(|(name, at)| row(name, *at))),
+            }
+        }
+        Page::People => {
+            let about = say(t, "Onun görünüşünü alırsın. Kendi hâline dönmek için bir önceki sayfada Kendi görünüşüne dön var. Görevdeyken yapma.", "You get their looks. The page before this one has the way back. Not during a mission.");
+            out.extend(people(m, t).into_iter().filter(|p| pandik::there(p.1) == Some(true)).map(|(name, model)| Row { label: name, about: about.into(), control: Control::Do(say(t, "Ol", "Become").into()), act: Do::Become(model) }));
+            if out.is_empty() {
+                let (label, about) = (say(t, "Oyuna soruluyor…", "Asking the game…"), say(t, "Oyunda hangi kişilerin olduğu oyuna soruluyor. Oyun dünyası açık olmalı.", "The game is asked whom it has. Its world must be there."));
+                out.push(Row { label: label.into(), about: about.into(), control: Control::Value(String::new()), act: Do::Nothing });
+            }
         }
         Page::Weapons(c) => {
             let about = say(t, "Silah, mermisiyle birlikte silah çarkına gelir.", "It goes on your weapon wheel, with ammunition.");
@@ -367,6 +502,25 @@ fn choose(m: &mut Menu, row: &Row, t: Tongue) {
         Do::Spawn(key) => ask(m, &row.label, t, || trainer::spawn_vehicle(key)),
         Do::Give(id) => ask(m, &row.label, t, || trainer::give_weapon(id)),
         Do::Set(i) => ask(m, &row.label, t, || trainer::give_loadout(i)),
+        Do::Go(to) => ask(m, &row.label, t, || pandik::go(to)),
+        Do::Become(model) => ask(m, &row.label, t, || pandik::become_one(model)),
+        Do::Cheat(code, times) => {
+            let taken = tequila_input::cheats::enter(code, times);
+            let n = tequila_input::cheats::waiting();
+            m.note = Some(match (taken, t) {
+                (true, Tongue::Turkish) => (format!("Sırada {n} kod var. Menüyü kapat, kendiliğinden girilir."), Tone::Good),
+                (true, Tongue::English) => (format!("Codes waiting: {n}. Close the menu and they are entered."), Tone::Good),
+                (false, _) => (say(t, "Sıra dolu. Önce menüyü kapat da bekleyenler girilsin.", "Enough codes wait. Close the menu so that they are entered.").into(), Tone::Soon),
+            });
+        }
+        Do::Own(i) => match pandik::ITEMS[i].1 {
+            pandik::Kind::Switch => {
+                pandik::turn(i, !pandik::is_on(i));
+                m.note = None;
+            }
+            pandik::Kind::Once => ask(m, &row.label, t, || pandik::fire(i)),
+            pandik::Kind::Pick(_) => pandik::pick(i, false),
+        },
         Do::Option(i) if rows::is_all_off(i) => {
             let Some(file) = settings() else { return };
             rows::all_off(&file);
@@ -405,7 +559,8 @@ fn act_on(m: &mut Menu, act: u32) {
         }
         let on = act & RIGHT != 0;
         match (row.act, &row.control) {
-            (Do::Option(_), Control::Switch(is)) if *is != on => choose(m, row, t),
+            (Do::Option(_) | Do::Own(_), Control::Switch(is)) if *is != on => choose(m, row, t),
+            (Do::Own(i), Control::Choice(_)) if why_not(t).is_none() => pandik::pick(i, !on),
             (Do::Option(i), Control::Choice(_) | Control::Slider { .. }) => match why_not(t) {
                 Some(why) => m.note = Some((why.into(), Tone::Soon)),
                 None => step(m, i, !on),
@@ -500,11 +655,44 @@ pub(super) fn input(f4: bool, pads: u32, keys: &[u8]) -> bool {
         }
         if m.open && (changed || m.looked.is_none_or(|at| now >= at + LOOKS_EVERY)) {
             m.looked = Some(now);
+            keeps(m);
             hear(m, t);
             show(m);
         }
         true
     })
+}
+
+/// The player's own places and people: read once, and written when there is something new.
+fn keeps(m: &mut Menu) {
+    let Some(home) = crate::settings::home() else { return };
+    let (places, folk) = (home.join("pandik-places.txt"), home.join("pandik-people.txt"));
+    if !std::mem::replace(&mut m.read, true) {
+        if let Ok(text) = std::fs::read_to_string(&places) {
+            pandik::keep_from(&text);
+        }
+        m.people = std::fs::read_to_string(&folk).map(|text| pandik::people_of(&text)).unwrap_or_default();
+    }
+    let written = |file: &std::path::Path, text: String| {
+        if let Err(e) = std::fs::write(file, text) {
+            tracing::warn!("trainer: {} cannot be written: {e}", file.display());
+        }
+    };
+    if pandik::kept_anew() {
+        written(&places, pandik::kept_text());
+    }
+    if let Some(model) = pandik::last_person()
+        && !people(m, Tongue::Turkish).iter().any(|p| p.1 == model)
+    {
+        let name = format!("Kişi {}", m.people.len() + 1);
+        m.people.push((name.clone(), model));
+        let before = std::fs::read_to_string(&folk).unwrap_or_else(|_| "; Dönüşülecek kişiler, her satırda bir: model adı ya da 0x<model> <ad>.\r\n".into());
+        written(&folk, format!("{before}0x{model:016X} {name}\r\n"));
+        pandik::look_for(people(m, Tongue::Turkish).iter().map(|p| p.1).collect());
+    }
+    if page(m).on_rail() == CHARACTER && trainer::ready() && people(m, Tongue::Turkish).iter().any(|p| pandik::there(p.1).is_none()) {
+        pandik::look_for(people(m, Tongue::Turkish).iter().map(|p| p.1).collect());
+    }
 }
 
 fn of_keys(keys: &[u8]) -> u32 {
@@ -528,8 +716,8 @@ fn hear(m: &mut Menu, t: Tongue) {
     if last == m.heard {
         return;
     }
-    if let Some(what) = last.strip_prefix("trainer.done.") {
-        let (said, good) = words::done(what, t);
+    let own = last.strip_prefix("pandik.done.").map(|what| pandik_words::done(what, t));
+    if let Some((said, good)) = own.or_else(|| last.strip_prefix("trainer.done.").map(|what| words::done(what, t))) {
         if !said.is_empty() {
             m.note = Some((said.into(), if good { Tone::Good } else { Tone::Soon }));
         }
@@ -650,6 +838,9 @@ fn view(m: &Menu, t: Tongue) -> View {
         Page::Rail(_) => entry.name[i],
         Page::Vehicles(c) => words::class(VEHICLE_CLASSES[c].key, t),
         Page::Weapons(c) => words::class(WEAPON_CLASSES[c].key, t),
+        Page::Cities => pandik_words::list("cities", t).0,
+        Page::Places(l) => pandik_words::list(pandik::list_name(l), t).0,
+        Page::People => say(t, "Bilinen kişiler", "Known people"),
     };
     let off = why_not(t);
     let detail = list.get(m.cursor).map_or_else(Detail::default, |row| {
@@ -659,6 +850,17 @@ fn view(m: &Menu, t: Tongue) -> View {
             Control::Switch(false) => Some((say(t, "Kapalı", "Off").into(), Tone::Plain)),
             _ => None,
         };
+        if let Do::Own(n) = row.act
+            && let pandik::Kind::Pick(of) = pandik::ITEMS[n].1
+        {
+            d.values = (0..of).map(|at| own_pick(n, at, t)).collect();
+            d.value = Some(pandik::picked(n));
+        }
+        if let Do::Cheat(..) = row.act
+            && let n @ 1.. = tequila_input::cheats::waiting()
+        {
+            d.status = Some((if t == Tongue::Turkish { format!("Sırada {n} kod var, menü kapanınca girilir") } else { format!("Codes waiting for the menu to close: {n}") }, Tone::Plain));
+        }
         if let Do::Option(n) = row.act {
             if let Some(picks) = words::picks(ACTIONS[n].key) {
                 d.values = picks.iter().map(|p| say(t, p.0, p.1).into()).collect();
@@ -741,7 +943,8 @@ mod tests {
 
     fn pages() -> Vec<Page> {
         let rail = (0..RAIL.len()).map(Page::Rail);
-        rail.chain((0..VEHICLE_CLASSES.len()).map(Page::Vehicles)).chain((0..WEAPON_CLASSES.len()).map(Page::Weapons)).collect()
+        let classes = (0..VEHICLE_CLASSES.len()).map(Page::Vehicles).chain((0..WEAPON_CLASSES.len()).map(Page::Weapons));
+        rail.chain(classes).chain([Page::Cities, Page::People]).chain((0..pandik::PLACE_LISTS).map(Page::Places)).collect()
     }
 
     #[test]
@@ -763,6 +966,9 @@ mod tests {
         assert_eq!(seen.iter().filter(|a| matches!(a, Do::Spawn(_))).count(), VEHICLE_CLASSES.iter().map(|c| c.vehicles.len()).sum::<usize>());
         assert_eq!(seen.iter().filter(|a| matches!(a, Do::Give(_))).count(), WEAPON_CLASSES.iter().map(|c| c.weapons.len()).sum::<usize>());
         assert_eq!(seen.iter().filter(|a| matches!(a, Do::Set(_))).count(), LOADOUTS.len());
+        for (i, item) in pandik::ITEMS.iter().enumerate() {
+            assert_eq!(seen.iter().filter(|s| **s == Do::Own(i)).count(), 1, "{}", item.0);
+        }
         for w in words::WORDS {
             assert!(trainer::action_index(w.key).is_some(), "{} is no option", w.key);
         }
@@ -780,6 +986,12 @@ mod tests {
                 }
             } else {
                 assert_eq!(slider(a.key, 0, Tongue::Turkish).unwrap().0, names.len(), "{}", a.key);
+            }
+        }
+        for line in include_str!("../../trainer/pandik.rs").split("\"pandik.done.").skip(1) {
+            let what = line.split('"').next().unwrap();
+            for t in [Tongue::Turkish, Tongue::English] {
+                assert!(!pandik_words::done(what, t).0.is_empty(), "{what}");
             }
         }
         // All that the trainer can answer.
@@ -814,6 +1026,22 @@ mod tests {
         assert_eq!(page_of(&m), Page::Rail(SPAWN));
         act_on(&mut m, BACK);
         assert!(!m.open);
+    }
+
+    /// What a player sees of each page, as files in the folder `LARP_TEST_PICTURES` names; every page can be drawn all the same.
+    #[test]
+    fn each_page_is_drawn() {
+        let to = std::env::var_os("LARP_TEST_PICTURES").map(std::path::PathBuf::from);
+        let all = if to.is_some() { pages() } else { vec![Page::Rail(TELEPORT), Page::Rail(CHEATS), Page::Places(0), Page::People] };
+        for page in all {
+            let scene = super::super::cam::render(&view(&at(page), Tongue::Turkish), [1920, 1080]);
+            assert!(scene.texels.iter().any(|t| t[3] > 0), "{page:?}");
+            if let Some(to) = &to {
+                let texels = scene.flat().iter().map(|&[r, g, b, a]| u32::from_be_bytes([a, r, g, b])).collect();
+                let name: String = format!("f4-{page:?}.png").replace(['(', ')'], "_");
+                crate::panels::f1::tests::png(&to.join(name), scene.size, &crate::panels::Pane { at: [0, 0], size: scene.size, texels });
+            }
+        }
     }
 
     fn page_of(m: &Menu) -> Page {

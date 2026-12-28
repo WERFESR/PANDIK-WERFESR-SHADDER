@@ -87,6 +87,11 @@ static DLSS: Stands = Stands { offered: OnceLock::new(), gave_up: OnceLock::new(
 static FSR: Stands = Stands { offered: OnceLock::new(), gave_up: OnceLock::new() };
 
 impl Stands {
+    /// It said that it makes none here, or failed. (Before it said anything it may still.)
+    fn has_none(&self) -> bool {
+        self.gave_up.get().is_some() || self.offered.get().is_some_and(Result::is_err)
+    }
+
     fn offers(&self) -> Result<u32, String> {
         match (self.gave_up.get(), self.offered.get()) {
             (Some(why), _) => Err(why.clone()),
@@ -110,6 +115,8 @@ pub fn ask_generator(who: Option<u32>) {
 /// The one that is chosen; if nobody chose: DLSS where it is to be had, else FSR where that is.
 fn generator() -> Generator {
     match WHO.load(Relaxed) {
+        // (Rather FSR's than none also where DLSS's cannot be had: a card or a driver without it, a file that is missing. The menu says so.)
+        1 if DLSS.has_none() && FSR.offers().is_ok() && !as_chosen() => Generator::Fsr,
         1 => Generator::Dlss,
         2 => Generator::Fsr,
         // (Rather FSR's than none where Intel's cannot be had, as in Tequila's `xefg.rs`; the menu says so.)
@@ -118,6 +125,12 @@ fn generator() -> Generator {
         _ if DLSS.offers().is_err() && FSR.offers().is_ok() => Generator::Fsr,
         _ => Generator::Dlss,
     }
+}
+
+/// `LARP_FRAME_GENERATOR_STRICT=1`: the chosen one or none.
+fn as_chosen() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("LARP_FRAME_GENERATOR_STRICT").is_ok_and(|v| v.trim() == "1"))
 }
 
 /// So many the driver offers of DLSS's for the card by itself, and so many are asked for at the most since it refused more.
@@ -192,8 +205,9 @@ pub(crate) fn status() -> String {
     let name = who.name();
     // (What is needed of a frame is only there where one of ours makes it as large as the screen.)
     let own = super::upscaler::who() == super::upscaler::Who::Own;
-    let instead = || match super::xefg::why_not() {
-        Some(why) if who == Generator::Fsr && WHO.load(Relaxed) == 3 => format!(" in the place of XeSS ({why})"),
+    let instead = || match (who, WHO.load(Relaxed), super::xefg::why_not(), DLSS.offers()) {
+        (Generator::Fsr, 3, Some(why), _) => format!(" in the place of XeSS ({why})"),
+        (Generator::Fsr, 1, _, Err(why)) => format!(" in the place of DLSS ({why})"),
         _ => String::new(),
     };
     match wanted {

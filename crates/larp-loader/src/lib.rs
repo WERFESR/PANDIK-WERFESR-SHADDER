@@ -30,6 +30,11 @@ mod console_insn;
 pub mod console_patch;
 mod crash;
 mod parachute_guard;
+mod crash_exit;
+pub mod title_guards;
+pub mod texture_keep;
+pub mod near_detail;
+pub mod world_loader;
 mod detour;
 pub mod ps5_rumble;
 pub mod vehicle_notch;
@@ -52,6 +57,7 @@ pub use crash::{
     report_unhandled_crashes,
 };
 pub use parachute_guard::enable_parachute_guard;
+pub use crash_exit::{TitleFilter, end_unhandled};
 pub use after::call_after;
 pub use detour::{DetourError, call_site, call_stub, detour, near_data, patch, replace};
 pub use prepare::{PrepareError, PreparedImage, prepare};

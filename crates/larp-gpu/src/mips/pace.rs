@@ -11,6 +11,7 @@
 //!
 //! From Tequila (`crates/larp-gpu/src/mips.rs`, a58164b5), after larp-more-better; GPL-3.0-or-later.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -49,10 +50,24 @@ pub(super) fn lock() -> MutexGuard<'static, Waiting> {
     WAITING.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// How often a texture got other levels, or came at all ([`textures_came`]).
+static CAME: AtomicU64 = AtomicU64::new(0);
+
+/// How often so far a texture the title streams was there with levels it did not have before. (What was drawn from it earlier is not what would
+/// be drawn now: `larp_hle::ground`.)
+pub fn textures_came() -> u64 {
+    CAME.load(Ordering::Relaxed)
+}
+
 /// What waits for the submission about to start, in order.
 pub(crate) fn take() -> Vec<Op> {
     let budget = if crate::fast_textures() { BUDGET } else { 0 };
-    lock().drain(budget, crate::frame::current(), Instant::now())
+    let go = lock().drain(budget, crate::frame::current(), Instant::now());
+    let came = go.iter().filter(|op| matches!(op, Op::Shows { .. })).count();
+    if came != 0 {
+        CAME.fetch_add(came as u64, Ordering::Relaxed);
+    }
+    go
 }
 
 impl Waiting {

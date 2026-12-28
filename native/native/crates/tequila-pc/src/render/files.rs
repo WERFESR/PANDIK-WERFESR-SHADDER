@@ -47,7 +47,14 @@ const KEPT_CAP_LARGE: u64 = 1536 << 20;
 /// The same if Windows does not say how much there is: bytes of such textures.
 const UNTOLD: u64 = 1 << 30;
 
-fn kept_reserve(budget: u64) -> u64 {
+/// Bytes of the card's memory that hold textures nobody shows, or nothing: they go as soon as somebody needs the room.
+static FREE_ON_DEMAND: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn free_on_demand() -> u64 {
+    FREE_ON_DEMAND.load(Relaxed)
+}
+
+pub(crate) fn kept_reserve(budget: u64) -> u64 {
     (budget / 7).clamp(RESERVE, KEPT_RESERVE_MAX)
 }
 
@@ -1099,6 +1106,9 @@ impl Files {
             std::thread::sleep(late.saturating_sub(since.elapsed()));
         }
         self.arrive(handle, there.then_some(&tex));
+        if there {
+            crate::engine::ground::texture_came();
+        }
         let (c, way) = (&self.counts, since.elapsed().as_micros() as u64);
         c.shown.fetch_add(1, Relaxed);
         c.way.fetch_add(way, Relaxed);
@@ -1231,6 +1241,7 @@ impl Files {
         }
         let most = kept_most(budget, spare, kept, beside, kept_asked());
         let gone = books.store.trim(most);
+        FREE_ON_DEMAND.store(spare + books.store.kept_bytes, Relaxed);
         self.counts.trimmed.fetch_add(gone, Relaxed);
     }
 

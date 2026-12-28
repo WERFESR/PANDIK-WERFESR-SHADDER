@@ -12,6 +12,10 @@ The native base is [Tequila](https://github.com/recompdev/tequila) v0.7.1 (recom
 - The page of memory the two programs share is the same in both: "stop" and "all is made" arrive now, and a start no longer looks at every pipeline again.
 - Ray-tracing quality changed several times in a row no longer ends the game (`native/crates/tequila-pc/src/render/rays.rs`, `field.rs`, `hooks_rays.rs`).
 - Finer textures come as many a second whatever the frame rate, until 90 % of the card's memory (`settings/held/tex_upgrades.rs`, `render/files_card.rs`).
+- Late textures and pop-in: `texture_keep.rs`, `world_loader.rs` and `near_detail.rs` in `larp-loader`, each with its own switch; the ground's tiles are drawn again when their textures come.
+- The driver's mapped shader files leave memory in play too when the PC is short of it (`system/trim.rs`).
+- Frame generation: ticks held on every card, Frame Warp for each shown picture (`render/tickhold.rs`, `generate.rs`, `warp.rs`).
+- F4 with places, persons, more vehicle and world rows and the game's own cheats; direct file reads, a floor in RAM, a card memory reservation, Discord.
 
 ## Build (Windows, Rust from `rust-toolchain.toml`, the Vulkan SDK's `dxc.exe` in `DXC`)
 

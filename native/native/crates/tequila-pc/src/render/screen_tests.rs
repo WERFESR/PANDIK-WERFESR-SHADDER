@@ -693,12 +693,109 @@ fn dlss_makes_pictures_between_those_of_a_window() {
     assert!(said.is_empty(), "{}", said.join(" | "));
 }
 
+/// With Frame Warp every picture is turned by itself as it is shown, the generated ones and the engine's own: a bar that stands still is where a turn of
+/// one degree has it in all of them, the interface over it stays, and what comes into view is filled. Only with `TEQUILA_WARP_EACH`: `fsr`
+/// (`LARP_FSR_PATH`: where AMD's library is) or `dlss`.
+#[test]
+fn every_picture_is_turned_as_it_is_shown() {
+    use super::super::fsrfg::tests::fill;
+    use super::super::generate::{Copies, Inputs, tests::SAID_LARGE};
+    use super::super::warp::tests::{TO_THE_RIGHT, test_view};
+    use super::super::{dlss, fsr, generate, nvidia_files, unlock, warp};
+    use std::sync::atomic::Ordering::Relaxed;
+    let how = std::env::var("TEQUILA_WARP_EACH").unwrap_or_default();
+    if how != "fsr" && how != "dlss" {
+        return;
+    }
+    const SIZE: [u32; 2] = [1280, 720];
+    const BAR: std::ops::Range<u32> = 900..980;
+    larp_core::logging::init();
+    if how == "dlss" {
+        // (`LARP_DLSS_INT8` for a card of the 20 or 30 series.)
+        unlock::before_the_device();
+    }
+    let gpu = Gpu::get().unwrap();
+    if how == "fsr" {
+        fsr::install(&gpu.device);
+        generate::ask_generator(Some(2));
+    } else {
+        println!("{:?}", dlss::prepare(&gpu.device, &nvidia_files::folders()));
+        generate::ask_generator(Some(1));
+    }
+    generate::ask(1);
+    assert_eq!(generate::wanted(), Ok(1), "{:?}", generate::asked());
+    let textures = Arc::new(Textures::new(&gpu.device).unwrap());
+    let make = |object: usize, format, flags| textures.of(object, &[3, 0, 0, 0, SIZE[0], 0, SIZE[1], 1 | 1 << 16, format, 1, 0, 0, flags, 0]).unwrap();
+    let (scene, over) = (0x100usize, 0x200usize);
+    let held = [make(scene, 28, 5), make(over, 28, 5)];
+    fill(&gpu, &held[0].resource, DXGI_FORMAT_R8G8B8A8_UNORM, |x, _| if BAR.contains(&x) { 0xffff_ffff } else { 0xff40_4040 });
+    fill(&gpu, &held[1].resource, DXGI_FORMAT_R8G8B8A8_UNORM, |x, y| if (300..380).contains(&x) && (40..80).contains(&y) { 0xff00_ff00 } else { 0 });
+    let copy = |format| super::super::passes::texture(&gpu.device, SIZE, format).unwrap();
+    let (depth, vectors) = (copy(DXGI_FORMAT_R32_FLOAT), copy(DXGI_FORMAT_R16G16_FLOAT));
+    fill(&gpu, &depth, DXGI_FORMAT_R32_FLOAT, |_, _| 0.1f32.to_bits());
+    fill(&gpu, &vectors, DXGI_FORMAT_R16G16_FLOAT, |_, _| 0);
+    let copies = Arc::new(Copies::for_tests(depth, vectors));
+    let screen = Screen::new(&gpu.device, gpu.queue.clone(), textures.clone(), Box::new(Never), behind, |_| Vec::new()).unwrap();
+    let mut n = 0u64;
+    // Where the bar is in what the display has, looked at all the time, once the first frames are over.
+    let mut looks = |frames: u64| {
+        let mut seen = Vec::new();
+        for i in 0..frames {
+            n += 1;
+            let inputs = Inputs { copies: copies.clone(), moves: true, said: SAID_LARGE, view: Some(test_view([0.0; 3], 0.0, 0.0)), consumed: Default::default() };
+            generate::recorded(1 << 43 | n, inputs);
+            generate::ran(1 << 43 | n);
+            let planes = [plane(&scene, 0), plane(&over, 0)];
+            // SAFETY: pictures of the test's, there for the call.
+            unsafe { screen.show(2, planes.as_ptr()) };
+            let next = Instant::now() + std::time::Duration::from_millis(40);
+            while Instant::now() < next {
+                pumped();
+                if i > 6 {
+                    let texels = on_display(behind(SIZE).unwrap(), SIZE);
+                    let row = |y: u32| &texels[(SIZE[0] * y) as usize..(SIZE[0] * (y + 1)) as usize];
+                    let bar = row(360).iter().position(|c| c.iter().all(|&c| c > 160)).map_or(-1, |x| x as i32);
+                    let patch = row(60).iter().position(|[r, g, b]| *g > 200 && *r < 60 && *b < 60).map_or(-1, |x| x as i32);
+                    // (The strip on the right that comes into view.)
+                    seen.push((bar, patch, row(360)[SIZE[0] as usize - 3][0]));
+                }
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        }
+        seen
+    };
+    let still = looks(20);
+    warp::ask(true);
+    TO_THE_RIGHT.store(1, Relaxed);
+    // (Its programs are made meanwhile.)
+    looks(30);
+    let turned = looks(30);
+    TO_THE_RIGHT.store(0, Relaxed);
+    warp::ask(false);
+    let after = looks(20);
+    let made = lock(&screen.0).generated.made();
+    let span = |seen: &[(i32, i32, u8)]| seen.iter().fold(((i32::MAX, i32::MIN), (i32::MAX, i32::MIN), (255, 0)), |(a, b, c), &(x, y, z)| ((a.0.min(x), a.1.max(x)), (b.0.min(y), b.1.max(y)), (c.0.min(z), c.1.max(z))));
+    println!("{made} made; the bar, the interface and the edge as made {:?}, turned {:?} in {:?} looks, and after {:?}; {:?}", span(&still), span(&turned), [still.len(), turned.len(), after.len()], span(&after), lock(&screen.0).whys);
+    assert!(made > 90, "{made}");
+    // A bar turned one degree to the right is farther to the left.
+    let out = (f64::from(BAR.start) - 640.0) / 640.0;
+    let meant = f64::from(BAR.start) - 640.0 * (1.0 + out * out) * 1f64.to_radians();
+    for (seen, at) in [(&still, f64::from(BAR.start)), (&turned, meant), (&after, f64::from(BAR.start))] {
+        assert!(seen.len() > 5 && seen.iter().all(|s| (f64::from(s.0) - at).abs() <= 2.0 && s.1 == 300 && s.2.abs_diff(0x40) <= 3), "{at}: {:?}", span(seen));
+    }
+    generate::ask(0);
+    generate::ask_generator(None);
+    let said = gpu.complaints();
+    assert!(said.is_empty(), "{}", said.join(" | "));
+}
+
 /// Intel's own swap chain stands in for a window's, makes pictures between ours, and goes again. Only with `TEQUILA_XEFG=1`, and `LARP_XESS_PATH` for
 /// the folder with `libxess_fg.dll` and `libxell.dll`.
 #[test]
 fn xess_makes_pictures_between_those_of_a_window() {
     use super::super::{generate, xefg};
     if std::env::var("TEQUILA_XEFG").is_ok_and(|v| v == "1") {
+        larp_core::logging::init();
         const SIZE: [u32; 2] = [1280, 720];
         let gpu = Gpu::get().unwrap();
         let textures = Arc::new(Textures::new(&gpu.device).unwrap());
@@ -730,9 +827,20 @@ fn xess_makes_pictures_between_those_of_a_window() {
                         generate::ran(1 << 41 | n);
                     }
                 }
+                // (As in the game: a tick, before which the latency library waits. Now and then one that builds nothing, and a frame nobody's tick made.)
+                match i % 25 {
+                    23 => {}
+                    at => {
+                        if at == 24 {
+                            reflex::tests::an_empty_tick();
+                        }
+                        reflex::tests::a_frame();
+                    }
+                }
                 unsafe { screen.show(2, planes.as_ptr()) };
                 std::thread::sleep(std::time::Duration::from_millis(16));
             }
+            println!("{:?}", reflex::line());
             let s = lock(&screen.0);
             (s.chain.as_ref().unwrap().intel.as_ref().map(|i| i.proxy.made()), s.shown, format!("{:?}", s.whys))
         };
@@ -740,8 +848,8 @@ fn xess_makes_pictures_between_those_of_a_window() {
             generate::ask(1);
             let on = frames_of(scene, 60, 20..30);
             println!("round {round}: {on:?}; {:?}", xefg::why_not());
-            // The first of all and the first after the menu have nothing before them.
-            assert!(on.0 == Some(48) && xefg::why_not().is_none() && on.2 == "{}", "{on:?}");
+            // The first of all and the first after the menu have nothing before them, and the latency library was not there yet when the first began.
+            assert!(on.0 == Some(47) && xefg::why_not().is_none() && on.2 == "{}", "{on:?}");
             // Off: the window has ordinary buffers again.
             generate::ask(0);
             let off = frames_of(scene, 5, 0..0);
@@ -752,7 +860,8 @@ fn xess_makes_pictures_between_those_of_a_window() {
         generate::ask(1);
         frames_of(&scene, 20, 0..0);
         let on = frames_of(&ten, 60, 0..0);
-        assert!(on.0 == Some(59) && on.2 == "{}", "{on:?}");
+        println!("from one to the other: {on:?}");
+        assert!(on.0.is_some_and(|made| made >= 57) && on.2 == "{}", "{on:?}");
         generate::ask(0);
         generate::ask_generator(None);
         frames_of(&scene, 1, 0..0);

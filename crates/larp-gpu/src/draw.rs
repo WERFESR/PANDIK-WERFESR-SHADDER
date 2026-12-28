@@ -5144,6 +5144,17 @@ impl State {
         self.observe_rr_dispatch(p);
         let asked = [x, y, z];
         let [x, y, z] = if threads { groups_of(p, asked) } else { asked };
+        // (An explosion's sprites, whose count can be anything: `indirect::cap_direct`.)
+        let [x, y, z] = if p.stages.first().is_some_and(|s| crate::indirect::capped(s.shader.hash.as_str())) {
+            let held = crate::indirect::cap_direct([x, y, z]);
+            if held != [x, y, z] {
+                static SAID: std::sync::Once = std::sync::Once::new();
+                SAID.call_once(|| tracing::warn!("an explosion's sprites asked for {x}x{y}x{z} groups, held to {held:?} (LARP_EXPLOSION_CAP; said once)"));
+            }
+            held
+        } else {
+            [x, y, z]
+        };
         #[cfg(feature = "diagnostics")]
         if threads {
             let all = |n: [u32; 3]| n.iter().map(|n| u64::from(*n)).product();
@@ -8134,8 +8145,10 @@ impl State {
                     .map(|(b, o)| (Some(b), o, kind, stride))
             } else if kind == DISPATCH
                 && max != 0
-                && crate::indirect::guard_enabled()
-                && p.stages.first().is_some_and(|s| crate::indirect::guarded(s.shader.hash.as_str()))
+                && p.stages.first().is_some_and(|s| {
+                    let hash = s.shader.hash.as_str();
+                    crate::indirect::capped(hash) || crate::indirect::guard_enabled() && crate::indirect::guarded(hash)
+                })
             {
                 // Bound RT lighting records before ExecuteIndirect. Rebind the
                 // original compute root and pipeline after the clamp pass.
@@ -8144,7 +8157,7 @@ impl State {
                 crate::indirect::bound_guarded(list, (&args.buffer, offset), stride, max, count_arg)
                     .map(|(b, o)| {
                         static LOGGED: std::sync::Once = std::sync::Once::new();
-                        LOGGED.call_once(|| tracing::info!("RT lighting dispatch guard recorded (LARP_GUARD_RT_DISPATCH=1)"));
+                        LOGGED.call_once(|| tracing::info!("dispatch guard recorded (explosion sprites, or LARP_GUARD_RT_DISPATCH=1)"));
                         (Some(b), o, kind, stride)
                     })
             } else {

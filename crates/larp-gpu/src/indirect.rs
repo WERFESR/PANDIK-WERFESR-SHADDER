@@ -735,6 +735,36 @@ const GUARDED: &[&str] = &[
     "f76abe011ea678b3", // ScreenProbes_TraceRays_BVH_Mixed_ShaderBinning
 ];
 
+/// The program whose dispatches are always held to the clamp's limits, direct
+/// and indirect: `ptfx_CS_PreRenderViewportSprite`. Two device removals during
+/// explosions ended in it, once behind each kind of dispatch. From
+/// vodka-continued 1.1.2 (issue #17), GPL-3.0-or-later.
+const CAPPED: &str = "186de5778eb555c8";
+
+/// The most groups of one dispatch, as the clamp has it (`GROUPS` in
+/// [`SOURCE`]); one of more runs empty.
+const MOST_GROUPS: u64 = 1 << 20;
+
+/// Whether the dispatches of program `hash` are held to those limits: only
+/// [`CAPPED`]'s, unless `LARP_EXPLOSION_CAP=0` (or `LARP_TITLE_GUARDS=0`, the
+/// launcher's switch of all such guards).
+pub(crate) fn capped(hash: &str) -> bool {
+    static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    hash == CAPPED
+        && !*OFF.get_or_init(|| {
+            ["LARP_EXPLOSION_CAP", "LARP_TITLE_GUARDS"].iter().any(|n| std::env::var(n).is_ok_and(|v| v.trim() == "0"))
+        })
+}
+
+/// What [`bound_guarded`] makes of one record, for a direct dispatch: at most
+/// [`PART`] groups an axis, and none at all past [`MOST_GROUPS`].
+pub(crate) fn cap_direct(groups: [u32; 3]) -> [u32; 3] {
+    let groups = groups.map(|n| n.min(PART));
+    // Three axes of 16 bits each: the product fits.
+    let all: u64 = groups.into_iter().map(u64::from).product();
+    if all > MOST_GROUPS { [0; 3] } else { groups }
+}
+
 pub(crate) fn guard_enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var("LARP_GUARD_RT_DISPATCH").is_ok_and(|s| s.trim() == "1"))
@@ -1329,5 +1359,26 @@ mod tests {
             panic!("indirect SOURCE failed to compile ({e}): {msg:?}");
         }
         assert!(code.is_some());
+    }
+
+    #[test]
+    fn only_the_explosion_program_is_capped_and_it_is_in_no_other_list() {
+        // In parts it would pass the cap; among the guarded it would wait for the variable.
+        assert_eq!(bounded(CAPPED), Some(Bound::Unread));
+        assert!(!guarded(CAPPED) && capped(CAPPED));
+        assert!(!capped("") && GUARDED.iter().chain(OVER).all(|h| !capped(h)));
+    }
+
+    #[test]
+    fn a_direct_dispatch_is_capped_as_the_clamp_caps_a_record() {
+        assert!(SOURCE.contains("static const uint GROUPS = 1u << 20;"));
+        for kept in [[0; 3], [1; 3], [PART, 1, 1], [1024, 1024, 1], [0, PART, PART]] {
+            assert_eq!(cap_direct(kept), kept);
+        }
+        assert_eq!(cap_direct([PART + 1, 1, 1]), [PART, 1, 1]);
+        assert_eq!(cap_direct([u32::MAX, 0, 1]), [PART, 0, 1]);
+        for runaway in [[1024, 1024, 2], [1025, 1024, 1], [PART, 17, 1], [u32::MAX; 3]] {
+            assert_eq!(cap_direct(runaway), [0; 3], "{runaway:?}");
+        }
     }
 }

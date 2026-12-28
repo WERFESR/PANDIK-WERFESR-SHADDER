@@ -70,6 +70,8 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_MEM_LOG",
     // How fast finer texture levels come (cardmem.rs): no pipeline knows of it.
     "LARP_FAST_TEXTURES", "LARP_TITLE_TEX_UPGRADES",
+    // How the ground's cache is kept (larp-hle's ground.rs): the same for the programs that draw it.
+    "LARP_GROUND_AGAIN", "LARP_GROUND_BLUR", "LARP_TITLE_GROUND_CACHE",
     // Which driver objects equal pipelines share; no blob or name follows from it.
     "LARP_PSO_SHARE",
     // Where the stored containers' bytes lie; the bytes are the same.
@@ -777,7 +779,7 @@ mod tests {
     #[test]
     fn the_environment_leaves_out_runtime_knobs() {
         let vars = [
-            "LARP_MEM_LOG", "LARP_FAST_TEXTURES", "LARP_TITLE_TEX_UPGRADES", "LARP_PSO_SHARE", "LARP_MAP_SHADERS", "LARP_HEAP_REST", "LARP_PC_HEAP_LEAN", "LARP_RAM_PREFETCH", "LARP_WINDOW_FENCE", "LARP_HAIR_SNAPSHOT", "LARP_UPLOAD_ARENA_SHARED", "LARP_UPLOAD_ARENA_AHEAD", "LARP_HEAP_GROW_ONE", "LARP_UPLOAD_HEAP_RETAIN",
+            "LARP_MEM_LOG", "LARP_FAST_TEXTURES", "LARP_TITLE_TEX_UPGRADES", "LARP_GROUND_AGAIN", "LARP_GROUND_BLUR", "LARP_TITLE_GROUND_CACHE", "LARP_PSO_SHARE", "LARP_MAP_SHADERS", "LARP_HEAP_REST", "LARP_PC_HEAP_LEAN", "LARP_RAM_PREFETCH", "LARP_WINDOW_FENCE", "LARP_HAIR_SNAPSHOT", "LARP_UPLOAD_ARENA_SHARED", "LARP_UPLOAD_ARENA_AHEAD", "LARP_HEAP_GROW_ONE", "LARP_UPLOAD_HEAP_RETAIN",
             "LARP_ASYNC_RESIDENT", "LARP_MIPS_READ_POOL", "LARP_TEXTURE_ALLOC_INFO_CACHE", "LARP_TEXHEAP_FAST_SEARCH",
             "LARP_PRELOAD", "LARP_PRELOAD_FLUSH_S", "LARP_KEEP_GRAPHICS_PIPELINES", "LARP_KEEP_DRAWN_PIPELINES",
             "LARP_KEEP_WORLD_LOAD", "LARP_QUAD_PREWARM", "LARP_QUAD_VARIANT_WAIT", "LARP_PIPELINE_BLOBS_MEMORY_MB",

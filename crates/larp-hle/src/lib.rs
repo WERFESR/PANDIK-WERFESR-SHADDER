@@ -14,6 +14,7 @@
 pub mod crashguard;
 pub mod firstperson;
 pub mod joinwake;
+pub mod ground;
 mod host;
 pub mod modules;
 pub mod mouselook;
@@ -24,6 +25,7 @@ pub mod rainrange;
 pub mod recguard;
 pub mod runtime;
 pub mod settings;
+mod texture_room;
 // Ported from larpcity/larp v1.3.0 (#3179): rescues the title's spatial audio setup when the
 // default endpoint refuses it, which otherwise leaves the game silent.
 pub mod spatial_fallback;

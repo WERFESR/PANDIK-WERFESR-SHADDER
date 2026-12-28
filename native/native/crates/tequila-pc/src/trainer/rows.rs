@@ -335,6 +335,7 @@ pub(crate) fn is_all_off(i: usize) -> bool {
 /// puts back what it changed, as when it is turned off on its own row.
 pub(crate) fn all_off(settings: &Path) -> String {
     trainer::set_switches(0);
+    trainer::pandik::all_off();
     match save(settings) {
         Ok(()) => t("trainer.done.all_off"),
         Err(e) => e,

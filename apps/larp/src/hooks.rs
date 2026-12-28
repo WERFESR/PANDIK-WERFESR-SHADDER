@@ -2309,6 +2309,8 @@ pub fn settings(blake3_hex: &str, base: usize) {
     if live && let Some(at) = larp_game::hooks::hooks(blake3_hex).and_then(|h| h.lod_scale) {
         larp_hle::settings::lod_scale_at(base + at);
     }
+    // SAFETY: as above; no code of the title runs yet.
+    unsafe { larp_hle::ground::install(blake3_hex, base) };
     larp_hle::settings::hooked(m, live);
 }
 

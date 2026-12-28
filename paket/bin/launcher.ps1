@@ -12,7 +12,7 @@ param(
     [switch]$AsLibrary   # yalnız işlevler ve görünüm: launcher-native.ps1 böyle yükler
 )
 $ErrorActionPreference = 'Stop'
-$script:LauncherVersion = '3.0'
+$script:LauncherVersion = '3.1'
 
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Xaml
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
@@ -325,6 +325,7 @@ tex_lod_scale_slod2|Doku mesafesi: çok uzak 2|Çok uzak modellerin doku mesafe 
 tex_lod_scale_slod3|Doku mesafesi: çok uzak 3|Çok uzak modellerin doku mesafe ölçeği, seviye 3.
 tex_lod_scale_slod4|Doku mesafesi: çok uzak 4|Çok uzak modellerin doku mesafe ölçeği, seviye 4.
 small_cull_threshold|Küçük nesneleri gizleme|Ekranda bu boyuttan küçük kalan nesneler çizilmez. 0.5 yaparsan küçük objeler daha uzaktan görünür, büyük değer daha çok FPS verir.
+ground_cache|Zemin netliği (önbellek)|Çizilmiş zemin için ekran kartında ayrılan yer. Küçükse oyun yolu ve toprağı bilerek bulanıklaştırır. Büyük, yaklaşık 80 MB daha ister. Dokunmazsan kartına göre seçilir.
 max_tex_upgrades_per_frame|Kare başına doku yükseltme|Doku akıtıcısının bir karede yapabileceği en çok doku detay yükseltmesi.
 texture_streaming_quality|Doku akıtma kalitesi|Doku akıtmanın kalitesi.
 lens_flares_screen_res_div_exponent|Lens parlaması çözünürlüğü|Lens parlamalarının çözünürlüğü; ekranın 2'nin kuvvetine bölümü.
@@ -563,7 +564,7 @@ function Join-Keys($arr) { return (@($arr) -join ', ') }
 $script:OptDefaults = [ordered]@{
     auto_setup = '0'; frame_rate = '60'; stream_budget = 'tier'; mouse_keyboard = '1'; mouse_sensitivity = 'default'
     mouse_invert_y = '0'; tr_patch_update = '1'; werfesr_menu = '1'; cache_dir = 'default'; fullscreen = '1'
-    button_prompts = 'auto'; rt_sun_shadow_floor = '1'; range_allocator_fix = '1'; title_watchdog = '1'; mip_bias = 'off'; coop = 'off'; mfg_unlocker = '0'; console = 's'; anisotropy16 = '0'; ray_reconstruction = '0'; fg_low_latency = '0'; fast_inflate = '0'; cold_skip = '0'; short_pipeline_wait = '0'; dlss_preset = 'default'; recording_threads = 'default'; skip_intro = '0'; keep_world_load = '0'; quad_prewarm = '0'; pipeline_frame_wait = '0'; audio_lock = '0'; fast_first_compile = '0'; cvv = '0'; no_tearing = '0'; dxcache_warm = '0'; dlss_int8 = '0'; vram_pack = '0'; copy_slab_reuse = '0'; rt_compact = '0'; visual_fixes = '0'; driver_check = '0'; neural_rendering = '0'; neural_rendering_scale = '0.5'; drawn_preload_low_ram = '0'; ram_protect = '0'; achievements = '0'; detailed_logs = '0'; stability_guards = '0'; ram_v115 = '0'; ram_lean = '0'; ram_prefetch = '0'; window_fence = '0'; hair_snapshot = '0'; gpu_times = '0'; hitch_stacks = '0'; texture_budget = 'tier'; pso_prebind = '0'; recent_pipelines = '0'; fresh_writes = '0'; ssd_heap = '0'; direct_reads = '0'; hand_shaders = '0'; free_copies = '0'; fast_textures = '0'; crash_catch = '1'; cpu_patch = '1'; card_reserve = '0'; known_variants = '0'; direct_writes = '0'; amd_fixes = '0'; sticky_keys_guard = '0'; pipeline_pin = '0'; driver_cache_ssd = '0'; xess_free_base = '0'; memory_saver = '0'; grow_counts_copies = '0'; trim_list_buffers = '0'; fps_cap_keep = '0'; discord = '0'; discord_app_id = ''; inflate_cache = '0'; dstorage_staging = 'default'
+    button_prompts = 'auto'; rt_sun_shadow_floor = '1'; range_allocator_fix = '1'; title_watchdog = '1'; mip_bias = 'off'; coop = 'off'; mfg_unlocker = '0'; console = 's'; anisotropy16 = '0'; ray_reconstruction = '0'; fg_low_latency = '0'; fast_inflate = '0'; cold_skip = '0'; short_pipeline_wait = '0'; dlss_preset = 'default'; recording_threads = 'default'; skip_intro = '0'; keep_world_load = '0'; quad_prewarm = '0'; pipeline_frame_wait = '0'; audio_lock = '0'; fast_first_compile = '0'; cvv = '0'; no_tearing = '0'; dxcache_warm = '0'; dlss_int8 = '0'; vram_pack = '0'; copy_slab_reuse = '0'; rt_compact = '0'; visual_fixes = '0'; driver_check = '0'; neural_rendering = '0'; neural_rendering_scale = '0.5'; drawn_preload_low_ram = '0'; ram_protect = '0'; achievements = '0'; detailed_logs = '0'; stability_guards = '0'; ram_v115 = '0'; ram_lean = '0'; ram_prefetch = '0'; window_fence = '0'; hair_snapshot = '0'; gpu_times = '0'; hitch_stacks = '0'; texture_budget = 'tier'; pso_prebind = '0'; recent_pipelines = '0'; fresh_writes = '0'; ssd_heap = '0'; direct_reads = '0'; hand_shaders = '0'; free_copies = '0'; fast_textures = '0'; texture_keep = '0'; finer_textures = '0'; drive_textures = '0'; world_loader = '0'; crash_catch = '1'; title_guards = '1'; title_heap_high = '0'; water_glass = '0'; cpu_patch = '1'; card_reserve = '0'; known_variants = '0'; direct_writes = '0'; amd_fixes = '0'; sticky_keys_guard = '0'; pipeline_pin = '0'; driver_cache_ssd = '0'; xess_free_base = '0'; memory_saver = '0'; grow_counts_copies = '0'; trim_list_buffers = '0'; fps_cap_keep = '0'; discord = '0'; discord_app_id = ''; inflate_cache = '0'; dstorage_staging = 'default'
     shadder_tier = 'auto'; card_budget = 'tier'; kept_mips_mb = 'tier'; arena_keep_mb = 'tier'; anisotropy = 'tier'; rt_minimize_memory = 'tier'; rt_positions_mb = 'tier'; rt_fast_trace = 'tier'; dstorage_cache_gb = 'default'; fma_split = '1'; hair_tile_shadows = '1'; weather_fix = '1'; lazy_pipelines = '0'; parachute_guard = '1'; async_compute = '1'; perf_overlay_start = '0'; hide_pipeline_banner = '0'; gpu_crash_diag = '0'; above_normal_priority = '1'; vsync = '0'; fg_fps_cap = 'off'; ultrawide = 'auto'
 }
 
@@ -835,8 +836,15 @@ $script:PerfOptDefs = @(
     @{ Key = 'direct_reads'; Title = 'Oyun dosyalarını RAM''i doldurmadan oku (donma önleyici)'; Text = 'Oyun gezerken diskten saniyede 60-100 MB okur. Normalde bunların hepsi önce Windows''un dosya önbelleğine girer; RAM doluysa Windows yer açmak için oyunun kendi belleğini diske atar, sonra geri ister ve oyun donar. Açıkken dosyalar konsoldaki gibi önbelleğe girmeden okunur. Ölçüm (25.12.2026, 16 GB RAM, aynı yol): 8 donma / 3,6 sn yerine 1-3 donma / 0,2-0,5 sn. Oyun HDD''deyse kendiliğinden eski yolla okunur. Görüntü değişmez (LARP_DSTORAGE_DIRECT).' }
     @{ Key = 'hand_shaders'; Title = 'Elle yazılmış hızlı shader''lar'; Text = 'Oyunun sis, dolaylı ışık ve yansıma hesaplarından sekizi, aynı sonucu daha az işle veren elle yazılmış sürümleriyle çalışır (Coroq projesinden). Ölçüm (26.12.2026, RTX 3060, sabit kamera): bu sekizi karede 5,6-7,4 ms yerine 4,5 ms sürüyor; kartın toplam işi en çok 1 ms azalıyor. Görüntü değişmez (LARP_HAND_SHADERS).' }
     @{ Key = 'free_copies'; Title = 'Dokuları beklemeden kopyala'; Text = 'Gezerken yüklenen dokular, kartın ikinci kuyruğundaki ilgisiz işlerin bitmesi beklenmeden kopyalanır; yalnız henüz hiçbir işin okuyamayacağı dokularda. Ölçüm (26.12.2026, RTX 3060, sürüş, dörder tur): kart karede 7,9 ms yerine 5,3 ms boş duruyor, kare ortalama 1 ms kısaldı. Görüntü değişmez (LARP_FREE_COPIES).' }
-    @{ Key = 'fast_textures'; Title = 'Dokular daha çabuk netleşsin'; Text = 'Araçla giderken yolun ve binaların bir süre bulanık kalmasına karşı. Oyun bir karede en çok 5 dokuyu netleştirir; bu sayı konsolun 30 FPS''ine göredir, 15-20 FPS''te yetişmez. Açıkken sayı FPS''e ve ekran kartındaki boş belleğe göre kendiliğinden artar, bellek daralınca oyunun kendi sayısına döner. Dokular oyunun istediği sırayla okunur ve karta kareye bölünerek yüklenir. F10''da elle verdiğin "kare başına doku yükseltme" değeri her zaman önce gelir. 10 GB ve üstü kartlar içindir; oyun içinde ne kazandırdığı daha ölçülmedi (LARP_FAST_TEXTURES).' }
+    @{ Key = 'fast_textures'; Title = 'Dokular daha çabuk netleşsin'; Text = 'Araçla giderken yolun ve binaların bir süre bulanık kalmasına karşı. Oyun bir karede en çok 5 dokuyu netleştirir; bu sayı konsolun 30 FPS''ine göredir, 15-20 FPS''te yetişmez. Açıkken sayı FPS''e ve ekran kartındaki boş belleğe göre kendiliğinden artar, bellek daralınca oyunun kendi sayısına döner. Dokular oyunun istediği sırayla okunur ve karta kareye bölünerek yüklenir. Zemin ayrıca, dokusu geç geldiğinde yeniden çizilir (oyun onu bulanık haliyle bırakıyordu) ve daha büyük bir önbellek alır (yaklaşık 80 MB). F10''da elle verdiğin "kare başına doku yükseltme" değeri her zaman önce gelir. 10 GB ve üstü kartlar içindir; oyun içinde ne kazandırdığı daha ölçülmedi (LARP_FAST_TEXTURES).' }
+    @{ Key = 'texture_keep'; Title = 'Dokuları elde tut (15 sn)'; Text = 'Oyun, yarım saniye ekranda görünmeyen dokunun net halini bellekte yer olsa da atar; kamerayı çevirince diskten yeniden okur ve o şey bir süre bulanık kalır. Açıkken yer oldukça 15 saniye tutar. Oyunun doku havuzu, ekran kartı ya da RAM daralınca kendiliğinden oyunun süresine döner. Oyun içinde ne kazandırdığı daha ölçülmedi (LARP_TEXTURE_KEEP).' }
+    @{ Key = 'finer_textures'; Title = 'Dokuları ekrandaki boyuta göre yükle'; Text = 'DLSS, FSR ve XeSS ile oyun görüntüyü küçük çizer ve dokuları da o küçük boya göre yükler; büyütülünce zemin bulanık kalır. Açıkken dokular ekrandaki boya göre yüklenir, en çok bir kademe daha net. Yalnız bellek bolken çalışır; 10 GB ve üstü kartlar için. Oyun içinde ne kazandırdığı daha ölçülmedi (LARP_FINER_TEXTURES).' }
+    @{ Key = 'drive_textures'; Title = 'Hızlı sürerken de netleştir'; Text = 'Oyun 100 km/sa üstünde küçük şeylerin dokusunu hiç, büyüklerinkini yarım netleştirir. Açıkken okuma yetiştiği sürece hepsi netleşir. Okuma sırası uzayınca iki yardımcı iş parçacığı devreye girer. Oyun SSD''deyken aç. Oyun içinde ne kazandırdığı daha ölçülmedi (LARP_FAST_DRIVE_TEXTURES, LARP_READ_HELPERS).' }
+    @{ Key = 'world_loader'; Title = 'Sahnedeki şeyler geç gelmesin'; Text = 'Ağaçları, araba parçalarını ve binaları sahneye koyan iş parçacığı oyunda en düşük öncelikle çalışır; işlemci doluyken sırası gelmez ve parçalar sonradan belirir. Açıkken yalnız geç kaldığında öncelik alır. Yakındaki küçük şeylerin bir anlığına kaybolup geri gelmesini de önler. 12 iş parçacığı ve altı işlemciler için; FPS''i çok az düşürebilir (LARP_WORLD_LOADER, LARP_NEAR_DETAIL).' }
     @{ Key = 'crash_catch'; Title = 'Kesin çökmeleri yakala'; Text = 'Oyunun kapanacağı kesin olan üç yerde (dolan çizim kayıtları, modeli olmayan nesne, türü bulunamayan dosya kaydı) oyun kapanmak yerine o parçayı atlar. O yere hiç gelinmezse hiçbir şey değişmez. Varsayılan: açık (LARP_RECORD_POOL_CATCH, LARP_MODEL_NONE_GUARD, LARP_ENTRY_TYPE_GUARD).'; Check = $true }
+    @{ Key = 'title_guards'; Title = 'Yeni çökme korumaları'; Text = 'Oyunun kendi kodundaki on yer daha korunur: uzun duraklatmadan dönüş, çok kalabalık sahneler, üst üste binen iş kuyrukları, sınırı olmayan iç mekan, parçası olmayan nesne, menü sayfası geçişi, kaybolan görev nesnesi, "Game Init" ekranındaki erken istek, patlamada sayısı taşan parçacık ve çökünce kapanmayan pencere (15 saniyede kapanır). O yerlere hiç gelinmezse hiçbir şey değişmez. Varsayılan: açık (LARP_TITLE_GUARDS).'; Check = $true }
+    @{ Key = 'title_heap_high'; Title = 'Çizim verisini kartta tut (174 MB)'; Text = 'Her karenin okuduğu 174 MB''lık çizim verisi, kart belleği dolunca Windows''un RAM''e taşıyacağı en son şey olur. RAM''e taşınınca orada kalıp FPS''i düşürüyordu. Kart belleği dolmadıkça fark etmez; 6-12 GB kartlar içindir (LARP_RESIDENCY_TITLE_HEAP).' }
+    @{ Key = 'water_glass'; Title = 'Su altından bakınca camlar siyah olmasın'; Text = 'Kamera suyun altındayken oyun pencere ve araba camlarını siyah çizer; konsolda da böyledir. Açıkken camın arkası görünür. Başka hiçbir yerde görüntü değişmez (LARP_WATER_GLASS).' }
     @{ Key = 'cpu_patch'; Title = 'Intel işlemci hızlandırması'; Text = 'Oyun, konsol işlemcisinin Intel''de olmayan birkaç komutunu sürekli çalıştırır; her biri hata verip taklit edilir. Açıkken bu komutlar ilk hatada yerinde değiştirilir ve bir daha hata vermez. O komutları tanıyan işlemcilerde (Ryzen) hiçbir şey değişmez. Varsayılan: açık (LARP_CONSOLE_INSN_PATCH).'; Check = $true }
     @{ Key = 'card_reserve'; Title = 'Ekran kartı belleğini oyuna ayır (3-12 GB kartlar)'; Text = 'Windows''a, kart belleğinin ayrılabilir kısmının oyunda kalması istenir. Arkada tarayıcı veya Discord açıkken oyunun dokuları karttan RAM''e daha zor atılır; özellikle 8 GB kartlar içindir. Windows bunu bir istek olarak alır, belleği artırmaz (LARP_CARD_RESERVE).' }
     @{ Key = 'known_variants'; Title = 'Oyunda ilk kez çıkan shader''ları önceden hazırla'; Text = 'Oyunun yalnızca gezerken oluşturduğu yaklaşık 600 shader hattı bilinen bir listeden açılışta hazırlanır; ilk göründükleri anda takılma olmaz. Açtıktan sonraki ilk açılış bir kez biraz uzun sürer. Yeni kurulumda ikinci açılıştan itibaren işler (LARP_KNOWN_VARIANTS).' }
@@ -914,7 +922,14 @@ function Test-OptValue([string]$Key, [string]$Value) {
         'hand_shaders' { return $Value -in '0', '1' }
         'free_copies' { return $Value -in '0', '1' }
         'fast_textures' { return $Value -in '0', '1' }
+        'texture_keep' { return $Value -in '0', '1' }
+        'finer_textures' { return $Value -in '0', '1' }
+        'drive_textures' { return $Value -in '0', '1' }
+        'world_loader' { return $Value -in '0', '1' }
         'crash_catch' { return $Value -in '0', '1' }
+        'title_guards' { return $Value -in '0', '1' }
+        'title_heap_high' { return $Value -in '0', '1' }
+        'water_glass' { return $Value -in '0', '1' }
         'cpu_patch' { return $Value -in '0', '1' }
         'card_reserve' { return $Value -in '0', '1' }
         'known_variants' { return $Value -in '0', '1' }
@@ -1436,7 +1451,7 @@ function Get-AutoPlan($Sys, $Traits, [bool]$Wide10 = $false) {
         hand_shaders = (& $on $Traits.Nvidia); free_copies = (& $on $Traits.Nvidia)
         known_variants = '1'; amd_fixes = (& $on ([string]$Traits.Name -match 'AMD|Radeon'))
         # Ekran kartı belleği
-        vram_pack = (& $on ($vram -le 12.5)); rt_compact = (& $on ($vram -le 12.5)); grow_counts_copies = (& $on ($vram -le 12.5)); trim_list_buffers = (& $on ($vram -le 12.5)); card_reserve = (& $on ($vram -ge 3 -and $vram -le 12.5))
+        vram_pack = (& $on ($vram -le 12.5)); rt_compact = (& $on ($vram -le 12.5)); grow_counts_copies = (& $on ($vram -le 12.5)); trim_list_buffers = (& $on ($vram -le 12.5)); card_reserve = (& $on ($vram -ge 3 -and $vram -le 12.5)); title_heap_high = (& $on ($vram -ge 3 -and $vram -le 12.5))
     }
     $f10 = [ordered]@{ resolution = $pick.Out; display_mode = 'borderless'; upscaler = $(if ($Traits.Rtx) { 'dlss' } else { 'fsr' }); upscaler_mode = $mode; upscaler_sharpening = 'default'
         frame_generation = $gen; frame_generator = $(if ($Traits.Rtx40 -or $int8) { 'dlss' } else { 'fsr' }); reflex = $(if ($Traits.Nvidia) { 'on' } else { 'off' })
@@ -2232,7 +2247,7 @@ function Update-TrophyView {
     $u.TrophySummary.Text = ("{0} / {1} kupa açıldı  ·  oyunun gönderdiği başarım: {2}" -f $mapped.Count, $script:Trophies.Count, $raw.Count)
     $epoch = [datetime]::new(1970, 1, 1, 0, 0, 0, [DateTimeKind]::Utc)
     $unmatched = @($raw | Where-Object { $id = $_.Id; -not ($script:Trophies | Where-Object { $_.Xbox -eq $id }) })
-    $u.TrophyRaw.Text = if (-not $on) { "Kayıt kapalı: Ayarlar > Paket ayarları > 'Başarımları kaydet'i aç." }
+    $u.TrophyRaw.Text = if (-not $on) { "Kayıt kapalı: $(if ($script:NtDefs) { 'Ayarlar > Başlatma > PANDİK' } else { 'Ayarlar > Paket ayarları' }) > 'Başarımları kaydet'i aç." }
         elseif ($unmatched.Count) { "Eşleşmesi henüz bilinmeyen başarımlar: " + (($unmatched | ForEach-Object { '#{0} ({1:dd.MM.yyyy HH:mm})' -f $_.Id, $epoch.AddSeconds($_.Unlocked).ToLocalTime() }) -join ', ') }
         elseif ($raw.Count) { 'Bütün kayıtlar kupalarla eşleşti.' }
         else { 'Henüz kayıt yok: oyunda bir başarım kazanınca burada görünür.' }
@@ -2256,7 +2271,7 @@ function Update-TrophyView {
         $d = New-Object Windows.Controls.TextBlock; $d.Text = $t.Desc; $d.FontSize = 12; $d.TextWrapping = 'Wrap'; $d.Foreground = $script:Win.FindResource('TextDim')
         [void]$sp.Children.Add($n); [void]$sp.Children.Add($d)
         $st = New-Object Windows.Controls.TextBlock; $st.FontSize = 12; $st.VerticalAlignment = 'Top'; $st.Margin = '14,0,0,0'
-        if ($done -and $r) { $st.Text = 'Açıldı  ' + $epoch.AddSeconds($r.Unlocked).ToLocalTime().ToString('dd.MM.yyyy'); $st.Foreground = $script:Win.FindResource('Green') }
+        if ($done -and $r -and $r.Unlocked -gt 1) { $st.Text = 'Açıldı  ' + $epoch.AddSeconds($r.Unlocked).ToLocalTime().ToString('dd.MM.yyyy'); $st.Foreground = $script:Win.FindResource('Green') }
         elseif ($done) { $st.Text = 'Açıldı'; $st.Foreground = $script:Win.FindResource('Green') }
         elseif ($r -and $r.Percent -gt 0) { $st.Text = ('%{0}' -f $r.Percent); $st.Foreground = $script:Win.FindResource('Orange') }
         else { $st.Text = 'Kilitli'; $st.Foreground = $script:Win.FindResource('TextMuted') }
@@ -2624,9 +2639,9 @@ function Invoke-SelfTest {
             Assert ($got -eq "$($c.res)/$($c.mode)/$($c.con)/ram$($c.ram)/vram$($c.vr)/$($c.gi)") ("otomatik ayar: {0}" -f $c.n) "bulunan=$got"
             Assert ($p.Opt['direct_reads'] -eq $c.ram) ("otomatik ayar, onbellege girmeden okuma: {0}" -f $c.n) "bulunan=$($p.Opt['direct_reads'])"
             Assert ($p.Opt['hand_shaders'] -eq '1' -and $p.Opt['free_copies'] -eq '1') ("otomatik ayar, hizli shader ve serbest kopya: {0}" -f $c.n) "bulunan=$($p.Opt['hand_shaders'])/$($p.Opt['free_copies'])"
-            Assert ($p.Opt['known_variants'] -eq '1' -and $p.Opt['amd_fixes'] -eq '0' -and $p.Opt['card_reserve'] -eq $c.vr -and -not $p.Opt.Contains('direct_writes')) ("otomatik ayar, hazir shader listesi ve kart bellegi: {0}" -f $c.n) "bulunan=$($p.Opt['known_variants'])/$($p.Opt['amd_fixes'])/$($p.Opt['card_reserve'])"
+            Assert ($p.Opt['known_variants'] -eq '1' -and $p.Opt['amd_fixes'] -eq '0' -and $p.Opt['card_reserve'] -eq $c.vr -and $p.Opt['title_heap_high'] -eq $c.vr -and -not $p.Opt.Contains('water_glass') -and -not $p.Opt.Contains('direct_writes')) ("otomatik ayar, hazir shader listesi ve kart bellegi: {0}" -f $c.n) "bulunan=$($p.Opt['known_variants'])/$($p.Opt['amd_fixes'])/$($p.Opt['card_reserve'])"
             # Oyunda denenmemis ayara otomatik ayar dokunmaz.
-            Assert (-not $p.Opt.Contains('fast_textures')) ("otomatik ayar, dokular daha cabuk ayarina dokunmaz: {0}" -f $c.n)
+            Assert (@('fast_textures', 'texture_keep', 'finer_textures', 'drive_textures', 'world_loader' | Where-Object { $p.Opt.Contains($_) }).Count -eq 0) ("otomatik ayar, dokular daha cabuk ayarlarina dokunmaz: {0}" -f $c.n)
             $full = (Get-Presets $t1 $c.s) | Where-Object { $_.Id -eq 'auto' }
             $rs = Resolve-Preset $full $script:Schema @{} @{}
             $dead = @($full.Opt.Keys | Where-Object { Test-DeadOnEngine ([string]$_) })

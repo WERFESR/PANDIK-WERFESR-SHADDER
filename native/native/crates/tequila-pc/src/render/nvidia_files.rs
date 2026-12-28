@@ -8,7 +8,7 @@
 //! where NVIDIA's own programs leave it.
 //!
 //! The library for neural rendering goes about in two kinds with one name: NVIDIA's own, and the one of Darner's releases, which nobody signed and
-//! which NGX refuses. So a folder with one that is not signed goes behind the others where one of those has a signed one.
+//! which NGX refuses. `LARP_DLSSNR_PATH` may name a folder with nothing but that library, as the Port keeps it. So a folder with one that is not signed goes behind the others where one of those has a signed one.
 use std::path::{Path, PathBuf};
 
 pub(super) const NEURAL: &str = "nvngx_dlssnr.dll";
@@ -27,8 +27,15 @@ pub(super) fn folders() -> Vec<PathBuf> {
     let program = std::env::current_exe().ok().and_then(|exe| exe.parent().map(PathBuf::from));
     let home = of("TEQUILA_HOME");
     let late = crate::mods::beside("reflex2");
-    let all = in_order(there(of("LARP_DLSS_PATH"), of("LARP_STREAMLINE_DIR"), program, home), signed);
+    let all = with_neural(there(of("LARP_DLSS_PATH"), of("LARP_STREAMLINE_DIR"), program, home), of("LARP_DLSSNR_PATH"));
+    let all = in_order(all, signed);
     with_late(all, of("LARP_LATEWARP_PATH"), late, Path::new(LATE_LEFT))
+}
+
+/// Those for DLSS, and behind them the one the player keeps the library for neural rendering in.
+fn with_neural(mut all: Vec<PathBuf>, named: Option<PathBuf>) -> Vec<PathBuf> {
+    all.extend(named.filter(|folder| folder.join(NEURAL).is_file() && !all.contains(folder)));
+    all
 }
 
 /// Those for DLSS, and one with Frame Warp's library besides if they have none, or the player names one.
@@ -142,6 +149,20 @@ mod tests {
         assert_eq!(all(Some(named.clone())), [dlss.clone(), named.clone()]);
         put(&dlss, &[LATE]);
         assert_eq!(all(None), [dlss.clone()]);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn neural_renderings_library_may_have_a_folder_of_its_own() {
+        let root = std::env::temp_dir().join(format!("tequila-neural-{}", std::process::id()));
+        let [dlss, own] = ["dlss", "dlss-nr-compat"].map(|f| root.join(f));
+        let all = || with_neural(vec![dlss.clone()], Some(own.clone()));
+        put(&dlss, &["nvngx_dlss.dll"]);
+        assert_eq!(all(), [dlss.clone()], "a folder without it");
+        put(&own, &[NEURAL]);
+        assert_eq!(all(), [dlss.clone(), own.clone()]);
+        assert_eq!(with_neural(all(), Some(own.clone())), all());
+        assert_eq!(with_neural(vec![dlss.clone()], None), [dlss.clone()]);
         std::fs::remove_dir_all(&root).unwrap();
     }
 

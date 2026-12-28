@@ -89,14 +89,30 @@ try {
         if ($was) { Write-Line "KAYIT en yeni kayitlar $was tarafindaydi, ikisi de guncellendi" }
     } catch { Write-Line "KAYIT esitlenemedi: $($_.Exception.Message)" }
 
+    # Türkçe yama: Port'taki gibi önce güncellemesine bakılır, sonra motorun aradığı yere konur (ya da oradan kalkar).
+    try {
+        $tr = [string]$opt['trPatch'] -eq '1'
+        if ($tr) { & (Join-Path $PSScriptRoot 'tr-guncelle.ps1') -Bin $PSScriptRoot -GameDir $gameDir }
+        $was = Set-NativeTurkish $tr
+        if ($tr -or $was -ne 'kapali') { Write-Line "TR-YAMA $was" }
+    } catch { Write-Line "TR-YAMA hata: $($_.Exception.Message)" }
+
     # NVIDIA sürücüsündeki oyun profili (tequila.exe adına). 2: yönetici izni ister; oyun onsuz da çalışır.
     $gpu = ''; try { $gpu = (@(Get-CimInstance Win32_VideoController -ErrorAction Stop) | ForEach-Object { $_.Name }) -join ', ' } catch { }
     if ($gpu -match 'NVIDIA') { $n = Invoke-Engine @('nvprofile') '' 20; Write-Line "NVPROFILE $n" }
 
     Clear-NativeScreen
     if ($Screen) { [void](New-Item -ItemType Directory -Force $script:NtEmbed); $env:TEQUILA_NATIVE_EMBED_DIR = $script:NtEmbed }
+    if ([string]$opt['achievements'] -eq '1') { try { if (Import-PortAchievements) { Write-Line "BASARIM Port'un listesi alindi" } } catch { Write-Line "BASARIM alinamadi: $($_.Exception.Message)" } }
+    # Oyun açılınca yanında çalışacaklar (ayrıntılı günlükler, oyuncunun kendi trainer'ı) için bekleyen yardımcı.
+    if ([string]$opt['detailedLogs'] -eq '1' -or [string]$opt['ownTrainer'] -eq '1') {
+        try {
+            Start-Process -FilePath 'powershell.exe' -WindowStyle Hidden -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + (Join-Path $PSScriptRoot 'native-yaninda.ps1') + '"'), '-PackageRoot', ('"' + $script:NtRoot + '"'), '-StarterPid', $PID) | Out-Null
+        } catch { Write-Line "YARDIMCI baslatilamadi: $($_.Exception.Message)" }
+    }
     $code = Invoke-Engine $arguments
     Clear-NativeScreen
+    try { $s = Add-NativeSession; if ($s) { Write-Line "OTURUM $($s.minutes) dk, ortanca $($s.fps_p50) FPS, 500 ms ustu $($s.long_500ms)" } } catch { Write-Line "OTURUM yazilamadi: $($_.Exception.Message)" }
     Write-Line "EXIT $code"
     exit $code
 } catch {

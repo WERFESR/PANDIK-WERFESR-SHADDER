@@ -17,6 +17,7 @@ pub mod logging;
 pub mod pad;
 pub mod patience;
 pub mod policy;
+pub mod shortcuts;
 pub mod switch;
 pub mod text;
 

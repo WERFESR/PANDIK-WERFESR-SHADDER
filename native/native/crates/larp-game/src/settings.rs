@@ -914,7 +914,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "frame_generator",
         page: Page::Picture,
         label: "Frame generator",
-        about: "What generates the pictures between the title's frames: NVIDIA DLSS frame generation (nvngx_dlssg.dll; RTX 40/50 or MFG-Unlocker), AMD FSR (2x on any card), or Intel XeSS (2x on NVIDIA/AMD, 2x-4x on Intel Arc; libxess_fg.dll + libxell.dll in xess\\ beside the program).",
+        about: "What generates the pictures between the title's frames: NVIDIA DLSS frame generation (nvngx_dlssg.dll; RTX 40/50 or MFG-Unlocker), AMD FSR (2x on any card), or Intel XeSS (2x on NVIDIA/AMD, 2x-4x on Intel Arc; libxess_fg.dll + libxell.dll in xess\\ beside the program). What this PC cannot do is left to FSR.",
         target: Target::FrameGenerator,
         choices: &[c("dlss", 1.0), c("fsr", 2.0), c("xess", 3.0)],
         when: When::Now,
@@ -924,7 +924,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "reflex",
         page: Page::Picture,
         label: "NVIDIA Reflex",
-        about: "The driver starts each frame's game tick as late as the card can take the frame, so what the pad does shows sooner. Boost also holds the card at its highest clock. NVIDIA cards.",
+        about: "The driver starts each frame's game tick as late as the card can take the frame, so what the pad does shows sooner. Boost also holds the card at its highest clock (NVIDIA). On other cards the game holds the tick back itself.",
         target: Target::Reflex,
         choices: &[c("off", 0.0), c("on", 1.0), c("boost", 2.0)],
         when: When::Now,
@@ -934,7 +934,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "frame_warp",
         page: Page::Picture,
         label: "Reflex 2 Frame Warp",
-        about: "Experimental. Warps the 3D view to your aim. Needs an upscaler. Uses Tequila's warp unless LARP_FRAME_WARP_BACKEND=ngx. Off with FSR or XeSS frame generation.",
+        about: "Experimental. Warps the 3D view to your aim. Needs an upscaler. Uses Tequila's warp unless LARP_FRAME_WARP_BACKEND=ngx. With DLSS or FSR frame generation every picture is turned as it is shown. Off with XeSS frame generation.",
         target: Target::FrameWarp,
         choices: &[c("off", 0.0), c("on", 1.0)],
         when: When::Now,
@@ -1299,6 +1299,15 @@ pub const SETTINGS: &[Setting] = &[
     untested("timecycle_quality", "Time-of-day quality", "Quality of the time-of-day effects.", 0x61c, Kind::I32, QUALITY, When::Now),
     untested("manual_mip_bias", "Texture level bias", "Texture level bias added by hand (below 0 sharper, above 0 blurrier).", 0x620, Kind::F32, &[c("-2", -2.0), c("-1", -1.0), c("-0.5", -0.5), c("0", 0.0), c("0.5", 0.5), c("1", 1.0)], When::Now),
     // Rows of this program alone: Tequila's settings have none of these.
+    untested(
+        "ground_cache",
+        "Ground cache",
+        "Room for the drawn ground. In a small one it is blurred on purpose. Left alone, your card's memory decides.",
+        0x5bc,
+        Kind::I32,
+        &[c("small", 0.0), c("medium", 1.0), c("large", 2.0)],
+        When::Reset,
+    ),
     Setting {
         key: "rr_preset",
         page: Page::Picture,
@@ -1891,8 +1900,8 @@ mod tests {
     fn tequilas_rows_come_first_and_are_the_truth() {
         // Its renderer reads these once, at the start; here they count at once, and say so.
         let live = ["depth_of_field", "vignette", "dark_edges", "heat_haze"];
-        // Which files are wanted (Frame Warp needs none here), and that it is changed at once.
-        let said_otherwise = ["frame_generator", "frame_warp", "frame_warp_reach"];
+        // Which files are wanted (Frame Warp needs none here), and that it is changed at once; what holds the ticks.
+        let said_otherwise = ["frame_generator", "frame_warp", "frame_warp_reach", "reflex"];
         assert!(SETTINGS.len() > tequila::SETTINGS.len());
         assert_eq!(TEQUILAS, tequila::SETTINGS.len());
         for (ours, theirs) in SETTINGS.iter().zip(tequila::SETTINGS) {
@@ -1903,7 +1912,9 @@ mod tests {
             assert_eq!(ours.target.layer_default(), theirs.target.layer_default(), "{key}");
             assert_eq!(ours.target.in_block(), theirs.target.in_block(), "{key}");
             let values: Vec<_> = theirs.choices.iter().map(|c| (c.text, c.value)).collect();
-            assert_eq!(ours.choices.iter().map(|c| (c.text, c.value)).collect::<Vec<_>>(), values, "{key}");
+            // (One step more: 1.25 is what a middling card has room for.)
+            let added = |text: &str| key == "lod_scale" && text == "1.25";
+            assert_eq!(ours.choices.iter().filter(|c| !added(c.text)).map(|c| (c.text, c.value)).collect::<Vec<_>>(), values, "{key}");
             if live.contains(&key) {
                 assert_eq!(ours.when, When::Now, "{key}");
             } else {

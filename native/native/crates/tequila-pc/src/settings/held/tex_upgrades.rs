@@ -64,6 +64,7 @@ impl Room {
 #[derive(Clone, Copy, Debug)]
 struct Card {
     dedicated: u64,
+    /// What is needed: without the textures nobody shows, which go as soon as there is something else to hold.
     used: u64,
     /// What may be used before memory is given back; 0 while nothing is known of it.
     target: u64,
@@ -78,6 +79,7 @@ fn target(room: u64) -> u64 {
 
 fn card() -> Card {
     let [used, room] = crate::render::card_memory_used().unwrap_or_default();
+    let used = used.saturating_sub(crate::render::files::free_on_demand());
     Card { dedicated: crate::render::card_memory(), used, target: target(room), short: crate::render::card_memory_short() }
 }
 

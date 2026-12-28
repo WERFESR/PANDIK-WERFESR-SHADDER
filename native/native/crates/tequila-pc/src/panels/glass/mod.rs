@@ -18,6 +18,7 @@ mod menu;
 pub(super) mod menumouse;
 pub(super) mod small;
 mod trainer_menu;
+mod pandik_words;
 mod trainer_words;
 
 use std::path::PathBuf;

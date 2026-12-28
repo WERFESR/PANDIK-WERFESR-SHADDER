@@ -86,6 +86,9 @@ pub(super) struct File {
     ahead: super::ahead::Ahead,
     /// For what is read at the low rank ([`super::quiet`]).
     quiet: OnceLock<Option<super::quiet::Quiet>>,
+    /// For what is read past Windows' cache ([`super::direct`]), and for what of that is read at the low rank.
+    past: OnceLock<Option<super::direct::Past>>,
+    past_quiet: OnceLock<Option<super::quiet::Quiet>>,
 }
 
 // SAFETY: Windows' handle, which any thread may use.
@@ -118,8 +121,8 @@ thread_local! {
 impl File {
     /// `path` ends with a nought.
     pub(super) fn open(path: &[u16], name: &str) -> io::Result<File> {
-        let handle = Self::opened(path)?;
-        let mut file = File { handle: AtomicPtr::new(handle), path: path.into(), name: name.to_lowercase().into(), bytes: 0, time: 0, ahead: Default::default(), quiet: OnceLock::new() };
+        let handle = Self::opened(path, 0)?;
+        let mut file = File { handle: AtomicPtr::new(handle), path: path.into(), name: name.to_lowercase().into(), bytes: 0, time: 0, ahead: Default::default(), quiet: OnceLock::new(), past: OnceLock::new(), past_quiet: OnceLock::new() };
         // SAFETY: a structure of numbers.
         let mut about: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
         // SAFETY: the file's handle, and room for the answer.
@@ -132,12 +135,12 @@ impl File {
         Ok(file)
     }
 
-    fn opened(path: &[u16]) -> io::Result<HANDLE> {
+    fn opened(path: &[u16], also: u32) -> io::Result<HANDLE> {
         assert_eq!(path.last(), Some(&0));
         let share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
         // SAFETY: a path with its end.
         let handle = unsafe {
-            CreateFileW(path.as_ptr(), GENERIC_READ, share, std::ptr::null(), OPEN_EXISTING, FILE_FLAG_OVERLAPPED, std::ptr::null_mut())
+            CreateFileW(path.as_ptr(), GENERIC_READ, share, std::ptr::null(), OPEN_EXISTING, FILE_FLAG_OVERLAPPED | also, std::ptr::null_mut())
         };
         if handle == INVALID_HANDLE_VALUE { Err(io::Error::last_os_error()) } else { Ok(handle) }
     }
@@ -183,18 +186,35 @@ impl File {
         Ok(())
     }
 
-    /// These bytes will be read next.
+    /// The handle for reads past Windows' cache, if this file has them.
+    fn past(&self) -> Option<HANDLE> {
+        let opened = || super::direct::opened(|also| File::opened(&self.path, also));
+        let past = self.past.get_or_init(opened).as_ref()?.handle();
+        let quiet = || self.past_quiet.get_or_init(|| opened().map(|past| super::quiet::Quiet::new(past.given()))).as_ref();
+        Some(super::quiet::now().then(quiet).flatten().map_or(past, |q| q.handle()))
+    }
+
+    /// These bytes will be read next. (What is read past the cache gains nothing from being there.)
     pub(super) fn soon(&self, at: u64, bytes: u64) {
-        if super::ahead::on() {
+        if super::ahead::on() && self.past().is_none() {
             self.ahead.ask(self.handle.load(Relaxed), self.bytes, at, bytes);
         }
     }
 
     fn some(&self, at: u64, out: &mut [u8]) -> io::Result<usize> {
+        if let Some(past) = self.past()
+            && let Some(n) = super::direct::some(at, out, |at, piece| Self::from(past, at, piece))
+        {
+            return Ok(n);
+        }
+        let quiet = || self.quiet.get_or_init(|| File::opened(&self.path, 0).ok().map(super::quiet::Quiet::new)).as_ref();
+        let handle = super::quiet::now().then(quiet).flatten().map_or_else(|| self.handle.load(Relaxed), |q| q.handle());
+        Self::from(handle, at, out)
+    }
+
+    fn from(handle: HANDLE, at: u64, out: &mut [u8]) -> io::Result<usize> {
         /// (Windows counts them with 32 bits.)
         const MOST: usize = 1 << 30;
-        let quiet = || self.quiet.get_or_init(|| File::opened(&self.path).ok().map(super::quiet::Quiet::new)).as_ref();
-        let handle = super::quiet::now().then(quiet).flatten().map_or_else(|| self.handle.load(Relaxed), |q| q.handle());
         LANDED.with(|landed| {
             // SAFETY: a structure of numbers and nothing.
             let mut place: OVERLAPPED = unsafe { std::mem::zeroed() };

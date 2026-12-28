@@ -1,6 +1,6 @@
 # Started (hidden) by launch.ps1 right after the game: waits the delay of trainer.ini while the game runs, then
 # starts the player's injector. Writes what it did to logs\trainer.log. Never in the way of the game.
-param([string]$PackageRoot, [int]$GamePid)
+param([string]$PackageRoot, [int]$GamePid, [string]$GameName = 'GTA6.exe')
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'trainer.ps1')
 $log = Join-Path $PackageRoot 'logs\trainer.log'
@@ -25,7 +25,7 @@ try {
     $si.FileName = $c['injector']
     $si.WorkingDirectory = [IO.Path]::GetDirectoryName($c['injector'])
     $si.UseShellExecute = $true
-    $args_ = Expand-TrainerArgs $c $GamePid
+    $args_ = Expand-TrainerArgs $c $GamePid $GameName
     if ($args_) { $si.Arguments = $args_ }
     if ($c['admin'] -eq '1') { $si.Verb = 'runas' }
     $p = [System.Diagnostics.Process]::Start($si)

@@ -86,7 +86,7 @@ use windows::Win32::Graphics::Direct3D12::{
     D3D12_RESOURCE_DIMENSION_BUFFER, D3D12_RESOURCE_DIMENSION_TEXTURE3D, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL,
     D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, D3D12_RESOURCE_HEAP_TIER_2, D3D12_TEXTURE_LAYOUT_64KB_UNDEFINED_SWIZZLE,
     D3D12_TILE_MAPPING_FLAG_NONE, D3D12_TILE_REGION_SIZE, D3D12_TILED_RESOURCE_COORDINATE,
-    D3D12_TILED_RESOURCES_TIER_2, D3D12_TILED_RESOURCES_TIER_3, ID3D12Device1, ID3D12Heap, ID3D12Pageable, ID3D12Resource,
+    D3D12_TILED_RESOURCES_TIER_2, D3D12_TILED_RESOURCES_TIER_3, ID3D12Device, ID3D12Device1, ID3D12Heap, ID3D12Pageable, ID3D12Resource,
 };
 use windows::core::Interface;
 
@@ -1048,6 +1048,26 @@ fn alias_tiled() -> bool {
         }
         on
     })
+}
+
+/// The card's copy of the title's graphics heap (some 174 MB), kept at `D3D12_RESIDENCY_PRIORITY_HIGH` with
+/// `LARP_RESIDENCY_TITLE_HEAP=1`: every frame's shaders read it, but at the default priority Windows moves it to the PC's
+/// memory when a nearly full card has to take a new heap, and it stays there. From vodka-continued 1.1.2 (`residency.rs`
+/// `title_heap`), after Darner pull request 1180 by Baphomet, both GPL-3.0-or-later.
+pub(crate) fn title_heap(device: &ID3D12Device, heap: &ID3D12Heap) {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*ON.get_or_init(|| std::env::var("LARP_RESIDENCY_TITLE_HEAP").is_ok_and(|v| v.trim() == "1")) {
+        return;
+    }
+    let set = device.cast::<ID3D12Device1>().and_then(|d| {
+        let objects = [Some(heap.cast::<ID3D12Pageable>()?)];
+        // SAFETY: one whole heap and its priority, both alive for the call.
+        unsafe { d.SetResidencyPriority(1, objects.as_ptr(), [D3D12_RESIDENCY_PRIORITY_HIGH].as_ptr()) }
+    });
+    match set {
+        Ok(()) => tracing::info!("the title's graphics heap: kept in the card's memory first (LARP_RESIDENCY_TITLE_HEAP=1)"),
+        Err(error) => tracing::warn!(%error, "the title's graphics heap: no residency priority"),
+    }
 }
 
 /// Whether the alias pool's heaps are kept at `D3D12_RESIDENCY_PRIORITY_HIGH`

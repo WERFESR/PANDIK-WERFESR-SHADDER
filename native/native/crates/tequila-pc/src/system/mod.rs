@@ -6,6 +6,7 @@ pub mod census;
 mod bars;
 pub(crate) mod comfort;
 pub(crate) mod ending;
+mod direct;
 mod files;
 mod heap_check;
 mod heap_watch;
@@ -26,6 +27,7 @@ pub(crate) mod pool_size;
 mod services;
 mod shield;
 mod skip;
+mod stay;
 mod store;
 mod streamed;
 mod streams;
@@ -158,6 +160,7 @@ fn ours(base: usize) -> Vec<Ours> {
 /// What the process asks of Windows for as long as it runs. On its first thread, before there is a window.
 pub fn process() {
     threads::process();
+    stay::begin();
 }
 
 /// Puts ours in the place of the console's, before any code of the game's runs. On the process's first thread, which the game goes on with.
@@ -179,6 +182,7 @@ pub unsafe fn install(hash: &str, base: usize, game: Game) -> Result<(), String>
         store.inspect_err(|why| tracing::warn!("files: textures are unpacked each time, for {} cannot be used: {why}", folder.display())).ok()
     });
     reads::install(reading_threads(), store)?;
+    reads::help(std::env::var("LARP_READ_HELPERS").ok().as_deref())?;
     let _ = SAYS.set(game.says);
     window::tell(game.messages);
     ending::stops(game.stop);
@@ -209,6 +213,11 @@ fn reading_threads() -> usize {
     std::thread::available_parallelism().map_or(4, |n| n.get() / 4).clamp(2, 6)
 }
 
+/// How long the read that waits longest for its turn has waited, of those somebody will see.
+pub(crate) fn read_waits() -> std::time::Duration {
+    reads::waits()
+}
+
 /// A frame is over: the pool of what is streamed gets as large as it is to be now.
 pub(crate) fn pool_frame() {
     streamed::frame();
@@ -235,6 +244,8 @@ fn small_card(bytes: u64, given: u64, wine: bool) -> Option<u64> {
 
 /// How the game's memory stands, for the log; nothing if it is not ours.
 pub(crate) fn line() -> Option<String> {
+    // (It says so itself, when there is something.)
+    larp_loader::model_check::frame();
     let trap = heap_check::line().or_else(heap_watch::line).map_or_else(String::new, |trap| format!("; {trap}"));
     (base() != 0).then(|| format!("system: {}; {}; {}{trap}", streamed::line(), reads::line(), memory::line()))
 }

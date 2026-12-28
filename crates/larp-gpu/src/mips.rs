@@ -666,6 +666,7 @@ unsafe impl Send for Op {}
 
 mod pace;
 pub(crate) use pace::take;
+pub use pace::textures_came;
 
 /// `required`: they go with the next submission ([`pace`]).
 fn queue(ops: impl IntoIterator<Item = Op>, required: bool) {
@@ -2122,6 +2123,13 @@ pub(crate) fn kept_bytes() -> u64 {
     with_mips(|m| m.store.kept_bytes)
 }
 
+/// The same as of the last frame, with no lock.
+static KEPT_LATELY: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn kept_lately() -> u64 {
+    KEPT_LATELY.load(Relaxed)
+}
+
 /// The store's look at the card's memory once per frame (`Host::mips_send`,
 /// larpcity #3035): avoids acquiring the global `MIPS` mutex on every split
 /// submission within the same frame. Check the pools at most once a frame,
@@ -2137,7 +2145,10 @@ pub(crate) fn submission() {
     if LAST_TRIM_FRAME.load(Relaxed) == frame || LAST_TRIM_FRAME.swap(frame, Relaxed) == frame {
         return;
     }
-    with_mips(|m| m.store.trim());
+    with_mips(|m| {
+        m.store.trim();
+        KEPT_LATELY.store(m.store.kept_bytes, Relaxed);
+    });
     if compact_enabled() {
         check_compaction();
     }

@@ -16,6 +16,14 @@ In addition to Tequila's own development (**recompdev**, **Xmarc**), Tequila bui
 - **Whiskey** (`nerofrizzy`, GPL-3.0-or-later): core v0.4.0 performance, streaming, shader, and submission optimization work, subrender worker expansion, and paired shadow improvements.
 - **NEAT** (`clemthohere/NEAT-Xbox-compatibility-layer`, v0.2.0, GPL-3.0-or-later): opt-in raw sun and lamp shadows for Ray Reconstruction and the RR guide decode fix.
 - **larp-weather-fix** (`sov87`, GPL-3.0-or-later, via larp-more-better): the weather cycle fix.
+- **VIctory Suspect** 2.4.0 (`DKSus17/Suspect`, GPL-3.0-or-later): the guards for the title's own code in `native/crates/larp-loader/src/title_guards/`, by **PengVIn**, **trustno1-coder** (Darner), **sanleesam** and **grosterr** (VODKA), and the **Kelvaroq** and **Coroq** contributors; each file names its own.
+- **VIctory Suspect** 2.3.0 (`DKSus17/Suspect`, GPL-3.0-or-later): the "no model" check (`larp-loader/src/model_check.rs`, from **Kelvaroq-Resurrectum** 0.4.0), the card memory floor (`tequila-pc/src/render/card_reserve.rs`, after larp-more-better) and the keyboard shortcut guard (`larp-core/src/shortcuts.rs`, from **Coroq**).
+- **Clancy** 2.1.0 (`ka1qux/clancy-larp`, GPL-3.0-or-later): the guard for entries without a type (`larp-loader/src/entry_type.rs`).
+- **Tequila** 0.7.2 (`recompdev/tequila`, GPL-3.0-or-later): the views of textures that are gone (`render/views.rs`), typed views without slack (`render/decode.rs`), a larger pool of pages (`system/memory.rs`), and, with **Darner** (`engine/finer.rs`), textures as fine as the screen shows them and on a fast drive too (`larp-loader/src/texture_keep.rs`).
+- **Coroq** 1.5.1 (GPL-3.0-or-later): the late thread that brings the world in (`larp-loader/src/world_loader.rs`).
+- **PengVIn** (GPL-3.0-or-later), read in Coroq 1.5.1 and SHADDER 12.0: the area drawn in full detail, worked out in double precision (`larp-loader/src/near_detail.rs`).
+- **SHADDER** 12.0 (GPL-3.0-or-later): the balance between readers, their helpers and their priorities (`tequila-pc/src/system/reads.rs`, `shield.rs`).
+- **CptnTrainer**: the lists of places in `tequila-pc/src/trainer/places/`; **El1xr**: the keys of the persons' models.
 - **Beer** (`readmet3xt-lab/Beer-by-Foxhound`), **Darner** (`tyr0nsur/Darner`) and **DarlingLucia** (GPL-3.0-or-later): smaller fixes adapted in earlier releases.
 
 ## Libraries & Community Contributions

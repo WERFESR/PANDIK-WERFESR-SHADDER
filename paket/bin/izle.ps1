@@ -9,12 +9,13 @@
 # After the exit: motor\<module>.log (the engine's log split by where each line comes from),
 # takilmalar.csv (every frame over 100 ms) and rapor.txt (each hitch next to what the PC was doing then).
 # Reads counters only; idle priority, so it never competes with the game.
+# -EngineLog <file>, -OutRoot <folder>: another engine's log and another place for the folder (the native version).
 # -Analyze <folder>: only the after-the-game step again, for a folder already written.
-param([Parameter(Mandatory)][string]$PackageRoot, [int]$GamePid = 0, [string]$Analyze = '')
+param([Parameter(Mandatory)][string]$PackageRoot, [int]$GamePid = 0, [string]$Analyze = '', [string]$EngineLog = '', [string]$OutRoot = '')
 $ErrorActionPreference = 'Stop'
 try { [System.Diagnostics.Process]::GetCurrentProcess().PriorityClass = 'Idle' } catch { }
 $inv = [Globalization.CultureInfo]::InvariantCulture
-$dir = if ($Analyze) { $Analyze } else { Join-Path $PackageRoot ('logs\izleme\' + (Get-Date -Format 'yyyyMMdd-HHmmss')) }
+$dir = if ($Analyze) { $Analyze } else { Join-Path $(if ($OutRoot) { $OutRoot } else { Join-Path $PackageRoot 'logs\izleme' }) (Get-Date -Format 'yyyyMMdd-HHmmss') }
 New-Item -ItemType Directory -Force $dir | Out-Null
 if (-not $Analyze) {
 function New-Counter([string]$Cat, [string]$Name, [string]$Inst = '') {
@@ -26,6 +27,13 @@ function F([double]$V, [int]$D = 0) { [Math]::Round($V, $D).ToString($inv) }
 $game = Get-Process -Id $GamePid -ErrorAction SilentlyContinue
 if (-not $game) { exit }
 $gameInst = $game.ProcessName
+# (Two programs of one name, as the native version's: the counters call the second one <name>#1.)
+try {
+    foreach ($i in ([Diagnostics.PerformanceCounterCategory]::new('Process')).GetInstanceNames() | Where-Object { $_ -eq $gameInst -or $_ -like "$gameInst#*" }) {
+        $c = New-Object Diagnostics.PerformanceCounter('Process', 'ID Process', $i, $true)
+        if ([int]$c.RawValue -eq $GamePid) { $gameInst = $i; break }
+    }
+} catch { }
 $cnt = @{
     free = New-Counter 'Memory' 'Available MBytes'
     standby = New-Counter 'Memory' 'Standby Cache Normal Priority Bytes'
@@ -126,8 +134,9 @@ while ($true) {
 # ---- after the game: split the engine log, list the hitches, line each up with the PC's state ----
 # launch.ps1 appends play.log.err to play.log and deletes it: wait for that, then read play.log.
 $logs = Join-Path $PackageRoot 'logs'
-$src = Join-Path $logs 'play.log'
-if (-not $Analyze) { foreach ($i in 1..60) { Start-Sleep -Seconds 2; if (-not (Test-Path -LiteralPath "$src.err")) { break } }; Start-Sleep -Seconds 2 }
+$src = if ($EngineLog) { $EngineLog } else { Join-Path $logs 'play.log' }
+if ($EngineLog -and -not $Analyze) { Start-Sleep -Seconds 5 }
+elseif (-not $Analyze) { foreach ($i in 1..60) { Start-Sleep -Seconds 2; if (-not (Test-Path -LiteralPath "$src.err")) { break } }; Start-Sleep -Seconds 2 }
 if (Test-Path -LiteralPath "$src.err") { $src = "$src.err" }
 if (-not (Test-Path -LiteralPath $src)) { exit }
 try {
@@ -142,6 +151,8 @@ foreach ($ln in [IO.File]::ReadLines($src)) {
         $t = [regex]::Match($ln, 'T(\d\d:\d\d:\d\d)').Groups[1].Value
         $hitches.Add("$t,$($Matches[1])")
     }
+    # (The native version's word for it.)
+    elseif ($ln -match 'long frame \d+: ([0-9.]+) ms') { $ms = $Matches[1]; $hitches.Add([regex]::Match($ln, 'T(\d\d:\d\d:\d\d)').Groups[1].Value + ",$ms") }
 }
 foreach ($k in $groups.Keys) { [IO.File]::WriteAllLines((Join-Path $motor "$k.log"), $groups[$k]) }
 $hitchCsv = Join-Path $dir 'takilmalar.csv'

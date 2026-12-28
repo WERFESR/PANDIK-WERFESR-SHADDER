@@ -216,3 +216,34 @@ fn a_buffer_there_is_no_memory_for_ends_nothing() {
     assert_eq!(part(&mut buffer, 10, || freed += 1).map(|part| part.len()), Some(10));
     assert_eq!((buffer.len(), freed), (64, 1));
 }
+
+/// Helpers do nothing for a few reads, and with a long queue all of it still lands, once each.
+#[test]
+fn helpers_come_only_while_many_wait() {
+    assert_eq!([None, Some(""), Some("0"), Some(" 2 "), Some("9"), Some("-1"), Some("on")].map(helpers), [0, 0, 0, 2, 4, 0, 0]);
+    let reads: &'static Reads = Box::leak(Box::new(Reads::new(None)));
+    (reads.threads.store(1, Relaxed), reads.helpers.store(1, Relaxed));
+    std::thread::spawn(|| reads.work(1, true));
+    let from: Vec<u8> = (0..64).collect();
+    let mut to = vec![0u8; 64 * 400];
+    let mut ask = |from_read: usize, n: usize, left: &Arc<Left>| {
+        left.add(n);
+        let all = to.chunks_exact_mut(64).skip(from_read).take(n).map(|out| Underway::new(read_from(Source::Memory(from.as_ptr() as usize), 64, Packing::None, out), left.clone()));
+        reads.start(URGENT, all.collect());
+    };
+    // One waits, and nobody but the helper is there: it stays asleep.
+    let left = Arc::new(Left::default());
+    ask(0, 1, &left);
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    assert!(!left.none() && reads.counts.helped.load(Relaxed) == 0);
+    // Many: it does all but the last one, and the thread of its own that.
+    ask(1, 399, &left);
+    while lock(&reads.lanes).wait() > 1 {
+        std::thread::yield_now();
+    }
+    std::thread::spawn(|| reads.work(0, false));
+    left.wait();
+    assert_eq!(reads.counts.reads.load(Relaxed), 400);
+    assert!(reads.counts.helped.load(Relaxed) >= 390);
+    assert!(to.chunks_exact(64).all(|out| out == from));
+}

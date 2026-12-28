@@ -30,6 +30,7 @@ mod camera;
 
 mod direct;
 mod more;
+pub(crate) mod pandik;
 pub(crate) mod rows;
 mod tracker;
 pub(crate) mod vehicles;
@@ -528,6 +529,7 @@ pub unsafe fn install(base: usize) {
         tracing::warn!("trainer: off (the player function did not match)");
         return;
     }
+    pandik::check();
     READY.store(true, Ordering::Release);
     tracing::info!(functions = COUNT, missing, "trainer: on");
 }
@@ -577,6 +579,7 @@ pub fn fire(i: usize) {
     if d.key == "all_off" {
         // Every switch off at once (their frame puts back what each changed); keys stay.
         ON.store(0);
+        pandik::all_off();
         note("trainer.done.all_off".to_owned());
         return;
     }
@@ -1389,6 +1392,8 @@ struct Thread {
     weather_seen: u32,
     weather_check: Option<Instant>,
     more: more::State,
+    /// The Port's options.
+    pandik: pandik::State,
     spawning: Option<direct::Spawning>,
     /// Until when the trackers of the vehicle just spawned are tried to be taken off, and
     /// when next.
@@ -1445,7 +1450,7 @@ pub(crate) fn tick() {
     hold_sea();
     let t = guard.get_or_insert_with(Thread::default);
     (|mut t: &mut Thread| {
-        if on == 0 && t.done == 0 && asked == 0 && t.landing.is_none() && WEATHER.load(Ordering::Relaxed) == 0 && t.more.idle() && t.spawning.is_none() && t.untrack.is_none() && spawn == 0 && give == 0 && !loadout && pick == usize::MAX {
+        if on == 0 && t.done == 0 && asked == 0 && t.landing.is_none() && WEATHER.load(Ordering::Relaxed) == 0 && t.more.idle() && t.spawning.is_none() && t.untrack.is_none() && t.pandik.idle() && spawn == 0 && give == 0 && !loadout && pick == usize::MAX {
             return;
         }
         let Some(p) = call(N::PlayerPedId, &[]) else { return };
@@ -1498,6 +1503,7 @@ pub(crate) fn tick() {
         }
         t.done = on;
         more::frame(&mut t.more, &c, on, now);
+        pandik::frame(&mut t, &c, now);
         direct::frame(&mut t, &c, now);
         direct::untrack(&mut t, now);
         if pick < WEATHER_STEPS {

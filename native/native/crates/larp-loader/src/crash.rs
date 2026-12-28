@@ -55,6 +55,8 @@ pub fn log_crashes_to(file: std::path::PathBuf) {
             );
             append_to_log(&text);
             in_the_log(&text);
+            // (One that is caught goes on; the window coming to the front sets them aside again.)
+            larp_core::shortcuts::put_back_now();
             print(info);
         }));
     }
@@ -480,7 +482,7 @@ pub(crate) unsafe extern "system" fn handler(info: *mut EXCEPTION_POINTERS) -> i
     let fault = unsafe { &*(*info).ExceptionRecord };
     if fault.ExceptionCode == EXCEPTION_ACCESS_VIOLATION
         // SAFETY: the faulting thread's context for this exception.
-        && unsafe { crate::parachute_guard::recover(fault, &mut *(*info).ContextRecord) || crate::script_null::recover(fault, &mut *(*info).ContextRecord) || crate::script_guard::recover(fault, &mut *(*info).ContextRecord) }
+        && unsafe { crate::parachute_guard::recover(fault, &mut *(*info).ContextRecord) || crate::script_null::recover(fault, &mut *(*info).ContextRecord) || crate::title_guards::recover(fault, &mut *(*info).ContextRecord) || crate::script_guard::recover(fault, &mut *(*info).ContextRecord) }
     {
         return -1; // EXCEPTION_CONTINUE_EXECUTION
     }
@@ -494,7 +496,7 @@ pub(crate) unsafe extern "system" fn handler(info: *mut EXCEPTION_POINTERS) -> i
     }
     if fault.ExceptionCode == EXCEPTION_BREAKPOINT
         // SAFETY: as above.
-        && crate::frame_batch_take::recover(fault, unsafe { &mut *(*info).ContextRecord })
+        && unsafe { crate::frame_batch_take::recover(fault, &mut *(*info).ContextRecord) || crate::title_guards::recover(fault, &mut *(*info).ContextRecord) }
     {
         return -1; // EXCEPTION_CONTINUE_EXECUTION
     }

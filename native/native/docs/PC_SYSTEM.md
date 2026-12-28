@@ -132,6 +132,11 @@ given one change at a time: while a former one still waits, the next one does to
 
 `src/trainer/` is Darner's: what F1's Trainer tab does (`rows.rs` is what the menu shows and calls), by the engine's own script functions, called after its script update (`src/scripthook.rs`). Each function is checked by the hash its handler names before the start; one that does not match is never called, and without the player's all are off. `trainer.ini` beside `settings.ini` keeps the switches, the keys and "Don't tempt me". Time, weather, wind, rain, waves and the sea's level are among its rows. Bound keys and noclip's steering are taken out of the frame's input before the game sees it (`tequila-input`'s `flight.rs`).
 
+`pandik.rs` is the Port's: what its F4 menu can do and Darner's cannot (31 rows, five lists of places in `places/`, three places kept by the player, persons to
+play as), checked and called the same way. The game's own cheats (`tequila-input`'s `cheats.rs`) are entered as a player enters them: the buttons of a code are
+laid into the pad's state for some frames each, only while the game reads the pad and no menu is open. `presence.rs` tells Discord on this PC what is played, from
+the same readings, with `LARP_DISCORD=1` and the player's `LARP_DISCORD_APP_ID`.
+
 ## The census
 
 `LARP_PC_CENSUS=<file>` (`system/census.rs`) counts every call through every import slot and every request for a service, with who asked, a line
@@ -271,7 +276,13 @@ files with programs leaves the game's working set, 4 MiB at a time. `LARP_RAM_TR
 well, and also when the game has two fifths of the PC's memory, 6 to 20 GB), `whole` (everything at once, at most every 30 s), `off`. Nothing goes while a
 pipeline is wanted or the driver's threads work, nor for 60 s after that (10 s for other files when memory is short). The log says "memory went back".
 
+In play the driver's threads never rest. With `LARP_TEXTURE_KEEP`, `LARP_FINER_TEXTURES` or `LARP_FAST_DRIVE_TEXTURES` on, its files therefore go as well when
+less than 2 GiB has been free for 20 s, at most every two minutes and never while a pipeline is wanted (the log: "in play"). `LARP_RAM_TRIM_PLAY=0`: they do not.
+
 `LARP_AUDIO_HEAP_LOCK=1` (or Tequila's `LARP_AUDIO_LOCK=1`) holds the block with the sounds' waves in memory (`tequila-sound/src/memory.rs`).
+
+**Kept from the disk**: with `LARP_WORKING_SET_MIN_MB=auto` or a number (`system/stay.rs`) Windows leaves the game a part of the PC's memory when that is short,
+and takes the pages of programs that do nothing first. `LARP_ABOVE_NORMAL=1` puts the game before the programs beside it on the processor.
 
 ## Files
 
@@ -291,6 +302,18 @@ never asked for.
 - **Rank**: the first threads that read for a waiting frame stand above the engine's own for as long as a read takes, up to a share of the time
   (`shield.rs`; `LARP_DSTORAGE_SHIELD=0`: only for what is late). With `LARP_DSTORAGE_LOW_IO_PRIO=1` what is read ahead, and is no texture, goes behind
   other programs' reads (`quiet.rs`); off, for lights of far buildings came late with it.
+- **Past Windows' cache** (`direct.rs`; only with `LARP_DSTORAGE_DIRECT=1`): the game's files on a drive without moving parts are read straight into
+  memory of ours, as the console reads them, so that what is streamed does not push the game's own memory out of a PC with 16 GB. Files on a hard disk are
+  read as before, and so is all of it where the drive refuses.
+- **Helpers** (`reads.rs`, `shield.rs`; only with `LARP_READ_HELPERS=<n>`, 4 at the most): so many more readers, asleep until more reads wait than there
+  are threads. With them a read counts as late after 12 ms, or 5 for the two urgent lanes, and the first two readers go a step above the engine's
+  threads for it on any processor.
+- **What comes late into view** (`larp-loader/src/texture_keep.rs`, `world_loader.rs`, fed by `engine/texture_room.rs`; each off unless asked for):
+  `LARP_TEXTURE_KEEP=<seconds>` keeps a texture's fine levels that long after it was last in view, where the engine lets them go after half a second;
+  `LARP_FINER_TEXTURES=1` loads textures for the size of the screen, not of the smaller picture; `LARP_FAST_DRIVE_TEXTURES=1` lets them get finer above
+  28 m/s; `LARP_WORLD_LOADER=late` lifts the thread that brings the world in while it is late; `LARP_NEAR_DETAIL=1` keeps small things nearby from
+  dropping out for a picture. The first three give way as soon as the engine's pool,
+  the card or the PC's memory narrows.
 - **Ahead**: while one read goes on Windows is told of the one behind it, up to 1 MiB of it (`ahead.rs`; `LARP_DSTORAGE_PREFETCH=0`).
 - **Kept in memory**: what was packed with zlib and is no texture, once unpacked: 768 MiB on a PC with 48 GiB or more, 256 with 24, 192 with 15, else none
   (`warm.rs`; `LARP_INFLATE_CACHE_MB`, up to 2048, 0 is none). It goes when memory is short.

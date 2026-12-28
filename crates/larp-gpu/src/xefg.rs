@@ -4,6 +4,11 @@
 //! generates and paces the frames itself at each present. It needs Intel's latency library (XeLL) beside it, whose
 //! markers carry each frame's present id.
 //!
+//! XeLL's wait stands before the title's game tick, where its input is read ([`crate::reflex`], which numbers the frames
+//! and gives XeLL their markers in the driver's place): Intel's guide wants it there. Before, it stood behind the
+//! present, on the title's submit thread: the tick had long read the pads for the frame after, so the wait made what
+//! the player did show later, not sooner. `LARP_XELL_AT_TICK=0`: there again.
+//!
 //! Each frame's inputs are the ones the upscaler's dispatch gives frame generation ([`crate::dlssfg::dispatched`]:
 //! our copies of its depth and motion vectors, its jitter and motion-vector scale, the camera), tagged on the list
 //! that copies the frame into the back buffer ([`tag`]), with the picture before the title's interface planes as the
@@ -21,7 +26,7 @@
 
 use std::ffi::{CStr, c_char, c_void};
 use std::ptr::{null, null_mut};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::{Acquire, Relaxed, Release}};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering::{Acquire, Relaxed, Release}};
 use std::sync::{Mutex, OnceLock};
 
 use windows::Win32::Foundation::HWND;
@@ -296,6 +301,30 @@ fn api() -> Option<&'static Api> {
     }
 }
 
+/// Whether XeLL waits before the game tick, and [`crate::reflex`] numbers its frames.
+pub(crate) fn at_tick() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    presents() && *ON.get_or_init(|| !std::env::var("LARP_XELL_AT_TICK").is_ok_and(|v| v.trim() == "0"))
+}
+
+/// The running XeLL context, for the threads that must not wait for [`RUNNING`]'s lock (a wait of XeLL's can take most
+/// of a frame). It lives as long as the process.
+static XELL: AtomicUsize = AtomicUsize::new(0);
+
+/// XeLL's wait before the tick that makes `frame`, on the title's update thread. How it went.
+pub(crate) fn tick_sleeps(frame: u64) -> bool {
+    let (xell, Some(api)) = (XELL.load(Acquire), api()) else { return false };
+    // SAFETY: a live XeLL context.
+    xell != 0 && unsafe { (api.xell_sleep)(xell as Handle, frame as u32) } == SUCCESS
+}
+
+/// A marker of `frame`'s (they have the driver's numbers).
+pub(crate) fn mark(frame: u64, marker: u32) -> bool {
+    let (xell, Some(api)) = (XELL.load(Acquire), api()) else { return false };
+    // SAFETY: a live XeLL context.
+    xell != 0 && unsafe { (api.xell_marker)(xell as Handle, frame as u32, marker) } == SUCCESS
+}
+
 unsafe extern "C" fn log(message: *const c_char, level: u32, _: *mut c_void) {
     if message.is_null() {
         return;
@@ -327,6 +356,8 @@ struct Running {
     retune_reset: bool,
     /// The frame id last given to `xellSleep`.
     slept: Option<u32>,
+    /// The frame has the number of its tick ([`at_tick`]), and [`crate::reflex`] gives its markers.
+    numbered: bool,
     meter: Meter,
 }
 
@@ -512,10 +543,13 @@ pub(crate) fn swap_chain(
         max_interpolated: max_interpolated.max(interpolated),
         retune_reset: false,
         slept: None,
+        numbered: false,
         meter: Meter::new(),
     });
     SHOWN_EACH.store(0, Relaxed);
+    XELL.store(xell as usize, Release);
     PRESENTS.store(true, Release);
+    tracing::info!("XeSS frame generation: XeLL waits {}", if at_tick() { "before each game tick" } else { "behind each present (LARP_XELL_AT_TICK=0)" });
     Some(swap_chain)
 }
 
@@ -548,12 +582,20 @@ pub(crate) fn tag(
     let mut running = held();
     let r = running.as_mut()?;
     let api = api()?;
+    // (The number its tick got, if XeLL waited there: all its markers so far carry that one.)
+    let numbered = Some(crate::reflex::presenting_frame() as u32).filter(|&frame| at_tick() && frame != 0);
+    if let Some(frame) = numbered {
+        r.id = frame;
+    }
+    r.numbered = numbered.is_some();
     let id = r.id;
-    sleep(api, r);
-    // SAFETY: a live XeLL context; markers of the frame's id.
-    unsafe {
-        for marker in [XELL_SIMULATION_START, XELL_SIMULATION_END, XELL_RENDERSUBMIT_START] {
-            (api.xell_marker)(r.xell, id, marker);
+    if !r.numbered {
+        sleep(api, r);
+        // SAFETY: a live XeLL context; markers of the frame's id.
+        unsafe {
+            for marker in [XELL_SIMULATION_START, XELL_SIMULATION_END, XELL_RENDERSUBMIT_START] {
+                (api.xell_marker)(r.xell, id, marker);
+            }
         }
     }
     r.tagged = false;
@@ -656,9 +698,13 @@ pub(crate) fn before_present() {
     let Some(api) = api() else { return };
     // SAFETY: live contexts.
     unsafe {
-        (api.xell_marker)(r.xell, r.id, XELL_RENDERSUBMIT_END);
+        if !r.numbered {
+            (api.xell_marker)(r.xell, r.id, XELL_RENDERSUBMIT_END);
+        }
         (api.set_present_id)(r.fg, r.id);
-        (api.xell_marker)(r.xell, r.id, XELL_PRESENT_START);
+        if !r.numbered {
+            (api.xell_marker)(r.xell, r.id, XELL_PRESENT_START);
+        }
     }
 }
 
@@ -670,13 +716,17 @@ pub(crate) fn after_present() {
     let mut status = PresentStatus::default();
     // SAFETY: live contexts and room for the answer.
     unsafe {
-        (api.xell_marker)(r.xell, r.id, XELL_PRESENT_END);
+        if !r.numbered {
+            (api.xell_marker)(r.xell, r.id, XELL_PRESENT_END);
+        }
         (api.last_status)(r.fg, &mut status);
     }
     r.id = r.id.wrapping_add(1);
     r.meter.presented(status.frames_presented);
-    // The next frame starts here on the presenting thread: XeLL's wait for it.
-    sleep(api, r);
+    // The next frame starts here on the presenting thread: XeLL's wait for it. (Else its tick has waited.)
+    if !r.numbered {
+        sleep(api, r);
+    }
     if r.enabled && status.frame_gen_result < 0 {
         // Said for the first few: generation is enabled again at the next tagged frame, so a lasting failure would
         // otherwise say it every other frame.

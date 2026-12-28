@@ -118,6 +118,15 @@ const CHANGED: &[(usize, &str)] = &[
     (0x0646_D1E0, "a tree's distances"),
     (0x01EE_A9E0, "the reflections' reset"),
     (0x0358_D170, "the reflections' end"),
+    (0x054E_1B40, "the queue of the ground's tiles"),
+    (0x04E4_63F0, "the look through the records of textures"),
+    (0x04E4_67D0, "how long such a record lives"),
+    (0x04FC_AB50, "textures on a fast drive"),
+    (0x00B1_8F8C, "how much larger the screen is than the picture"),
+    (0x0259_324F, "a round of the thread that brings the world in"),
+    (0x0259_33D5, "its rest"),
+    (0x00A1_C6C9, "a far corner of what is drawn with full detail"),
+    (0x00A1_C914, "the last of those"),
 ];
 
 #[test]
@@ -128,8 +137,11 @@ fn every_change_of_the_engine_fits_the_program_and_the_others() {
         let _ = tracing::subscriber::set_global_default(Print);
     }
     let laid = lay_out();
-    // SAFETY: the program of this build, of which nothing ever runs.
+    // SAFETY: the program of this build, of which nothing ever runs. (And no other test runs beside this one.)
     unsafe {
+        for (switch, on) in [("LARP_TEXTURE_KEEP", "15"), ("LARP_FAST_DRIVE_TEXTURES", "1"), ("LARP_FINER_TEXTURES", "1"), ("LARP_WORLD_LOADER", "late"), ("LARP_NEAR_DETAIL", "1")] {
+            std::env::set_var(switch, on);
+        }
         larp_loader::taken_for_own_program();
         super::threads::recording_threads(laid.base);
         super::install(laid.base).unwrap();

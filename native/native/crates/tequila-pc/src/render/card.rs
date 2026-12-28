@@ -386,6 +386,10 @@ pub(super) fn make() -> Result<(), String> {
         let version: Vec<_> = (0..4).rev().map(|i| (driver >> (16 * i) & 0xffff).to_string()).collect();
         tracing::info!("PC renderer: the card: {name}, {} MiB, driver {}; {can:x?}", said.DedicatedVideoMemory >> 20, version.join("."));
         let _ = CARD.set(Card { device, graphics, memory: said.DedicatedVideoMemory as u64, vendor: said.VendorId, _samplers: samplers });
+        // (Not for a program that only compiles beside the game.)
+        if super::only_compiles().is_none() {
+            super::card_reserve::ask(&card, said.DedicatedVideoMemory as u64);
+        }
         return Ok(());
     }
     Err(if refused.is_empty() { "this PC has no graphics card".into() } else { refused.join("; ") })

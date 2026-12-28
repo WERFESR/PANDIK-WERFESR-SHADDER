@@ -350,6 +350,10 @@ fn looked_at(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> Opti
         }
         return Some(0);
     }
+    if message == WM_ACTIVATE {
+        // (`LARP_STICKY_KEYS_GUARD=1`: Shift pressed five times does not have Windows ask over the game.)
+        larp_core::shortcuts::window_in_front(wparam as u32 & 0xFFFF != WA_INACTIVE);
+    }
     crate::panels::pointer(window, message, wparam, lparam);
     if crate::panels::message(message, wparam, lparam) {
         return Some(0);

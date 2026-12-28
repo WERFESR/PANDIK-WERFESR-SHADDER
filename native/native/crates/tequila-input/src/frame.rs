@@ -336,7 +336,11 @@ pub(crate) fn next() -> Keys {
     if !pad.pressed() && (!keyboard.is_empty() || typed.pressed()) {
         note_input(LastInput::KeyboardMouse);
     }
-    lock(&SHOWN).next(with_keys(pad, &typed));
+    let mut pad = with_keys(pad, &typed);
+    if THE_GAMES.load(Relaxed) {
+        pad = crate::cheats::pad(pad);
+    }
+    lock(&SHOWN).next(pad);
     drop(guard);
     asked.into_iter().for_each(crate::ask);
     keyboard

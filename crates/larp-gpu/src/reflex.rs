@@ -152,7 +152,9 @@ pub fn set(mode: Mode) {
 pub fn status() -> String {
     let wanted = WANTED.load(Relaxed);
     if crate::xefg::on() && !reflex_with_xefg() {
-        return if wanted != Mode::Off as u8 {
+        return if crate::xefg::at_tick() {
+            "Intel XeLL has its place with XeSS frame generation.".to_owned()
+        } else if wanted != Mode::Off as u8 {
             "Paused while XeSS frame generation uses Intel XeLL.".to_owned()
         } else {
             String::new()
@@ -183,7 +185,14 @@ fn reflex_with_xefg() -> bool {
 enum Backend {
     Nvapi(&'static Api),
     Streamline,
+    /// Intel's latency library, while XeSS frame generation presents: the driver's mode is off then (its sleep and
+    /// Intel's fought over presents that count twice, #224), and XeLL waits before the same tick and gets the same
+    /// markers ([`crate::xefg::at_tick`]).
+    Xell,
 }
+
+/// Among the modes given: Intel's library has the ticks, and the driver's mode is off.
+const INTELS: u8 = 3;
 
 /// Effective Reflex mode:
 /// - While Intel XeSS FG is active (running its own XeLL pacer on a proxy swap
@@ -193,6 +202,9 @@ enum Backend {
 ///   `Off` to `On` because DLSS-G requires Reflex.
 fn wanted_now() -> u8 {
     let wanted = WANTED.load(Relaxed);
+    if crate::xefg::at_tick() && !reflex_with_xefg() {
+        return INTELS;
+    }
     if crate::xefg::on() && !reflex_with_xefg() {
         if wanted != Mode::Off as u8 {
             static SAID: AtomicBool = AtomicBool::new(false);
@@ -221,6 +233,9 @@ fn api() -> Option<Backend> {
     if !ACTIVE.load(Relaxed) {
         return None;
     }
+    if GIVEN.load(Relaxed) == INTELS {
+        return Some(Backend::Xell);
+    }
     if crate::streamline::active() {
         return Some(Backend::Streamline);
     }
@@ -244,6 +259,28 @@ fn give(wanted: u8) {
         return;
     }
     let on = wanted != Mode::Off as u8;
+    if wanted == INTELS {
+        // (The driver's mode goes off, if it was ever on.)
+        if ACTIVE.load(Relaxed)
+            && let Some(Ok(api)) = API.get()
+        {
+            let mut mode = SleepMode {
+                version: version::<SleepMode>(),
+                low_latency: 0,
+                boost: 0,
+                minimum_interval_us: 0,
+                use_markers: 1,
+                use_min_queue_time: 0,
+                reserved: [0; 30],
+            };
+            // SAFETY: the host device and a structure of the version it names.
+            unsafe { (api.set_sleep_mode)(api.device as *mut c_void, &mut mode) };
+        }
+        tracing::info!("Reflex: Intel's XeLL has its place while XeSS frame generation presents: it waits before each game tick");
+        ACTIVE.store(true, Relaxed);
+        GIVEN.store(wanted, Relaxed);
+        return;
+    }
     if crate::streamline::active() {
         // Through Streamline, whose markers DLSS-G needs whatever the mode:
         // they are given with the mode off too.
@@ -423,6 +460,7 @@ static REFUSED: AtomicU64 = AtomicU64::new(0);
 
 fn mark(api: Backend, frame: u64, kind: Kind) {
     let given = match api {
+        Backend::Xell => crate::xefg::mark(frame, kind as u32),
         Backend::Streamline => crate::streamline::marker(kind as u32, frame),
         Backend::Nvapi(api) => {
             let mut marker = Marker { version: version::<Marker>(), frame, kind: kind as u32, reserved0: 0, reserved: [0; 56] };
@@ -445,6 +483,7 @@ pub fn tick_begin() {
         let _zone = larp_tracy::zone!("Reflex: the driver's sleep before the game tick");
         let before = Instant::now();
         let slept_ok = match api {
+            Backend::Xell => crate::xefg::tick_sleeps(frame),
             Backend::Streamline => crate::streamline::reflex_sleep(frame),
             // SAFETY: the host device.
             Backend::Nvapi(api) => unsafe { (api.sleep)(api.device as *mut c_void) == 0 },
@@ -514,9 +553,15 @@ pub(crate) fn submit_begin() {
         let mut submitting = submitting();
         let frame = submitting.posted.pop_front().unwrap_or_else(|| (number(), false));
         submitting.current = Some(frame);
-        frame.0
+        frame
     };
-    mark(api, frame, Kind::SubmitStart);
+    if let (Backend::Xell, (frame, false)) = (api, frame) {
+        // (A frame no tick built: XeLL is to hear of each before anything else is said of it.)
+        crate::xefg::tick_sleeps(frame);
+        mark(api, frame, Kind::SimulationStart);
+        mark(api, frame, Kind::SimulationEnd);
+    }
+    mark(api, frame.0, Kind::SubmitStart);
 }
 
 /// The title presents: the frame its submission ends and its present

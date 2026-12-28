@@ -504,6 +504,7 @@ unsafe impl Send for Lane {}
 /// A read a worker runs.
 struct Job {
     lane: u64,
+    class: usize,
     seq: u64,
     request: QueuedRequest,
     /// Its destination ([`Command::Read`]), taken when it has run.
@@ -572,6 +573,34 @@ fn helpers(base: usize, workers: usize, ecores: usize) -> usize {
     if ecores >= 4 { 0 } else { base.saturating_sub(workers).min(2) }
 }
 
+/// `LARP_READ_HELPERS=<n>`, 4 at the most: so many helpers whatever [`helpers`] says, called sooner, and level with the title's threads while
+/// they read; three workers beside them where [`streaming_workers`] has two for nine to twelve threads; and the first two workers a step above
+/// the title's threads for a read that is late ([`late`]). Unset or 0: as before. The balance is SHADDER v12.0's (`streaming_workers`,
+/// `burst_workers_for`, `ReadBoost`), GPL-3.0-or-later.
+fn asked_helpers(value: Option<&str>) -> usize {
+    value.and_then(|n| n.trim().parse::<usize>().ok()).map_or(0, |n| n.min(4))
+}
+
+/// Whether [`asked_helpers`] asked for any.
+static QUICK: AtomicBool = AtomicBool::new(false);
+
+fn workers_beside_helpers(base: usize, parallelism: usize, ecores: usize) -> usize {
+    if ecores < 4 && (9..=12).contains(&parallelism) { base.min(3) } else { streaming_workers(base, parallelism, ecores) }
+}
+
+/// Whether a read has waited too long: one of the two urgent classes sooner.
+fn late(class: usize, waited: std::time::Duration) -> bool {
+    waited.as_millis() >= if class + 1 >= REALTIME { 5 } else { 12 }
+}
+
+/// How long the oldest read of the two urgent classes has waited for a worker.
+pub fn waits() -> std::time::Duration {
+    let Some(scheduler) = scheduler() else { return std::time::Duration::ZERO };
+    let lanes = scheduler.lock();
+    let urgent = lanes.lanes.values().filter(|lane| lane.class + 1 >= REALTIME);
+    urgent.filter_map(|lane| lane.reads.front()).map(|(_, request, ..)| request.since.elapsed()).max().unwrap_or_default()
+}
+
 /// The scheduler, with its workers started on first use; `None` if not
 /// even one worker could start.
 fn scheduler() -> Option<&'static Scheduler> {
@@ -609,14 +638,21 @@ fn scheduler() -> Option<&'static Scheduler> {
             .or_else(|_| std::env::var("DARNER_DSTORAGE_WORKERS"))
             .ok()
             .and_then(|n| n.trim().parse::<usize>().ok());
-        let workers = asked.map_or_else(|| streaming_workers(base, parallelism, ecores), |n| n.clamp(1, 64));
-        let start = |name: String, helper: bool| std::thread::Builder::new().name(name).spawn(move || work(scheduler, helper)).is_ok();
-        let started = (0..workers).filter(|i| start(format!("dstorage {i}"), false)).count();
+        let wanted = asked_helpers(std::env::var("LARP_READ_HELPERS").ok().as_deref());
+        let own = if wanted == 0 { streaming_workers } else { workers_beside_helpers };
+        let workers = asked.map_or_else(|| own(base, parallelism, ecores), |n| n.clamp(1, 64));
+        QUICK.store(wanted != 0, Ordering::Relaxed);
+        let start = |name: String, reader: usize, helper: bool| std::thread::Builder::new().name(name).spawn(move || work(scheduler, reader, helper)).is_ok();
+        let started = (0..workers).filter(|&i| start(format!("dstorage {i}"), i, false)).count();
         // (None beside a pool that did not start: a helper alone would leave a short queue waiting.)
-        let more = if larp_gpu::fast_textures() && asked.is_none() && started != 0 { helpers(base, workers, ecores) } else { 0 };
-        let more = (0..more).filter(|i| start(format!("dstorage help {i}"), true)).count();
+        let more = match wanted {
+            _ if started == 0 => 0,
+            0 if larp_gpu::fast_textures() && asked.is_none() => helpers(base, workers, ecores),
+            _ => wanted,
+        };
+        let more = (0..more).filter(|&i| start(format!("dstorage help {i}"), workers + i, true)).count();
         if more != 0 {
-            scheduler.lock().help_from = Some((started * 2).max(4));
+            scheduler.lock().help_from = Some(if wanted == 0 { (started * 2).max(4) } else { started + 1 });
         }
         tracing::info!(workers = started, helpers = more, in_order = larp_gpu::fast_textures(), "dstorage: workers");
         #[cfg(feature = "diagnostics")]
@@ -658,14 +694,50 @@ fn depth_now() -> (usize, usize) {
         .fold((0, 0), |(w, r), l| (w + l.reads.len(), r + l.running.len()))
 }
 
+thread_local! {
+    /// Whether this thread is a helper that reads and unpacks below the title's priority now.
+    static BELOW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Sets the calling thread's priority.
+fn set_priority(priority: i32) {
+    use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority};
+    // SAFETY: the pseudo-handle is valid for the current thread.
+    unsafe { SetThreadPriority(GetCurrentThread(), priority) };
+}
+
+/// Runs `f`, which takes locks the frame waits for (the write watch's, the texture registry's), at the title's priority: a
+/// helper below it that a busy processor put off its core there held them until nothing else wanted the core. Down again
+/// once `f` is over, however it ends. Nothing for another thread. After Suspect 2.4.0 (`dstorage/level.rs`),
+/// GPL-3.0-or-later. `LARP_HELPER_LEVEL=0` leaves the helper where it is.
+fn with_the_title<R>(f: impl FnOnce() -> R) -> R {
+    use windows_sys::Win32::System::Threading::{THREAD_PRIORITY_BELOW_NORMAL, THREAD_PRIORITY_NORMAL};
+    struct Raised(bool);
+    impl Drop for Raised {
+        fn drop(&mut self) {
+            if self.0 {
+                set_priority(THREAD_PRIORITY_BELOW_NORMAL);
+            }
+        }
+    }
+    static ON: OnceLock<bool> = OnceLock::new();
+    let up = BELOW.get() && *ON.get_or_init(|| std::env::var("LARP_HELPER_LEVEL").map_or(true, |v| v.trim() != "0"));
+    if up {
+        set_priority(THREAD_PRIORITY_NORMAL);
+    }
+    let _raised = Raised(up);
+    f()
+}
+
 /// A worker: runs the next read of the most deserving queue.
-fn work(scheduler: &'static Scheduler, helper: bool) {
-    use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL, THREAD_PRIORITY_NORMAL};
+fn work(scheduler: &'static Scheduler, reader: usize, helper: bool) {
+    use windows_sys::Win32::System::Threading::{THREAD_PRIORITY_ABOVE_NORMAL, THREAD_PRIORITY_BELOW_NORMAL, THREAD_PRIORITY_NORMAL};
+    let quick = QUICK.load(Ordering::Relaxed);
     // (A helper is out of the frame's way while it reads and unpacks, and at the others' priority where it holds a lock they need.)
     let priority = |p| {
-        if helper {
-            // SAFETY: the pseudo-handle is valid for the current thread.
-            unsafe { SetThreadPriority(GetCurrentThread(), p) };
+        if helper && !quick {
+            set_priority(p);
+            BELOW.set(p < THREAD_PRIORITY_NORMAL);
         }
     };
     crate::modules::placement::bind_background_ecores(true);
@@ -689,7 +761,14 @@ fn work(scheduler: &'static Scheduler, helper: bool) {
         drop(lanes);
         stats::started(job.queued);
         priority(THREAD_PRIORITY_BELOW_NORMAL);
+        let lifted = quick && !helper && reader < 2 && late(job.class, job.request.since.elapsed());
+        if lifted {
+            set_priority(THREAD_PRIORITY_ABOVE_NORMAL);
+        }
         let result = execute(&job.request, job.into.as_ref());
+        if lifted {
+            set_priority(THREAD_PRIORITY_NORMAL);
+        }
         priority(THREAD_PRIORITY_NORMAL);
         // Release source staging budget before synchronous mip landing so another
         // queued read can enter staging without waiting on GPU upload scheduling.
@@ -838,6 +917,7 @@ impl Lanes {
         lane.clock += size;
         Some(Job {
             lane: id,
+            class,
             seq,
             request,
             into,
@@ -882,7 +962,7 @@ impl Lanes {
         if lane.reads.is_empty() {
             lane.clock = lane.clock.max(self.lane_now[class]);
         }
-        let now = Stamp::now();
+        let (now, asked) = (Stamp::now(), std::time::Instant::now());
         // Start long >=4 MiB ZLIB inflates alongside small reads within this Submit
         // between status markers, and drain(..) to retain Vec capacity (zero alloc churn).
         let mut early = lane.reads.len();
@@ -890,7 +970,8 @@ impl Lanes {
             let seq = self.next_seq;
             self.next_seq += 1;
             match command {
-                Command::Read(request, into) => {
+                Command::Read(mut request, into) => {
+                    request.since = asked;
                     let long = request.options == ZLIB && request.destination_size >= 4 << 20;
                     let tail = lane.reads.len();
                     lane.reads.push_back((seq, request, now, into));
@@ -1061,6 +1142,8 @@ impl Request {
 /// request is still queued or running (larp #5461).
 struct QueuedRequest {
     request: Request,
+    /// When it was submitted.
+    since: std::time::Instant,
 }
 
 impl QueuedRequest {
@@ -1068,7 +1151,7 @@ impl QueuedRequest {
         if let Some(file) = request.file_source() {
             add_ref_instance(file);
         }
-        Self { request }
+        Self { request, since: std::time::Instant::now() }
     }
 
     /// Releases the held file reference early (outside the scheduler lock and
@@ -1734,7 +1817,7 @@ fn into_destination(
     // Opens the guarded blocks. `fill` writes from user mode (a file read is
     // read beside first, see `execute`), so a block guarded again meanwhile
     // faults into the guard instead of failing the write.
-    larp_gpu::kernel_write_begins(request.destination as usize, len);
+    with_the_title(|| larp_gpu::kernel_write_begins(request.destination as usize, len));
     // SAFETY: the request brings all of these bytes; until it completes nothing reads them.
     unsafe { larp_gpu::fresh::overwritten(request.destination.cast(), len) };
     // SAFETY: the title's destination holds `destination_size` bytes, at
@@ -1745,7 +1828,7 @@ fn into_destination(
     // the file and decodes, and told before it a submission or a texture
     // drain that began meanwhile took the destination half written, with
     // nothing to tell it again. (After a failure too: part may be written.)
-    larp_gpu::kernel_wrote(request.destination as usize, len);
+    with_the_title(|| larp_gpu::kernel_wrote(request.destination as usize, len));
     #[cfg(test)]
     inflate_cache::tests::NOTIFIED.set(Some((request.destination as usize, len)));
     done.map(drop)
@@ -1803,6 +1886,23 @@ mod queue_tests {
     }
 
     #[test]
+    fn a_helper_is_level_with_the_title_while_it_holds_its_locks_and_no_longer() {
+        use windows_sys::Win32::System::Threading::{GetCurrentThread, GetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL, THREAD_PRIORITY_NORMAL};
+        // SAFETY: the pseudo-handle is the calling thread's.
+        let now = || unsafe { GetThreadPriority(GetCurrentThread()) };
+        std::thread::spawn(move || {
+            set_priority(THREAD_PRIORITY_BELOW_NORMAL);
+            assert_eq!(with_the_title(now), THREAD_PRIORITY_BELOW_NORMAL, "no helper: left as it is");
+            BELOW.set(true);
+            assert_eq!((with_the_title(now), now()), (THREAD_PRIORITY_NORMAL, THREAD_PRIORITY_BELOW_NORMAL));
+            let broke = std::panic::catch_unwind(|| with_the_title(|| panic!("on purpose")));
+            assert_eq!((broke.is_err(), now()), (true, THREAD_PRIORITY_BELOW_NORMAL));
+        })
+        .join()
+        .unwrap();
+    }
+
+    #[test]
     fn helpers_join_a_small_pool_and_only_while_reads_pile_up() {
         // 16 GB and 12 threads: two workers and two helpers; none beside workers on cores of their own, or where nothing holds the pool down.
         assert_eq!((helpers(4, 2, 0), helpers(12, 2, 0), helpers(12, 12, 0), helpers(12, 6, 6), helpers(1, 1, 0)), (2, 2, 0, 0, 0));
@@ -1816,6 +1916,15 @@ mod queue_tests {
         lanes.start().unwrap();
         assert!(!lanes.wants_help(), "what runs waits no more");
         assert!(!Lanes { help_from: None, ..lanes }.wants_help());
+    }
+
+    #[test]
+    fn asked_for_helpers_come_with_a_third_worker_on_six_cores() {
+        assert_eq!([None, Some(""), Some("0"), Some(" 2 "), Some("9"), Some("x")].map(asked_helpers), [0, 0, 0, 2, 4, 0]);
+        // (base, threads, slower cores of their own)
+        assert_eq!([(4, 12, 0), (12, 12, 0), (2, 12, 0), (4, 8, 0), (12, 16, 0), (12, 12, 6)].map(|(b, p, e)| workers_beside_helpers(b, p, e)), [3, 3, 2, 2, 12, 6]);
+        let ms = std::time::Duration::from_millis;
+        assert_eq!([(3, 4), (3, 5), (2, 5), (1, 5), (1, 11), (0, 12)].map(|(class, waited)| late(class, ms(waited))), [false, true, true, false, false, true]);
     }
 
     #[test]

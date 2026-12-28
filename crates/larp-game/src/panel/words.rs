@@ -79,6 +79,7 @@ pub(super) static SETTINGS: &[(&str, &str, &str)] = &[
     ("small_cull_threshold", "Küçük nesneleri gizleme", "Ekranda bu boyuttan küçük kalan nesneler çizilmez. 0.5 yaparsan küçük objeler daha uzaktan görünür, büyük değer daha çok FPS verir."),
     ("max_tex_upgrades_per_frame", "Kare başına doku yükleme", "Bir karede en çok kaç dokunun netleşebileceği. Düşükse dokular geç gelir, çok yüksekse takılma yapabilir."),
     ("texture_streaming_quality", "Doku akıtma kalitesi", "Doku akıtmanın kalitesi."),
+    ("ground_cache", "Zemin netliği (önbellek)", "Çizilmiş zemin için ekran kartında ayrılan yer. Küçükse oyun yolu ve toprağı bilerek bulanıklaştırır. Büyük, yaklaşık 80 MB daha ister. Dokunmazsan kartına göre seçilir."),
     ("lens_flares_screen_res_div_exponent", "Lens parlaması çözünürlüğü", "Lens parlamalarının çözünürlüğü; ekranın 2'nin kuvvetine bölümü."),
     ("ped_max_texture_quality", "İnsan doku sınırı", "İnsanlar için en yüksek doku kalitesi."),
     ("ped_prop_max_texture_quality", "İnsan eşyaları doku sınırı", "İnsanların üstündeki eşyalar için en yüksek doku kalitesi."),

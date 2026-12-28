@@ -4,13 +4,14 @@
 //! It is a swap chain. Intel's stands in for the window's own ([`super::screen`]), makes the pictures at each present and shows them at even steps by
 //! itself, so none of [`super::generate::Pace`] is at work with it. It takes the frame's depth and movements, which are kept as for DLSS
 //! ([`super::generate::copied`]), and what the window shows without the interface; the interface it finds by comparing that with the window's buffer.
-//! Its latency library (XeLL) has to be at work beside it, and Reflex is not then: two that hold frames back would be in each other's way.
+//! Its latency library (XeLL) has to be at work beside it, or nothing is made. It goes by the numbers of the engine's ticks and waits before them,
+//! in the place of NVIDIA's driver ([`super::reflex`]); with `LARP_TICK_HOLD_ALONE=0` behind the presents, as Tequila's does, by numbers of our own.
 //!
 //! From LarpSandwich Native's `render/xess.rs`, which comes from Tequila's `crates/larp-gpu/src/xefg.rs`, a port of MrEikka's jaxe (GPL-3.0). When
 //! the latency library waits, and the time a frame took, are Tequila's.
 use std::ffi::{CStr, c_char, c_void};
 use std::ptr::{null, null_mut};
-use std::sync::OnceLock;
+use std::sync::{OnceLock, PoisonError, RwLock};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
@@ -223,6 +224,35 @@ unsafe extern "C" fn says(text: *const c_char, _: u32, _: *mut c_void) {
     }
 }
 
+/// The latency library's context that is at work, for the threads that have nothing to do with the window (0: none). A wait of its can take most of a
+/// frame: whoever takes the context away waits for that.
+static AT_WORK: RwLock<usize> = RwLock::new(0);
+
+fn with_latency(what: &str, frame: u64, does: impl FnOnce(&Api, Handle) -> i32) -> bool {
+    static SAID: AtomicU32 = AtomicU32::new(0);
+    let xell = AT_WORK.read().unwrap_or_else(PoisonError::into_inner);
+    // (Where there is none yet, nothing went wrong.)
+    let Some(api) = api().ok().filter(|_| *xell != 0) else { return true };
+    let code = does(api, *xell as Handle);
+    if code < 0 && SAID.fetch_add(1, Relaxed) < 8 {
+        tracing::info!("XeSS frame generation: its latency library does not take the {what} of frame {frame} ({code})");
+    }
+    code >= 0
+}
+
+/// Its wait before `frame`'s tick, the first it hears of that frame. Whether it was taken.
+pub(super) fn waits(frame: u64) -> bool {
+    // SAFETY: a live context.
+    with_latency("wait", frame, |api, xell| unsafe { (api.xell_sleep)(xell, frame as u32) })
+}
+
+/// One of `frame`'s markers; they have the driver's numbers.
+pub(super) fn marks(frame: u64, what: u32) -> bool {
+    let name = ["simulation's start", "simulation's end", "lists' start", "lists' end", "present's start", "present's end"].get(what as usize).unwrap_or(&"marker");
+    // SAFETY: a live context.
+    with_latency(name, frame, |api, xell| unsafe { (api.xell_mark)(xell, frame as u32, what) })
+}
+
 /// Its two contexts. They go when nobody has the swap chain or a buffer of it any more, and the card is through with every present.
 struct Contexts {
     api: &'static Api,
@@ -232,6 +262,12 @@ struct Contexts {
 
 impl Drop for Contexts {
     fn drop(&mut self) {
+        {
+            let mut at_work = AT_WORK.write().unwrap_or_else(PoisonError::into_inner);
+            if *at_work == self.xell as usize {
+                *at_work = 0;
+            }
+        }
         // SAFETY: live contexts, or none; the generator goes before the latency library it knows of.
         unsafe {
             if !self.fg.is_null() {
@@ -299,6 +335,8 @@ pub(super) struct Proxy {
     /// The number of the frame that is presented next, and the last the latency library was given to wait for.
     frame: u32,
     slept: Option<u32>,
+    /// That number is the one of the frame's tick, and [`super::reflex`] says all the rest of it to the latency library.
+    told: bool,
     on: bool,
     said: bool,
     failures: u32,
@@ -354,8 +392,13 @@ impl Proxy {
                 return Err("it has no buffers for the window".into());
             }
             let chain = IDXGISwapChain4::from_raw(chain).cast::<IDXGISwapChain3>().map_err(crate::d3d::err("its buffers for the window"))?;
-            tracing::info!("XeSS frame generation: {} presents, {many} between two frames ({most} at the most on this card)", api.version);
-            Ok((chain, Proxy { contexts, many, frame: 0, slept: None, on: false, said: false, failures: 0, took: Took::default(), made: 0 }))
+            let at_the_tick = super::reflex::intels_at_the_tick();
+            if at_the_tick {
+                *AT_WORK.write().unwrap_or_else(PoisonError::into_inner) = contexts.xell as usize;
+            }
+            let waits = if at_the_tick { "before each tick" } else { "behind each present" };
+            tracing::info!("XeSS frame generation: {} presents, {many} between two frames ({most} at the most on this card); its latency library waits {waits}", api.version);
+            Ok((chain, Proxy { contexts, many, frame: 0, slept: None, told: false, on: false, said: false, failures: 0, took: Took::default(), made: 0 }))
         }
     }
 
@@ -372,10 +415,21 @@ impl Proxy {
         }
     }
 
+    /// The frame that is presented next has its tick's number, or one of ours if none of those is known.
+    fn follows(&mut self) {
+        let told = super::reflex::intels_at_the_tick().then(super::reflex::fed_for_intel).flatten();
+        match told {
+            Some(number) => self.frame = number as u32,
+            None if self.told => self.frame = self.frame.wrapping_add(1),
+            None => {}
+        }
+        self.told = told.is_some();
+    }
+
     /// The latency library's wait, once for each frame, before anything else is said of it: right behind the present before it, so that what the
     /// engine sends from there on is late rather than old.
     fn sleep(&mut self) {
-        if self.slept.replace(self.frame) != Some(self.frame) {
+        if !self.told && self.slept.replace(self.frame) != Some(self.frame) {
             // SAFETY: a live context.
             unsafe { (self.contexts.api.xell_sleep)(self.contexts.xell, self.frame) };
             self.mark(TICK_BEGINS);
@@ -383,8 +437,10 @@ impl Proxy {
     }
 
     fn mark(&self, what: u32) {
-        // SAFETY: a live context.
-        unsafe { (self.contexts.api.xell_mark)(self.contexts.xell, self.frame, what) };
+        if !self.told {
+            // SAFETY: a live context.
+            unsafe { (self.contexts.api.xell_mark)(self.contexts.xell, self.frame, what) };
+        }
     }
 
     /// Records what it needs of the frame that is presented next. Without `of` that one is shown as it is.
@@ -393,6 +449,7 @@ impl Proxy {
     /// An open list of the queue the window's buffers belong to, whose state is anybody's afterwards; the textures lie at home, and live until it has
     /// run. `shown` is what the window shows without the interface, like its buffers in size and format.
     pub(super) unsafe fn frame(&mut self, list: &ID3D12GraphicsCommandList7, shown: &ID3D12Resource, size: [u32; 2], many: u32, of: Option<Frame>) {
+        self.follows();
         self.sleep();
         [TICK_ENDS, LISTS_BEGIN].into_iter().for_each(|what| self.mark(what));
         let Some(of) = of else { return self.enable(false) };
@@ -452,7 +509,9 @@ impl Proxy {
         let mut said = Presented::default();
         // SAFETY: a live context, and room for the answer.
         unsafe { (self.contexts.api.presented)(self.contexts.fg, &mut said) };
-        self.frame = self.frame.wrapping_add(1);
+        if !self.told {
+            self.frame = self.frame.wrapping_add(1);
+        }
         self.took.one(Instant::now());
         if self.on && said.result < 0 {
             self.trips(&format!("it generates nothing ({})", said.result));
@@ -462,7 +521,7 @@ impl Proxy {
                 tracing::info!("XeSS frame generation: it generates, {} pictures at a present", said.pictures);
             }
         }
-        // (The next frame's.)
+        // (The next frame's. With a tick's number that has waited before it began.)
         self.sleep();
         let generated = said.pictures.saturating_sub(1);
         self.made += u64::from(generated);

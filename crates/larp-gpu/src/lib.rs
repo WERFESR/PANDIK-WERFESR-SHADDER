@@ -81,6 +81,7 @@ mod copystat;
 /// The diagnostics build's counting allocator, for the binary to wrap its
 /// own in.
 pub use cardmem::fast_textures;
+pub use mips::textures_came;
 #[cfg(feature = "diagnostics")]
 pub use copystat::Counting;
 pub mod descriptor;
@@ -171,6 +172,14 @@ pub use host::{
 };
 pub use hostmem::title_wc_heap;
 pub use titleviews::title_memory_view;
+/// How much of the PC's memory is left, in bytes.
+pub fn memory_left() -> Option<u64> {
+    host::available_physical_ram()
+}
+/// How much of the screen's width is drawn while an upscaler makes the rest; nought: all of it, as far as anyone knows.
+pub fn drawn_part() -> f32 {
+    mip_bias::drawn()
+}
 /// For the runtime's changes of mapping (`larp-hle` xmem): `f`, a call
 /// that maps (`unmap` false) or takes away (true) a view of title memory,
 /// timed with our own memory-map calls in diagnostics builds.

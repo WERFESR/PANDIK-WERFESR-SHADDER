@@ -67,8 +67,18 @@ $script:Trophies = @(
 function Get-AchievementRecords([string]$Root) {
     $path = Join-Path $Root 'data\7952987A\basarimlar.txt'
     $by = @{}
-    if (-not (Test-Path -LiteralPath $path)) { return $by }
-    foreach ($line in [IO.File]::ReadAllLines($path)) {
+    $lines = @(if (Test-Path -LiteralPath $path) { [IO.File]::ReadAllLines($path) })
+    # Native sürümünün listesi (achievements.json): aynı numaralar, ikisinden ileride olan sayılır.
+    $native = Join-Path $Root 'data-native\7952987A\achievements.json'
+    if (Test-Path -LiteralPath $native) {
+        try {
+            foreach ($p in ([IO.File]::ReadAllText($native) | ConvertFrom-Json).entries.PSObject.Properties) {
+                # (Kaydın içinde zaten olanların zamanı yazılmaz.)
+                $lines += "$($p.Name)`t$($p.Value.percent)`t$(if ($p.Value.unlocked_at) { $p.Value.unlocked_at } else { 1 })"
+            }
+        } catch { }
+    }
+    foreach ($line in $lines) {
         $f = $line -split "`t"
         if ($f.Count -lt 3) { continue }
         $pct = 0; [void][int]::TryParse($f[1], [ref]$pct)
@@ -77,7 +87,7 @@ function Get-AchievementRecords([string]$Root) {
         if (-not $old) { $by[$f[0]] = [pscustomobject]@{ Id = $f[0]; Percent = $pct; Unlocked = $(if ($pct -ge 100) { $t } else { 0 }) } }
         else {
             if ($pct -gt $old.Percent) { $old.Percent = $pct }
-            if ($pct -ge 100 -and -not $old.Unlocked) { $old.Unlocked = $t }
+            if ($pct -ge 100 -and $old.Unlocked -le 1) { $old.Unlocked = $t }
         }
     }
     return $by

@@ -22,8 +22,16 @@
 //! Where the driver has them and generates nothing, `LARP_REFLEX_CPU_SLEEP` says whether it holds them while the processor is the limit
 //! ([`super::cpubound`]): `auto` (without it) not, `always`, `never` at any time.
 //!
-//! A frame no tick built (the loading screen) gets a number of its own. The driver is not loaded before the mode is on, and on a card that is not
-//! NVIDIA's nothing happens but one line in the log. From Darner's `reflex.rs` (GPL-3.0-or-later).
+//! **Without the driver** ([`ALONE`]). The hold needs nothing of it. So it has the ticks also where the driver has no say: with Intel's generated
+//! pictures, beside which its sleep and theirs were in each other's way, and with anybody's on a card that is not NVIDIA's. Before, nobody held
+//! them there: every frame waited in line behind others, and what the player did was seen that much later. Without generated pictures a card that is
+//! not NVIDIA's gets the hold where the player turned the setting on. `LARP_TICK_HOLD_ALONE=0`: as before.
+//!
+//! **Intel's latency library** ([`To::Intels`]), without which its generator makes nothing, takes the driver's place there: it has the ticks' numbers,
+//! hears of the same markers, and waits where the driver would, before the tick reads the pads, as Intel's guide has it. It waited behind the present
+//! before, on the thread that feeds the card, when the tick had long read them. What it leaves of a wait the hold makes up for.
+//!
+//! A frame no tick built (the loading screen) gets a number of its own. The driver is not loaded before the mode is on. From Darner's `reflex.rs` (GPL-3.0-or-later).
 use std::collections::VecDeque;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering::*};
@@ -103,12 +111,19 @@ const PAUSED: u8 = 16;
 /// It goes through Streamline, and that makes pictures between the engine's.
 const STREAMLINE: u8 = 32;
 const GENERATES: u8 = 64;
+/// The driver is told nothing, and holds nothing: we hold the ticks, or nobody. (Never with [`STREAMLINE`].) With [`GENERATES`] Intel's library makes
+/// the pictures, and its other one holds the ticks as well.
+const ALONE: u8 = 128;
 /// The driver has not been told anything yet.
 const NOTHING: u8 = u8::MAX;
 
 /// Looked for when the mode is first to be on.
 static API: OnceLock<Result<Api, String>> = OnceLock::new();
 static WANTED: AtomicU8 = AtomicU8::new(ON);
+/// The player said so, and not nobody.
+static SAID: AtomicBool = AtomicBool::new(false);
+/// There is no driver of NVIDIA's for this card.
+static NO_DRIVER: AtomicBool = AtomicBool::new(false);
 static GIVEN: AtomicU8 = AtomicU8::new(NOTHING);
 /// The shortest frame it was last told, in microseconds.
 static LEAST: AtomicU32 = AtomicU32::new(0);
@@ -197,9 +212,44 @@ fn pauses(sleeps: Sleeps, limited: bool, each: u32) -> bool {
 static LIMITED: AtomicBool = AtomicBool::new(false);
 
 // Tequila's larp-gpu/src/reflex.rs::effective: DLSS generation needs Reflex,
-// but the player's Off must still count when generation stops.
+// but the player's Off must still count when generation stops. (Intel's had its own latency library on whatever was said here: the hold is in its place.)
 fn effective(wanted: u8, intel: bool, dlss: bool) -> u8 {
-    if intel { OFF } else if dlss && wanted == OFF { ON } else { wanted }
+    if wanted != OFF {
+        wanted
+    } else if intel || dlss {
+        ON
+    } else {
+        OFF
+    }
+}
+
+/// Whether the hold may do without the driver.
+pub(super) fn alone_too() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| shared_by(&std::env::var("LARP_TICK_HOLD_ALONE").unwrap_or_default()) != Some(false))
+}
+
+/// Whether the ticks are ours alone to hold, the driver being kept out (`intel`: that makes the pictures) or not there: `Some` with whether they are
+/// held. `each`: pictures to a frame; `said`: the player turned the setting on.
+fn without_driver(intel: bool, no_driver: bool, each: u32, said: bool, holder: Holder, refresh: bool, given_up: bool) -> Option<bool> {
+    let ours = intel || no_driver && (each > 0 || said);
+    ours.then(|| !matches!(holder, Holder::Driver | Holder::Nobody) && !refresh && !given_up)
+}
+
+/// `LARP_REFLEX_WITH_XEFG=1`: the driver's sleep and Intel's, both, as if neither knew of the other.
+fn both() -> bool {
+    static BOTH: OnceLock<bool> = OnceLock::new();
+    *BOTH.get_or_init(|| std::env::var("LARP_REFLEX_WITH_XEFG").is_ok_and(|v| v.trim() == "1"))
+}
+
+/// Whether the latency library that comes with Intel's pictures waits before the ticks and goes by their numbers, and not behind the presents.
+pub(super) fn intels_at_the_tick() -> bool {
+    alone_too() && !both()
+}
+
+/// Nobody but the hold has a say in when a tick begins.
+pub(super) fn alone() -> bool {
+    ACTIVE.load(Relaxed) && GIVEN.load(Relaxed) & ALONE != 0
 }
 
 /// `LARP_SL_REFLEX_LIMIT`: what the driver is to hold the frames to, whatever is generated between them.
@@ -260,9 +310,11 @@ fn least_of((shared, limit): (Option<bool>, Limit), frame: u32, each: u32, dlss:
 
 /// What the driver should have been told: the mode, and the shortest frame.
 fn meant() -> (u8, u32) {
-    // (Intel's generated pictures come with a latency library of their own. `LARP_REFLEX_WITH_XEFG=1`: both.)
-    static BOTH: OnceLock<bool> = OnceLock::new();
-    let intel = super::generate::by_intel() && !*BOTH.get_or_init(|| std::env::var("LARP_REFLEX_WITH_XEFG").is_ok_and(|v| v.trim() == "1"));
+    // (Intel's generated pictures come with a latency library of their own.)
+    let intel = super::generate::by_intel() && !both();
+    if intel && !alone_too() {
+        return (OFF | if LIFT.load(Relaxed) { LIFTED } else { 0 }, 0);
+    }
     let asked = super::generate::asked();
     let each = super::generate::wanted_by(asked).unwrap_or(0);
     let dlss = each > 0 && asked.1 == super::generate::Generator::Dlss;
@@ -270,6 +322,11 @@ fn meant() -> (u8, u32) {
     let least = least(mode != OFF, each, dlss);
     let streamline = super::streamline::active();
     let refresh = each == 0 && super::refresh::holds();
+    let no_driver = NO_DRIVER.load(Relaxed) && !streamline && alone_too();
+    if mode != OFF && let Some(held) = without_driver(intel, no_driver, each, SAID.load(Relaxed), holder(), refresh, super::tickhold::given_up()) {
+        let intels = if intel { GENERATES } else { 0 };
+        return (mode | ALONE | intels | if held { OWN } else { PAUSED } | if LIFT.load(Relaxed) { LIFTED } else { 0 }, 0);
+    }
     let who = if mode == OFF {
         0
     } else if least == 0 && own_hold(holder(), each, super::tickhold::useful(), refresh, super::tickhold::given_up(), streamline && dlss) {
@@ -290,6 +347,7 @@ fn meant() -> (u8, u32) {
 /// What the setting says: 0 off, 1 on, 2 on with the card at its highest clock; none: on. Any thread, any time: the engine's next thread that comes by
 /// tells the driver.
 pub(crate) fn set(value: Option<f64>) {
+    SAID.store(value.is_some(), Relaxed);
     WANTED.store(mode(value), Relaxed);
 }
 
@@ -312,6 +370,10 @@ fn mode(value: Option<f64>) -> u8 {
 enum To {
     Driver(&'static Api),
     Streamline,
+    /// The latency library beside Intel's generator.
+    Intels,
+    /// The hold alone.
+    Nobody,
 }
 
 /// The same, once what is meant was given. None: the mode is off, or not there.
@@ -326,6 +388,7 @@ fn api() -> Option<To> {
 fn told() -> Option<To> {
     match ACTIVE.load(Relaxed) {
         false => None,
+        true if GIVEN.load(Relaxed) & ALONE != 0 => Some(if GIVEN.load(Relaxed) & GENERATES != 0 { To::Intels } else { To::Nobody }),
         true if GIVEN.load(Relaxed) & STREAMLINE != 0 => Some(To::Streamline),
         true => API.get()?.as_ref().ok().map(To::Driver),
     }
@@ -361,7 +424,13 @@ fn give(wanted: u8, least: u32) {
     let on = wanted & (ON | BOOST) != OFF;
     let (own, lifted, paused) = (wanted & OWN != 0, wanted & LIFTED != 0, wanted & PAUSED != 0);
     let boost = wanted & BOOST != 0;
-    let taken = if wanted & STREAMLINE != 0 {
+    let taken = if wanted & ALONE != 0 {
+        // (Where there is a driver, its mode is off and the clocks are as they are to be: that it hears.)
+        if !NO_DRIVER.load(Relaxed) && let Ok(api) = API.get_or_init(load) {
+            let _ = tell(api, false, boost || lifted, 0).inspect_err(|answer| tracing::warn!("Reflex: the driver refuses to leave the ticks to us: {answer}"));
+        }
+        true
+    } else if wanted & STREAMLINE != 0 {
         let (mode, behind) = through_streamline(wanted);
         let taken = super::streamline::reflex_mode_with_limit(mode, least, wanted & GENERATES != 0);
         if taken && behind && let Ok(api) = API.get_or_init(load) {
@@ -377,7 +446,8 @@ fn give(wanted: u8, least: u32) {
         match if on || lifted { Some(API.get_or_init(load)) } else { API.get() } {
             None => false,
             Some(Err(why)) => {
-                if on {
+                // (The next who comes by leaves the ticks to us, if that is wanted.)
+                if on && !NO_DRIVER.swap(true, Relaxed) {
                     tracing::info!("Reflex: not there: {why}");
                 }
                 false
@@ -388,6 +458,9 @@ fn give(wanted: u8, least: u32) {
     if taken {
         let holds = match (on, own, paused) {
             (false, ..) => "",
+            _ if wanted & ALONE != 0 && wanted & GENERATES != 0 => if own { "; Intel's latency library and we hold the ticks" } else { "; Intel's latency library holds the ticks" },
+            (_, true, _) if wanted & ALONE != 0 => "; we hold the ticks, without the driver",
+            (.., true) if wanted & ALONE != 0 => "; nobody holds the ticks",
             (_, true, _) => "; we hold the ticks",
             (.., true) => "; nobody holds the ticks, the processor is the limit (LARP_REFLEX_CPU_SLEEP)",
             _ if holder() == Holder::Nobody => "; nobody holds the ticks (LARP_SL_REFLEX_SLEEP)",
@@ -395,6 +468,7 @@ fn give(wanted: u8, least: u32) {
         };
         let through = match wanted & (STREAMLINE | GENERATES) {
             0 => "",
+            _ if wanted & ALONE != 0 => ", for the pictures Intel's library makes",
             STREAMLINE => ", through Streamline",
             _ => ", through Streamline, for the pictures it makes",
         };
@@ -520,6 +594,8 @@ fn mark(to: To, frame: u64, kind: Kind) {
         }
         // (Its markers have the driver's numbers.)
         To::Streamline => super::streamline::marker(kind as u32, frame),
+        To::Intels => super::xefg::marks(frame, kind as u32),
+        To::Nobody => true,
     };
     COUNTS[5].fetch_add((!taken).into(), Relaxed);
 }
@@ -531,12 +607,15 @@ fn tick_begins() {
     // (Before the sleep: Streamline's is that of the frame the tick makes.)
     let frame = number();
     let mut slept = 0;
-    if !own && given & PAUSED == 0 && holder() != Holder::Nobody {
+    // (Intel's has to be asked before every frame, whoever holds the tick after it.)
+    if matches!(to, To::Intels) || !own && given & PAUSED == 0 && holder() != Holder::Nobody {
         let began = Instant::now();
         let taken = match to {
             // SAFETY: the renderer's device.
             To::Driver(api) => unsafe { (api.sleep)(api.device as *mut c_void) == 0 },
             To::Streamline => super::streamline::reflex_sleep(frame),
+            To::Intels => super::xefg::waits(frame),
+            To::Nobody => true,
         };
         slept = began.elapsed().as_micros() as u64;
         COUNTS[0].fetch_add(1, Relaxed);
@@ -581,9 +660,35 @@ pub(super) fn frame_built() {
 /// The thread that feeds the card begins a frame.
 pub(super) fn submit_begin() {
     let Some(to) = api() else { return };
-    let frame = submitting().begin();
+    let (frame, ticked) = {
+        let mut submitting = submitting();
+        let frame = submitting.begin();
+        (frame, submitting.current.is_some_and(|c| c.1))
+    };
     FRAME.store(frame, Relaxed);
+    if !ticked {
+        unknown(to, frame);
+    }
     mark(to, frame, Kind::SubmitStart);
+}
+
+/// A frame no tick made: Intel's library wants to be asked before it hears anything else of a frame, and to know its simulation.
+fn unknown(to: To, frame: u64) {
+    if matches!(to, To::Intels) {
+        let taken = super::xefg::waits(frame);
+        COUNTS[5].fetch_add((!taken).into(), Relaxed);
+        [Kind::SimulationStart, Kind::SimulationEnd].into_iter().for_each(|kind| mark(to, frame, kind));
+    }
+}
+
+/// The number of the frame the card is being fed with, if Intel's library goes by it: the same one its present has.
+pub(super) fn fed_for_intel() -> Option<u64> {
+    let known = || submitting().current.map(|c| c.0);
+    matches!(api()?, To::Intels).then(|| known().or_else(|| {
+        // (Nobody said that it begins.)
+        submit_begin();
+        known()
+    }))?
 }
 
 /// Right before the window's present: the frame's number for [`present_end`] (0: the mode is off).
@@ -736,13 +841,35 @@ pub(super) mod tests {
         submit_begin();
     }
 
+    /// One that builds none.
+    pub(crate) fn an_empty_tick() {
+        tick_begins();
+        tick_ends();
+    }
+
     #[test]
     fn dlss_generation_promotes_only_off_and_only_while_needed() {
         for wanted in [OFF, ON, BOOST] {
             assert_eq!(effective(wanted, false, true), if wanted == OFF { ON } else { wanted });
             assert_eq!(effective(wanted, false, false), wanted);
-            assert_eq!(effective(wanted, true, true), OFF);
+            // (Intel's need their latency library, whatever was said.)
+            assert_eq!(effective(wanted, true, false), if wanted == OFF { ON } else { wanted });
         }
+    }
+
+    #[test]
+    fn without_the_driver_the_ticks_are_the_holds_or_nobodys() {
+        let of = |intel, no_driver, each, said| without_driver(intel, no_driver, each, said, Holder::Auto, false, false);
+        // Intel's pictures on any card; anybody's on one that is not NVIDIA's; none there, if the player asked for the mode.
+        assert_eq!([of(true, false, 1, false), of(true, true, 3, false), of(false, true, 1, false), of(false, true, 0, true)], [Some(true); 4]);
+        // The driver's as ever; and a card without one where nobody asked for anything.
+        assert_eq!([of(false, false, 1, true), of(false, false, 0, true), of(false, true, 0, false)], [None; 3]);
+        // It gave up, the screen's refresh holds the presents, or the environment says so: nobody holds them, and no driver is asked.
+        let held = |holder, refresh, given_up| without_driver(true, false, 1, false, holder, refresh, given_up);
+        assert_eq!([held(Holder::Auto, false, true), held(Holder::Auto, true, false), held(Holder::Nobody, false, false), held(Holder::Driver, false, false)], [Some(false); 4]);
+        assert_eq!(held(Holder::Hold, false, false), Some(true));
+        // It never stands for "nothing told yet".
+        assert_ne!(ON | BOOST | OWN | LIFTED | PAUSED | ALONE | GENERATES, NOTHING);
     }
 
     #[test]

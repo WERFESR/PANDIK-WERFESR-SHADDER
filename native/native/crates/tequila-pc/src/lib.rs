@@ -25,6 +25,7 @@ mod impulse;
 pub mod mods;
 pub mod panels;
 pub mod player;
+mod presence;
 pub mod render;
 pub mod rows;
 pub mod scale;

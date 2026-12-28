@@ -80,6 +80,14 @@ function Read-NativeSetting([string]$Key) {
     return ''
 }
 
+# Port'un ayar dosyasından (options.ini) bir değer; yoksa boş.
+function Read-PortOption([string]$Key) {
+    $p = Join-Path $script:NtRoot 'options.ini'
+    if (-not (Test-Path -LiteralPath $p)) { return '' }
+    foreach ($l in [IO.File]::ReadAllLines($p)) { if ($l -match ('^\s*' + [regex]::Escape($Key) + '\s*=\s*([^;#]*?)\s*([;#].*)?$')) { return $Matches[1] } }
+    return ''
+}
+
 # İşlemci profili -> (iş parçacığı, eşzamansız hesaplama)
 function Get-NativeCpu($Opt, $Cpu = $null) {
     $own = @([string]$Opt['subrenderWorkers'], ([string]$Opt['asyncCompute'] -eq '1'))
@@ -105,8 +113,45 @@ function Get-NativeShared([string]$Relative) {
     return $own
 }
 
+# Türkçe yama (winmm.dll): motor onu tequila.exe'nin yanında arar, asıl kopya Port'un klasöründedir (açıkken winmm.dll, kapalıyken
+# winmm.dll.kapali). Açıksa kopyası yanına konur, kapalıysa bizim koyduğumuz kalkar; kullanıcının kendi koyduğu dosyaya dokunulmaz.
+# Dönen: 'acik', 'kapali', 'yok' (Port'ta yama kurulu değil), 'baska' (orada başka bir winmm.dll var).
+function Set-NativeTurkish([bool]$On) {
+    $to = Join-Path $script:NtBin 'winmm.dll'; $mark = Join-Path $script:NtBin 'tr-yama.txt'
+    $hash = { param($p) (Get-FileHash -Algorithm SHA256 -LiteralPath $p).Hash }
+    $there = Test-Path -LiteralPath $to
+    if ($there) {
+        $ours = (Test-Path -LiteralPath $mark) -and ([IO.File]::ReadAllText($mark).Trim() -eq (& $hash $to))
+        if (-not $ours) { return 'baska' }
+    }
+    if (-not $On) {
+        if ($there) { Remove-Item -LiteralPath $to -Force }
+        Remove-Item -LiteralPath $mark -Force -ErrorAction SilentlyContinue
+        return 'kapali'
+    }
+    $from = @('winmm.dll', 'winmm.dll.kapali') | ForEach-Object { Join-Path $script:NtRoot "bin\$_" } | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+    if (-not $from) {
+        if ($there) { return 'acik' }
+        return 'yok'
+    }
+    if (-not $there -or (& $hash $from) -ne (& $hash $to)) {
+        [IO.File]::WriteAllText($mark, (& $hash $from))
+        Copy-Item -LiteralPath $from -Destination $to -Force
+    }
+    return 'acik'
+}
+
+# Port'un tuttuğu başarımlar (basarimlar.txt): motor kendi listesi yokken yanındaki achievements.txt'den başlar.
+function Import-PortAchievements {
+    $from = Join-Path $script:NtRoot 'data\7952987A\basarimlar.txt'; $dir = Join-Path $script:NtData '7952987A'
+    if (-not (Test-Path -LiteralPath $from) -or (Test-Path -LiteralPath (Join-Path $dir 'achievements.json'))) { return $false }
+    [void](New-Item -ItemType Directory -Force $dir)
+    Copy-Item -LiteralPath $from -Destination (Join-Path $dir 'achievements.txt') -Force
+    return $true
+}
+
 # Oyunu başlatan sürece verilecek ortam.
-function Get-NativeEnvironment($Opt, [string]$GameDir, $Cpu = $null) {
+function Get-NativeEnvironment($Opt, [string]$GameDir, $Cpu = $null, $Cards = $null) {
     $e = [ordered]@{
         LARP_ENGINE = 'native'; LARP_LOG = 'info'; NO_COLOR = '1'; LARP_RT = 'hardware'
         LARP_GAME_DIR = $GameDir; LARP_CACHE_DIR = (Get-NativeCacheDir $Opt); LARP_DATA_DIR = $script:NtData
@@ -125,9 +170,19 @@ function Get-NativeEnvironment($Opt, [string]$GameDir, $Cpu = $null) {
         if ($rule) { foreach ($p in $rule.PSObject.Properties) { $e[$p.Name] = ([string]$p.Value).Replace('{0}', $v) } }
     }
     if ([string]$Opt['skipIntro'] -eq '1' -and (Read-NativeSetting 'skip_intro') -ne 'all') { $e['LARP_SKIP_INTRO'] = 'on' }
+    # Motor çözünürlüğü settings.ini'den okumaz, açılışta bu değişkenle ister; yoksa oyun hep 3840x2160 açılır.
+    if ((Read-NativeSetting 'resolution') -match '^\d{3,5}x\d{3,5}$') { $e['LARP_RESOLUTION'] = $Matches[0] }
     $owned = @(); if ([string]$Opt['ultimateEdition'] -eq '1') { $owned += '9PN4LLBR8RCH' }; if ([string]$Opt['viceCityPack'] -eq '1') { $owned += '9PLVSSH8849X' }
     if ($owned.Count) { $e['LARP_OWNED'] = $owned -join ',' }
     $cpu2 = Get-NativeCpu $Opt $Cpu
+    # Discord'un uygulama numarası Port'un ayarında zaten varsa oradan (sayı 19 rakamdan uzun da olabilir).
+    if ([string]$Opt['discord'] -eq '1' -and -not [string]$Opt['discordAppId']) {
+        $id = Read-PortOption 'discord_app_id'
+        if ($id -match '^\d{15,21}$') { $e['LARP_DISCORD_APP_ID'] = $id } else { $e.Remove('LARP_DISCORD') }
+    }
+    # DLSS 5'in dosyası Port'un klasöründeyse motor onu orada bulur (F10 > Grafik'ten açılınca; tanımadığı dosyayı kendisi reddeder).
+    $nr = Get-NativeShared 'dlss-nr-compat\nvngx_dlssnr.dll'
+    if (Test-Path -LiteralPath $nr) { $e['LARP_DLSSNR_PATH'] = (Split-Path -Parent $nr) }
     $e['LARP_SUBRENDER_WORKERS'] = $(if ($cpu2[0] -eq '0') { 'auto' } else { $cpu2[0] })
     if (-not $cpu2[1]) { $e['LARP_ASYNC_COMPUTE'] = '0' }
     if ([string]$Opt['dlssInt8'] -ne 'off') { $e['LARP_DLSS_INT8'] = [string]$Opt['dlssInt8']; $e['LARP_DLSS_INT8_DIR'] = Split-Path -Parent (Get-NativeShared 'dlss-int8\dlssg_sm86.dll') }
@@ -140,6 +195,11 @@ function Get-NativeEnvironment($Opt, [string]$GameDir, $Cpu = $null) {
     elseif ($hasSl -and [string]$Opt['useMfgUnlocker'] -eq '1') {
         $m = [string]$Opt['mfgUnlocker']; if (-not $m) { $m = Get-NativeShared 'mfg\MFGUnlocker.dll' }
         if (Test-Path -LiteralPath $m) { $e['LARP_MFG_UNLOCKER'] = $m }
+    }
+    elseif ($hasSl -and [string]$Opt['dlssInt8'] -ne 'off') {
+        # Motor, MFG Unlocker yokken INT8 paketine kare ürettirmez; bu işaret ürettirir. RTX 40 ve 50 kendi üretir.
+        if ($null -eq $Cards) { $Cards = @(Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue | ForEach-Object { [string]$_.Name }) }
+        if (@($Cards) -match 'RTX [23]0\d0' -and -not (@($Cards) -match 'RTX [45]0\d0')) { $e['LARP_DLSS_INT8_FG'] = '1' }
     }
     return $e
 }
@@ -158,6 +218,7 @@ function Get-NativeMissing {
 }
 
 # ---- Süreçler --------------------------------------------------------------------------------------------------
+# (Oyunun kendisi açıksa numarası $script:NtGamePid'dedir.)
 # 'game': oyunun kendisi; 'shaders': launcher'ın shader işi; 'behind': son oyundan kalan arka plan derlemesi; '': hiçbiri.
 function Get-NativeRunning {
     $was = ''
@@ -167,6 +228,7 @@ function Get-NativeRunning {
             # Derleyen yardımcı da oyunun programıdır; onu hazırlayan süreç başlatır ve penceresi olmaz.
             $up = Get-CimInstance Win32_Process -Filter "ProcessId=$($p.ParentProcessId)" -ErrorAction SilentlyContinue
             if ($up -and [string]$up.CommandLine -match '(?i)tequila\.exe"?\s+(native-|shaders)') { $was = $(if ($Matches[1] -eq 'shaders') { 'shaders' } else { 'behind' }); continue }
+            $script:NtGamePid = [int]$p.ProcessId
             return 'game'
         }
     } catch { }
@@ -193,6 +255,64 @@ function Stop-NativeWork {
     [IO.File]::WriteAllText((Join-Path $script:NtFolder 'preparing.stop'), '')
     for ($i = 0; $i -lt 60 -and (Get-NativeRunning) -in 'shaders', 'behind'; $i++) { Start-Sleep -Milliseconds 500 }
     return $true
+}
+
+# ---- Oynanan oturumlar (logs\native\oturumlar.csv) ---------------------------------------------------------------
+# Motorun günlüğünden bir oturum: ne zaman, kaç dakika, oyun içindeki FPS'ler ve uzun kareler. Menü ve yükleme (kare başına 1500'den az
+# çizim) sayılmaz. Oyun hiç açılmadıysa $null.
+function Read-NativeSession([string]$Log) {
+    if (-not (Test-Path -LiteralPath $Log)) { return $null }
+    $inv = [Globalization.CultureInfo]::InvariantCulture
+    $first = ''; $last = ''; $size = ''; $fps = New-Object 'Collections.Generic.List[double]'; $over = 0; $longest = 0.0; $played = $false
+    $fs = New-Object IO.FileStream $Log, 'Open', 'Read', 'ReadWrite, Delete'
+    try {
+        $r = New-Object IO.StreamReader $fs, ([Text.Encoding]::UTF8)
+        while ($null -ne ($l = $r.ReadLine())) {
+            if ($l.Length -lt 20 -or $l[10] -ne 'T') { continue }
+            if (-not $first) { $first = $l.Substring(0, 19) }
+            $last = $l.Substring(0, 19)
+            if ($l.Contains(' draws/frame') -and $l -match 'larp_gpu::host: ([\d.]+) fps, [\d.]+ ms/frame, (\d+) draws/frame') {
+                $played = [int]$Matches[2] -ge 1500
+                if ($played) { $fps.Add([double]::Parse($Matches[1], $inv)) }
+            } elseif ($played -and $l.Contains('long frame') -and $l -match 'long frame \d+: ([\d.]+) ms') {
+                $ms = [double]::Parse($Matches[1], $inv)
+                if ($ms -ge 500) { $over++ }
+                if ($ms -gt $longest) { $longest = $ms }
+            }
+        }
+    } finally { $fs.Dispose() }
+    if (-not $fps.Count) { return $null }
+    $a = $fps.ToArray(); [array]::Sort($a)
+    $at = { param($p) $a[[int][math]::Floor($p * ($a.Count - 1))].ToString('0.#', $inv) }
+    $begin = [datetime]::ParseExact($first, 'yyyy-MM-ddTHH:mm:ss', $inv); $end = [datetime]::ParseExact($last, 'yyyy-MM-ddTHH:mm:ss', $inv)
+    return [pscustomobject][ordered]@{ start = $first + 'Z'; end = $last + 'Z'; minutes = ($end - $begin).TotalMinutes.ToString('0.#', $inv)
+        resolution = (Read-NativeSetting 'resolution'); upscaler = (Read-NativeSetting 'upscaler'); mode = (Read-NativeSetting 'upscaler_mode'); frame_generation = (Read-NativeSetting 'frame_generation')
+        samples = [string]$a.Count; fps_p10 = (& $at 0.1); fps_p50 = (& $at 0.5); fps_p90 = (& $at 0.9); long_500ms = [string]$over; longest_ms = $longest.ToString('0', $inv) }
+}
+
+# Son oturumu dosyaya ekler (aynı oturum iki kez yazılmaz).
+function Add-NativeSession {
+    $s = Read-NativeSession (Join-Path $script:NtLogs 'tequila-native.log')
+    if (-not $s) { return $null }
+    $csv = Join-Path $script:NtLogs 'oturumlar.csv'
+    if (@(Read-NativeSessions | Where-Object { $_.start -eq $s.start }).Count) { return $null }
+    $s | Export-Csv -LiteralPath $csv -Append -NoTypeInformation -Encoding UTF8
+    return $s
+}
+function Read-NativeSessions {
+    $csv = Join-Path $script:NtLogs 'oturumlar.csv'
+    if (-not (Test-Path -LiteralPath $csv)) { return @() }
+    try { return @(Import-Csv -LiteralPath $csv -Encoding UTF8) } catch { return @() }
+}
+# Oyna sayfasındaki satır.
+function Get-NativePlayText($Sessions) {
+    $all = @($Sessions | Where-Object { $_ }); if (-not $all.Count) { return '' }
+    $inv = [Globalization.CultureInfo]::InvariantCulture
+    $min = 0.0; foreach ($s in $all) { $min += [double]::Parse([string]$s.minutes, $inv) }
+    $l = $all[$all.Count - 1]
+    $when = [datetime]::ParseExact([string]$l.start, 'yyyy-MM-ddTHH:mm:ssZ', $inv, 'AssumeUniversal')
+    $t = 'Toplam {0}, {1} oturum. Son oturum {2}: {3} dakika, ortalama {4} FPS' -f $(if ($min -ge 60) { '{0} saat {1} dakika' -f [math]::Floor($min / 60), [math]::Floor($min % 60) } else { '{0} dakika' -f [math]::Round($min) }), $all.Count, $when.ToString('d MMMM HH:mm', [Globalization.CultureInfo]'tr-TR'), [math]::Round([double]::Parse([string]$l.minutes, $inv)), ([string]$l.fps_p50).Replace('.', ',')
+    return $t + $(if ([int]$l.long_500ms) { ", yarım saniyeyi geçen $($l.long_500ms) takılma." } else { ', yarım saniyeyi geçen takılma yok.' })
 }
 
 # ---- Oyun kayıtları: Port ile ortak ------------------------------------------------------------------------------

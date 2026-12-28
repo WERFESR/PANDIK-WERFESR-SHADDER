@@ -29,6 +29,20 @@ Oyun dosyalarını kullanıcının kendisinin sağladığı bir Xbox Series uyum
 - **Logları analiz et ve ayarla:** son oyunun logundan takılma ve FPS düşüşünün sebebini bulur, çözecek ayarı tek tek sorar ve onaylanırsa uygular. PC kurulumu sayfası disk, RAM, sürücü ve eklenti sorunlarını da gösterir.
 - **Discord:** isteğe bağlı "GTA VI oynuyor" durumu; altında oyundan okunan bilgi (karakter, araç, hız, aranma, saat).
 
+**v3.1'de neler var**
+- **Geç netleşen dokular ve sonradan beliren parçalar (iki sürümde de, ayrı ayrı açılan dört ayar):** sebepleri oyunun kendi yükleme kurallarında bulundu.
+  - *Dokuları elde tut:* oyun, yarım saniye görünmeyen dokuyu yer olsa da atıyordu; yer varken 15 saniye tutulur.
+  - *Dokuları ekrandaki boyuta göre yükle:* DLSS, FSR ve XeSS ile dokular küçük çizilen görüntüye göre yükleniyordu.
+  - *Hızlı sürerken de netleştir:* oyun 100 km/sa üstünde küçük şeylerin dokusunu netleştirmiyor.
+  - *Sahnedeki şeyler geç gelmesin:* ağaçları, araba parçalarını ve binaları sahneye koyan iş parçacığı geç kaldıkça öne alınır.
+- **Zemin (Native'de kendiliğinden, Port'ta "Dokular daha çabuk netleşsin" ile):** oyun zemini kendi önbelleğine bir kez çiziyor ve dokular sonradan gelince yenilemiyordu; artık yeniden çizilir.
+- **RAM dolunca (Native):** ekran kartı sürücüsünün bellekte duran shader dosyaları, doku ayarlarından biri açıkken oyun sırasında da geri verilir.
+- **Kare üretimi gecikmesi:** XeSS ile oyun artık tuşları okumadan önce bekletilir (iki sürümde de). Native'de Frame Warp her gösterilen kareyi son kamera yönüne çevirir (deneysel, kapalı gelir).
+- **Native'de seçilen çözünürlük uygulanıyor:** v3.0'da launcher'daki çözünürlük motora gitmiyordu, çıkış hep 4K'ydı. DLSS INT8 de MFG Unlocker olmadan kare üretir.
+- **Native'e Port'tan geçenler:** oyun dosyalarını doğrudan okuma, RAM koruması, ekran kartı belleği ayırma, Discord, Türkçe yama, başarımlar, oturum geçmişi, ayrıntılı günlükler; F4'te 31 yeni seçenek, 645 yer, karakterler ve oyunun kendi hileleri.
+- **Çökme korumaları:** oyunun kesin kapandığı on yer daha korunur (iki sürümde de açık).
+- **F4:** uçma, ileri ışınlanma ve patlatma artık baktığın yöne gider (Port'ta hep kuzeye gidiyordu).
+
 **v3.0'da neler var**
 - **PC (Native) sürümü:** `PANDIK Launcher Native.bat`. Kendi PC programını ve shader paketini sizin oyun dosyalarınızdan, sizin bilgisayarınızda yapar (yaklaşık 5 GB). Ayarları ve shader'ları Port'tan ayrı, oyun kayıtları ortak ve yedekli.
 - **Cam tasarımlı menüler:** F4, F9 ve F10 iki sürümde de aynı görünür; Türkçe ve İngilizce, fareyle kullanılır.
@@ -153,6 +167,13 @@ GPL-3.0-or-later ([LICENSE](LICENSE)).
 - **One glass look for both (v3.0):** F4 trainer, F9 figures and F10 settings drawn by the same code in both engines, Turkish and English, with mouse, keyboard and pad.
 - **Graphics levels (v3.0):** five levels and the player's own, in F10 and in both launchers. A level is asked for before it is taken: how many settings change, and whether the card has the memory it needs.
 - **Shaders made ready from the launcher (v3.0):** `shaders --prepare` in both engines makes what is missing without starting the game, with progress and time left.
+- **Late textures and pop-in (v3.1, both engines, four opt-in switches):** the causes are in the title's own streaming rules. It drops a texture half a second after it was last in view, room or not (`texture_keep`: 15 s while the pool, the card and the RAM have room); it picks texture detail for the drawn picture and not for the upscaled one (`finer_textures`); above 100 km/h it stops refining small things (`drive_textures`); and the thread that puts trees, car parts and buildings into the world runs at the lowest rank and starves on six cores (`world_loader`).
+- **Ground drawn again (v3.1; built in natively, with `fast_textures` in the port):** the title renders the ground into its own tile cache once and does not repeat it when finer textures arrive. Tiles are drawn again then, and the cache is larger.
+- **Memory given back in play (v3.1, native, with one of the texture switches):** the driver's mapped shader files leave the working set when less than 2 GiB has been free for 20 s. Before, they left only after a minute without driver compile work, which does not come while playing.
+- **Frame generation latency (v3.1):** with XeSS the wait now sits before the game tick reads the pads, not behind the present. Natively the tick is held without NVIDIA's driver too, DLSS generation falls back to FSR where it cannot run, and Frame Warp (experimental, off) turns every shown picture to the newest view.
+- **Native launcher fixes (v3.1):** the chosen output resolution reaches the engine (v3.0 always put out 4K), and DLSS INT8 generates frames without the MFG Unlocker.
+- **More of the port in the native version (v3.1):** direct file reads, a working set floor, a card memory reservation, Discord, the Turkish patch, achievements, play sessions, detailed logs, and in F4 31 more rows, 645 places, player models and the title's own cheats.
+- **Title guards (v3.1, on):** ten more places where the title's code ends the game, each checked byte by byte before it is patched.
 - **Finer textures sooner (v3.0; `fast_textures` in the port, opt-in; built in natively):** the title asks for 5 finer texture levels a frame, a number made for 30 frames a second. The cap now follows the frame time and the card's free memory (up to four times the console's pace, the title's own when memory is short). In the port real-time reads also keep the title's order, two below-normal readers help while reads pile up, and uploads past 48 MB a frame wait for the next one, whole textures at a time.
 - **The distance objects appear at (v3.0):** the port's title writes 1 over its world detail scale, so `lod_scale` and `draw_scale` moved nothing but grass. It is held now, once a frame.
 - **Native fixes (v3.0):** each change of the ray-tracing quality lost 250 to 700 MB of address space and a few in a row ended the game; the memory page the two native programs share had two layouts, so every start looked at all pipelines again (15 to 20 s here).
@@ -198,7 +219,8 @@ GPL-3.0-or-later ([LICENSE](LICENSE)).
 | Playable on foot and driving, keyboard/mouse and controller | ✅ |
 | Shader pipelines | ✅ First start compiles about 60,000 pipelines (20-30 min), later starts load them from the cache |
 | PC (Native) version | ✅ Played on an RTX 3060, see below. Not tried on AMD or Intel cards, nor on 8 GB cards |
-| v3.0's texture, distance and ray-tracing changes | 🟡 Covered by unit tests, not yet played |
+| Texture and pop-in switches (v3.1) | 🟡 One 14 min drive on the native version, see below. Not yet played in the port |
+| Frame Warp for every shown picture (v3.1) | 🟡 Experimental, off by default: a GPU hang was seen once with it at 4K and full card memory, cause not found |
 | Built-in DLSS 5 (neural rendering) | ✅ Evaluated in game on RTX 3060 (openNR route) |
 | XeSS frame generation 3x | ✅ |
 | Long session stability | ✅ 4 h 10 min in the open world without a crash (one session, RTX 3060) |
@@ -206,6 +228,17 @@ GPL-3.0-or-later ([LICENSE](LICENSE)).
 | Full story completion | ✅ Finished, as reported by the maintainer. The build it was finished on is not noted yet |
 
 ### Playtest and measurements
+
+Drive of 2026-12-28, the PC (Native) version with v3.1's texture switches on (RTX 3060 12 GB, Ryzen 5 5500, 16 GB RAM, a browser and Discord open):
+
+| | |
+|---|---|
+| Settings | 1488x832 render, 2560x1440 output, DLSS Balanced, 2x DLSS frame generation, Series X profile |
+| Length | About 14 min: teleports, a little city, motorway at speed. One round, no crash |
+| Motorway, 2.6 min | 18.5 fps rendered on average, 15.3 lowest; 36 to 42 fps shown with generated frames |
+| Longest wait for a file | 43 to 112 ms for most log lines, 610 ms once entering a town. 1,771 ms in the session before, on another route and without the switches |
+| Known problem | In the first six minutes free RAM was 200 to 800 MB and the switches held back; 43 of the 56 hitches over 150 ms fell there |
+| Build | v3.1 without the change that gives memory back in play. That change answers the known problem and is covered by unit tests only |
 
 Playtest of 2026-12-27, the PC (Native) version (RTX 3060 12 GB, Ryzen 5 5500, 16 GB RAM):
 

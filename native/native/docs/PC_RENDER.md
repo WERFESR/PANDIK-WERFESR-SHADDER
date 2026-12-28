@@ -334,6 +334,9 @@ By itself the renderer goes by what Windows gives the game of the card's memory,
 less than that as the whole: `LARP_CARD_BUDGET_MB`, or the menu's "Video memory limit" while the game runs. Everything that asks how much there is goes
 by it: whether a card counts as a small one (at the start only), when textures of the files are taken away, the figures, the log.
 
+`LARP_CARD_RESERVE=auto` (or a number of MiB; `card_reserve.rs`) asks Windows to leave the game's part on the card where other programs want room too. It is
+a hint and raises no limit; `auto` asks only on cards of 3 to 12 GB.
+
 `LARP_RRB=1` (the menu's "Reverse ReBAR") is for a card that is too small for the textures of the files: when there is no more room, further heaps for
 them are made in the PC's memory, where the card reads them over the bus, instead of taking textures away. Only these textures go there: the card
 only samples them, and they are far more than anything else. As soon as there is room on the card for a heap, and 512 MiB beside it, one of those outside

@@ -113,6 +113,8 @@ pub(super) struct Own {
     programs: Option<Programs>,
     made: Option<Arc<Made>>,
     before: Option<Before>,
+    /// Where a picture that is only turned lies ([`Own::turns`]): its size, its format, the texture.
+    turned: Option<([u32; 2], DXGI_FORMAT, ID3D12Resource)>,
 }
 
 fn words(from: &View, to: &View, before: &View, layout: &Layout, flags: u32) -> [u32; WORDS] {
@@ -133,7 +135,61 @@ impl Own {
 
     /// What it holds goes with the last list that uses it.
     pub(super) fn let_go(&mut self) {
-        (self.made, self.before) = (None, None);
+        (self.made, self.before, self.turned) = (None, None, None);
+    }
+
+    /// What it knows of the pictures before.
+    pub(super) fn forgets(&mut self) {
+        self.before = None;
+    }
+
+    /// When the picture turned last had its camera read, for who turns several to a frame: each has the one before it. 0: there is none.
+    pub(super) fn last(&self) -> u64 {
+        self.before.map_or(0, |b| b.consumed.frame_ns)
+    }
+
+    /// Records how `picture`, seen by `drawn`, is seen by `to`, whose eye is the same; the answer is where, a texture of ours at home. What comes into
+    /// view is taken from `other`, a picture like it seen by another camera, where that has it. Nothing is copied, and nothing kept for the next.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn turns(
+        &mut self,
+        device: &ID3D12Device,
+        list: &ID3D12GraphicsCommandList7,
+        picture: Picture,
+        inverted: bool,
+        drawn: &View,
+        to: &View,
+        other: Option<(&ID3D12Resource, &View)>,
+        keeps: &mut Keeps,
+    ) -> Result<ID3D12Resource, String> {
+        let Picture { texture, size, format } = picture;
+        if size.contains(&0) {
+            return Err("a picture without a size".into());
+        }
+        if self.programs.is_none() {
+            self.programs = Some(Programs::new(device)?);
+        }
+        if self.turned.as_ref().is_none_or(|t| (t.0, t.1) != (size, format)) {
+            self.turned = Some((size, format, passes::texture(device, size, format)?));
+            tracing::info!("Frame Warp: pictures of {size:?} are turned one by one, right before each is shown");
+        }
+        let (Some(run), Some((.., output))) = (&mut self.programs, &self.turned) else { return Err("nothing is made".into()) };
+        keeps.push(Box::new((texture.clone(), other.map(|o| o.0.clone()), output.clone())));
+        let layout = Layout { size, format, render: size, deep: false };
+        let flags = if inverted { INVERTED } else { 0 } | if other.is_some() { HISTORY } else { 0 };
+        let words = words(drawn, to, other.map_or(drawn, |o| o.1), &layout, flags);
+        let mut reads = vec![texture];
+        reads.extend(other.map(|o| o.0));
+        // SAFETY: an open list of ours; the pictures are at home, and all that it names is kept until it has run.
+        unsafe {
+            turn(list, &reads, Lie::Home, Lie::Read);
+            turn(list, &[output], Lie::Home, Lie::Written);
+            let second = other.map_or(texture, |o| o.0);
+            run.turn.run(device, list, &words, &[Some((texture, format)), Some((second, format))], &[(output, format)], size.map(|n| n.div_ceil(16)));
+            turn(list, &[output], Lie::Written, Lie::Home);
+            turn(list, &reads, Lie::Read, Lie::Home);
+        }
+        Ok(output.clone())
     }
 
     /// Records how `picture` is seen by `to`, into `into`, which has its size and format, is at home and may be the picture itself.

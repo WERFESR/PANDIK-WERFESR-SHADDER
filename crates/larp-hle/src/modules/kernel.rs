@@ -332,16 +332,8 @@ pub extern "system" fn SetUnhandledExceptionFilter(filter: usize) -> usize {
 }
 
 extern "system" fn report_unhandled(info: *const c_void) -> i32 {
-    host::report_unhandled(info);
-    match TITLE_FILTER.load(std::sync::atomic::Ordering::Acquire) {
-        0 => 0, // EXCEPTION_CONTINUE_SEARCH
-        filter => {
-            type Filter = extern "system" fn(*const c_void) -> i32;
-            // SAFETY: the title registered this filter.
-            let filter: Filter = unsafe { std::mem::transmute(filter) };
-            filter(info)
-        }
-    }
+    // The report first, then the title's own filter, for a limited time (`larp_loader::end_unhandled`).
+    host::end_unhandled(info, TITLE_FILTER.load(std::sync::atomic::Ordering::Acquire))
 }
 
 /// See [`exit`]; only the current process is logged.
@@ -702,9 +694,13 @@ mod host {
         };
     }
 
-    pub(super) fn report_unhandled(info: *const c_void) {
-        // SAFETY: the system's exception pointers, passed to the filter.
-        unsafe { larp_loader::report_unhandled(info.cast()) };
+    /// `title`: the filter the title registered, or 0.
+    pub(super) fn end_unhandled(info: *const c_void, title: usize) -> i32 {
+        // SAFETY: the system's exception pointers, passed to the filter; and the title's own filter, if it has one.
+        unsafe {
+            let title = (title != 0).then(|| std::mem::transmute::<usize, larp_loader::TitleFilter>(title));
+            larp_loader::end_unhandled(info.cast(), title)
+        }
     }
 
     pub(super) fn note_title_output(line: &str) {

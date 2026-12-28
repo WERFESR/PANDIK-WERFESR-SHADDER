@@ -57,6 +57,10 @@
 //! ([`Lend`]). With `LARP_TICK_HOLD_USEFUL=1` they are the driver's until the
 //! hold would have held them for longer than a moment, and again when it does
 //! not ([`useful`]), each time for longer ([`PAUSES`]).
+//!
+//! Where there is no driver to lend them to ([`super::reflex`], "Without the driver") the hold takes the line away itself: for as long as it would
+//! have lent them, each tick begins a little later than the one before, whatever its needs say, until the card stands without work for a moment
+//! ([`Hold::lets_out`]).
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
@@ -135,6 +139,8 @@ const SETTLED: u32 = 8;
 /// microseconds, for that ([`Lend`]).
 const LENT: u32 = 3;
 const LENT_DRY: i64 = 1_500;
+/// So long the card stands without work before a frame when a line is out ([`Hold::lets_out`]), in microseconds.
+const LET_OUT_DRY: i64 = 700;
 
 /// A frame on its way. Every time is in microseconds from one origin.
 #[derive(Clone, Copy, Default, Debug)]
@@ -235,6 +241,10 @@ struct Hold {
     /// frame times say.
     strays: Vec<(i64, i64)>,
     lend: Lend,
+    /// There is no driver to lend the ticks to.
+    alone: bool,
+    /// How long the card stood without work before the last frame it was done with.
+    dry: i64,
 }
 
 /// Since the log's last line.
@@ -289,6 +299,12 @@ impl Lend {
     fn done(&mut self, dry: i64) {
         self.frames += 1;
         self.dry += dry;
+    }
+
+    /// What they were lent for is done.
+    fn ends(&mut self) {
+        (self.left, self.rest, self.rests, self.good) = (0, self.rests, (self.rests * 2).min(PAUSES[1]), 0);
+        (self.ticks, self.long, self.frames, self.dry) = (0, 0, 0, 0);
     }
 
     /// Whether the driver has the next tick. `held`: how long the last one was
@@ -361,7 +377,7 @@ impl Hold {
     /// The title stood still or the mode changed: nothing before counts.
     fn forget(&mut self) {
         let Self { margin, ready, keep, by_frame, steady, counts, free, room, turned, .. } = *self;
-        let Self { useful, looks, long, pause, pauses, kept, each, lend, .. } = *self;
+        let Self { useful, looks, long, pause, pauses, kept, each, lend, alone, .. } = *self;
         let strays = std::mem::take(&mut self.strays);
         *self = Self {
             margin,
@@ -379,6 +395,7 @@ impl Hold {
             pause,
             pauses,
             lend,
+            alone,
             kept,
             each,
             strays,
@@ -444,7 +461,7 @@ impl Hold {
         let quick = self.periods.back().map_or(0, |&last| (pace - last).max(0));
         let most = -sooner - quick;
         was + pace
-            + if self.pressed() {
+            + if self.pressed() || self.lets_out() {
                 // A line is let out, as fast as [`Hold::ease`] says.
                 off.clamp(most, later.max(self.ease()))
             } else if off < -PULL * sooner {
@@ -464,6 +481,18 @@ impl Hold {
     /// Whether the last presents stood.
     fn pressed(&self) -> bool {
         self.presents.iter().rev().take(2).any(|p| p.1 >= STOOD)
+    }
+
+    /// A line that keeps itself up is let out here, there being no driver whose sleep would do it. Its frames' needs are not gone by: where the title's
+    /// threads wait for the card behind such a line, they read as large as the line is long.
+    fn lets_out(&self) -> bool {
+        self.alone && self.lend.left != 0
+    }
+
+    /// The card stood without work: the line is out, and the ticks go on from where they are. What was needed before says nothing of that.
+    fn is_out(&mut self) {
+        self.lend.ends();
+        self.needs.iter_mut().for_each(|need| *need = None);
     }
 
     /// The largest of the last needs but a long frame's.
@@ -513,6 +542,8 @@ impl Hold {
             // Later than the one before, but not later than is known to be
             // too late.
             (self.lead? - self.ease()).max(need.unwrap_or(0))
+        } else if self.lets_out() {
+            (self.lead? - self.ease()).max(self.margin)
         } else if self.needs.len() < WINDOW {
             return None;
         } else if self.keep {
@@ -681,6 +712,10 @@ impl Hold {
             }
             note(&way, least, dry);
             self.lend.done(dry);
+            self.dry = dry;
+            if self.lets_out() && dry >= LET_OUT_DRY {
+                self.is_out();
+            }
             keep(&mut self.periods, took / frames, PERIODS);
             keep(&mut self.works, (took - dry).max(0) / frames, PERIODS);
             // Its lists stood behind the present before it, and its
@@ -855,7 +890,7 @@ pub(super) fn roomy() -> bool {
 
 /// Holds the title's update thread before the tick of `frame` as long as the
 /// card can spare it: the microseconds it was held (`keep` false: none, but
-/// the frame is followed all the same). `slept`: how long the driver just held
+/// the frame is followed all the same; Intel's library may have held it before that). `slept`: how long the driver just held
 /// it, in microseconds.
 pub(super) fn tick(frame: u64, keep: bool, slept: u64) -> u64 {
     let before = us(Instant::now());
@@ -876,7 +911,8 @@ pub(super) fn tick(frame: u64, keep: bool, slept: u64) -> u64 {
     let each = super::generate::wanted().unwrap_or(0);
     let mut hold = hold();
     hold.generated(each);
-    let look = if keep { held } else { hold.would(frame, before - slept as i64) };
+    let look = if keep { held + slept as i64 } else { hold.would(frame, before - slept as i64) };
+    hold.alone = super::reflex::alone();
     USEFUL.store(hold.useful(look), Relaxed);
     LENDS.store(hold.lend.tick(look), Relaxed);
     hold.began(frame, now, held);
@@ -1570,6 +1606,42 @@ mod tests {
         }
         // After that long the next pause is the shortest again.
         assert_eq!((lend.rest, lend.rests), (0, PAUSES[0]));
+    }
+
+    /// Without a driver the hold takes away itself what keeps itself up: here it is told so, and the needs of the frames in the line read as large
+    /// as it is long.
+    #[test]
+    fn without_a_driver_a_line_is_let_out_by_the_hold_itself() {
+        let run = |alone: bool, card: i64| {
+            let mut t = Title::new(2_000);
+            for i in 0..200 {
+                t.frame(11_000 + jitter(i, 800), 9_000, card, false);
+            }
+            let (old, from) = (t.age(50), t.shown.len());
+            t.hold.alone = alone;
+            t.hold.lend.left = LENT;
+            t.hold.presents.clear();
+            for i in 0..240 {
+                // (Nothing says that presents stood, and all needs say as much as the line.)
+                t.hold.presents.clear();
+                if t.hold.lend.left != 0 {
+                    let line = t.hold.lead.unwrap_or(0);
+                    t.hold.needs.iter_mut().for_each(|n| *n = Some(line));
+                }
+                t.frame(11_000 + jitter(i, 800), 9_000, card, true);
+            }
+            let worst = t.shown[from - 1..].windows(2).map(|w| w[1] - w[0]).max().unwrap();
+            (old, t.age(50), worst - card, t.hold.lend.left)
+        };
+        for card in [26_000, 43_000, 60_000] {
+            let (kept, out) = (run(false, card), run(true, card));
+            println!("{card}: {kept:?}, alone {out:?}");
+            assert!(out.1 + card * 2 / 3 < out.0, "{card}: {out:?}");
+            // With a driver the ticks are lent to it, not let out here.
+            assert!(out.1 + card / 2 < kept.1, "{card}: {kept:?} {out:?}");
+            // For a frame or two that come a little later, once.
+            assert!(out.2 < 6_000 && out.3 == 0, "{card}: {out:?}");
+        }
     }
 
     #[test]

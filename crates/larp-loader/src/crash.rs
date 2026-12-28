@@ -27,7 +27,7 @@ use windows_sys::Win32::System::LibraryLoader::{
 };
 use windows_sys::Win32::System::Threading::GetCurrentThreadStackLimits;
 
-const EXCEPTION_CONTINUE_SEARCH: i32 = 0;
+pub(crate) const EXCEPTION_CONTINUE_SEARCH: i32 = 0;
 /// Frames listed per report.
 pub(crate) const MAX_FRAMES: usize = 40;
 
@@ -59,6 +59,11 @@ pub fn log_crash(text: &str) {
 {}", title_output());
     let _ = std::io::stderr().write_all(text.as_bytes());
     append_to_log(&text);
+}
+
+/// The crash log, open to add to it.
+pub(crate) fn crash_log() -> Option<std::fs::File> {
+    std::fs::OpenOptions::new().create(true).append(true).open(LOG.get()?).ok()
 }
 
 fn append_to_log(text: &str) {
@@ -118,6 +123,7 @@ pub fn report_crashes() {
     unsafe { AddVectoredExceptionHandler(0, Some(handler)) };
     // The title later installs its own filter and calls report_unhandled first.
     report_unhandled_crashes();
+    crate::crash_exit::start();
     #[cfg(feature = "diagnostics")]
     crate::tls_watch::install();
 }
@@ -378,6 +384,13 @@ pub(crate) unsafe extern "system" fn handler(info: *mut EXCEPTION_POINTERS) -> i
     if fault.ExceptionCode == EXCEPTION_ACCESS_VIOLATION
         // SAFETY: the faulting thread's context for this exception.
         && crate::parachute_guard::recover(fault, unsafe { &mut *(*info).ContextRecord })
+    {
+        return -1; // EXCEPTION_CONTINUE_EXECUTION
+    }
+    // (Both take a fault only at their own places of the title's code.)
+    if matches!(fault.ExceptionCode, EXCEPTION_ACCESS_VIOLATION | EXCEPTION_BREAKPOINT)
+        // SAFETY: as above.
+        && crate::title_guards::recover(fault, unsafe { &mut *(*info).ContextRecord })
     {
         return -1; // EXCEPTION_CONTINUE_EXECUTION
     }

@@ -56,9 +56,9 @@ function Test-TrainerConfig($Config) {
 }
 
 # The injector's command line: {dll} (quoted path), {pid}, {process}.
-function Expand-TrainerArgs($Config, [int]$GamePid) {
+function Expand-TrainerArgs($Config, [int]$GamePid, [string]$GameName = 'GTA6.exe') {
     $a = [string]$Config['args']
     $dll = [string]$Config['dll']
-    $a = $a.Replace('{dll}', ('"' + $dll + '"')).Replace('{pid}', [string]$GamePid).Replace('{process}', 'GTA6.exe')
+    $a = $a.Replace('{dll}', ('"' + $dll + '"')).Replace('{pid}', [string]$GamePid).Replace('{process}', $GameName)
     return $a.Trim()
 }

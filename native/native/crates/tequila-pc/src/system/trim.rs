@@ -5,8 +5,12 @@
 //!
 //! The driver holds a lock while it reads its files of programs, and pages that have to come back meanwhile have stopped a start in Darner. So nothing is
 //! done while a pipeline is wanted or the driver's own threads work, nor for a while after ([`Why::quiet`], [`FILES_QUIET`]).
+//!
+//! While somebody plays those threads never rest: a drive on a PC of 16 GB had them work 0.6 to 1.5 s in every second, and 2.2 GB stayed in the game's
+//! working set for six minutes with 0.2 to 0.8 GB free, until Windows took them, which no frame felt. So with one of the rules for textures on, which want
+//! that room (`larp_loader::texture_keep`), they go in play as well ([`Play`]). `LARP_RAM_TRIM_PLAY=0`: they do not.
 use std::collections::HashMap;
-use std::sync::Once;
+use std::sync::{Once, OnceLock};
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
@@ -88,6 +92,57 @@ impl Why {
 
 /// The driver's own files are left alone for so long after something was compiled.
 const FILES_QUIET: Duration = Duration::from_secs(60);
+
+/// When the driver's files go although its threads work.
+#[derive(Clone, Copy, Debug, Default)]
+struct Play {
+    /// Since when the PC is short of memory without a break.
+    short: Option<Instant>,
+    /// When a pipeline was wanted last.
+    wanted: Option<Instant>,
+    /// When this began last.
+    began: Option<Instant>,
+}
+
+impl Play {
+    /// Less than this is free: what the textures want to be left alone (`texture_keep` holds back below 1.5 GiB), and some more.
+    const BELOW: u64 = 2 * GIB;
+    /// It has been so for this long: not the start, nor a moment's need.
+    const LASTS: Duration = Duration::from_secs(20);
+    /// Nobody has waited for a pipeline for this long.
+    const CALM: Duration = Duration::from_secs(2);
+    /// Once through all files takes about ten seconds. What the driver wants again comes back, and may stay for so long.
+    const EVERY: Duration = Duration::from_secs(120);
+    const TAKES: Duration = Duration::from_secs(30);
+
+    /// One look at `now`: whether files may go until the next.
+    fn may(&mut self, now: Instant, free: u64, wanted: bool) -> bool {
+        let since = |when: Option<Instant>| when.map(|when| now.saturating_duration_since(when));
+        if wanted {
+            self.wanted = Some(now);
+        }
+        let goes_on = since(self.began).is_some_and(|began| began < Self::TAKES);
+        if free < Self::BELOW {
+            self.short.get_or_insert(now);
+        } else {
+            self.short = None;
+        }
+        if since(self.wanted).is_some_and(|quiet| quiet < Self::CALM) {
+            return false;
+        }
+        let begins = !goes_on && since(self.short).is_some_and(|short| short >= Self::LASTS) && since(self.began).is_none_or(|began| began >= Self::EVERY);
+        if begins {
+            self.began = Some(now);
+        }
+        goes_on || begins
+    }
+}
+
+/// Whether [`Play`] counts.
+fn in_play() -> bool {
+    static NOT: OnceLock<bool> = OnceLock::new();
+    larp_loader::texture_keep::wants_room() && !*NOT.get_or_init(|| std::env::var("LARP_RAM_TRIM_PLAY").is_ok_and(|v| matches!(v.trim(), "0" | "off")))
+}
 
 /// Whether something is to go back. `on`: it was so the last time, and goes on until there is some more room.
 fn wanted(mode: Mode, total: u64, free: u64, has: u64, on: bool) -> Option<Why> {
@@ -225,6 +280,7 @@ fn work() {
     let mut list = Vec::new();
     let mut whole: Option<(Instant, Duration)> = None;
     let mut told = (Instant::now(), 0);
+    let (mut play, mut played) = (Play::default(), None);
     loop {
         std::thread::sleep(LOOKS);
         let mode = mode();
@@ -234,7 +290,13 @@ fn work() {
         let Some((total, free)) = memory() else { continue };
         let why = wanted(mode, total, free, has(), on);
         on = why.is_some();
-        let Some(why) = why.filter(|why| busy.elapsed() >= why.quiet()) else { continue };
+        let waits = || crate::render::pipelines_waiting() > 0;
+        let plays = in_play() && play.may(Instant::now(), free, waits()) && why == Some(Why::Short) && mode != Mode::Whole;
+        if plays && played != play.began {
+            // (All of them once more, from the first.)
+            (listed, played) = (None, play.began);
+        }
+        let Some(why) = why.filter(|why| plays || busy.elapsed() >= why.quiet()) else { continue };
         if mode == Mode::Whole {
             if whole.is_none_or(|(since, rest)| since.elapsed() >= rest) {
                 let (before, began) = (has(), Instant::now());
@@ -252,9 +314,9 @@ fn work() {
             list.reverse();
         }
         let began = Instant::now();
-        while began.elapsed() < LOOKS && !crate::render::compiles() {
+        while began.elapsed() < LOOKS && !if plays { waits() } else { crate::render::compiles() } {
             let Some(next) = list.last_mut() else { break };
-            if next.driver && busy.elapsed() < FILES_QUIET {
+            if next.driver && !plays && busy.elapsed() < FILES_QUIET {
                 break;
             }
             let bytes = next.bytes.min(AT_A_TIME);
@@ -270,7 +332,7 @@ fn work() {
         }
         let went = WENT.load(Relaxed);
         if went > told.1 && told.0.elapsed() >= Duration::from_secs(30) {
-            tracing::info!("system: memory went back ({why:?}, {} MiB were free): {} MiB of files, {} since the start", free / MIB, (went - told.1) / MIB, went / MIB);
+            tracing::info!("system: memory went back ({why:?}, {} MiB were free): {} MiB of files{}, {} since the start", free / MIB, (went - told.1) / MIB, if plays { " in play" } else { "" }, went / MIB);
             told = (Instant::now(), went);
         }
     }
@@ -288,6 +350,24 @@ mod tests {
         assert_eq!(wanted(Mode::Files, total, 4 * GIB, GIB, true), Some(Why::Short));
         assert_eq!(wanted(Mode::Files, total, 9 * GIB, 13 * GIB, false), Some(Why::Large));
         assert_eq!((wanted(Mode::Driver, total, 9 * GIB, 13 * GIB, false), wanted(Mode::Off, total, 0, 30 * GIB, true)), (None, None));
+    }
+
+    #[test]
+    fn in_play_they_go_when_it_stays_short_and_not_again_at_once() {
+        let start = Instant::now();
+        let at = |s: u64| start + Duration::from_secs(s);
+        // A drive with 0.5 GiB free: from the twentieth second on, for as long as once through takes, and again two minutes after it began.
+        let mut play = Play::default();
+        let went: Vec<u64> = (0..200).filter(|&s| play.may(at(s), GIB / 2, false)).collect();
+        assert_eq!(went, (20..50).chain(140..170).collect::<Vec<_>>());
+        // A moment's need is none.
+        let mut play = Play::default();
+        assert!((0..200).all(|s| !play.may(at(s), if s % 15 == 0 { 3 * GIB } else { GIB }, false)));
+        // It goes on to the end though there is room again, but not while a pipeline is wanted, nor just after.
+        let mut play = Play::default();
+        assert!((0..20).all(|s| !play.may(at(s), GIB, false)) && play.may(at(20), GIB, false) && play.may(at(21), 3 * GIB, false));
+        assert!(!play.may(at(22), 3 * GIB, true) && !play.may(at(23), 3 * GIB, false) && play.may(at(24), 3 * GIB, false));
+        assert!((50..200).all(|s| !play.may(at(s), 3 * GIB, false)));
     }
 
     #[test]

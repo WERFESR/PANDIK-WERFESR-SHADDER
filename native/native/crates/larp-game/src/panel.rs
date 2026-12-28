@@ -73,7 +73,7 @@ pub static SHEETS: [Sheet; 3] = [
                 "Dokular",
                 "Textures",
                 &[
-                    "texture_detail", "texture_quality", "texture_streaming_quality", "mip_bias", "vehicle_max_texture_quality", "ped_max_texture_quality", "ped_prop_max_texture_quality",
+                    "texture_detail", "texture_quality", "texture_streaming_quality", "ground_cache", "mip_bias", "vehicle_max_texture_quality", "ped_max_texture_quality", "ped_prop_max_texture_quality",
                     "weapon_max_texture_quality", "decal_quality", "decoration_resolution_shift", "pom_quality",
                 ],
             ),
@@ -282,6 +282,7 @@ pub fn said(text: String, tongue: Tongue) -> String {
         (", the most it does on this card", ", bu kartta en çoğu"),
         ("Frame generation: ", "Kare üretimi: "),
         (" in the place of XeSS (", ", XeSS yerine ("),
+        (" in the place of DLSS (", ", DLSS yerine ("),
         ("Off until the next start: it failed (the log says how).", "Çalışmadı, bir sonraki açılışa kadar kapalı. Nedeni logda."),
         ("On: nothing to turn right now.", "Açık, şu an çevirecek bir şey yok."),
         ("Stands aside for this frame generation.", "Bu kare üretimiyle birlikte çalışmaz."),

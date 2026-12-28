@@ -236,6 +236,27 @@ pub fn room() -> Option<(u64, u64, bool)> {
     figures().filter(|f| f.budget != 0).map(|f| (f.used, f.target(), pressure_level() != 0 || f.over_budget()))
 }
 
+/// Bytes of the card's memory that hold textures nobody shows, or lie free in the textures' heaps: whoever needs room gets them.
+pub fn free_on_demand() -> u64 {
+    let free = crate::texheap::bytes().map_or(0, |[heaps, taken]| heaps.saturating_sub(taken));
+    crate::mips::kept_lately() + free
+}
+
+/// How many more bytes of the card's memory may hold textures; below nought: too many do. A seventh of the budget, 1 to 2 GiB, is everybody
+/// else's, as in the native version (`render/files.rs`, `kept_reserve`). `None`: the system reports no figures.
+pub fn room_for_textures() -> Option<i64> {
+    let f = figures().filter(|f| f.budget != 0)?;
+    if pressure_level() != 0 || f.over_budget() {
+        return Some(0);
+    }
+    Some(room_beside(f.budget, f.used, free_on_demand()))
+}
+
+fn room_beside(budget: u64, used: u64, free: u64) -> i64 {
+    let all = |bytes: u64| i64::try_from(bytes).unwrap_or(i64::MAX);
+    all(budget) - all((budget / 7).clamp(1 << 30, 2 << 30)) - all(used.saturating_sub(free))
+}
+
 /// The texture detail the player asked for (`larp_game` `settings.rs`
 /// `Target::TextureDetail`): how many levels below the title's choice every
 /// streamed texture is asked for, 0 to 2. The title's own band choice is
@@ -750,6 +771,16 @@ mod tests {
     const GIB: u64 = 1 << 30;
     /// A Series S-like budget: what the system gives an 8 GB card.
     const EIGHT_GB_BUDGET: u64 = 71 * GIB / 10;
+
+    #[test]
+    fn textures_nobody_shows_are_room() {
+        const GIB: u64 = 1 << 30;
+        // A budget of 10.5: 1.5 is everybody else's. 8.5 in use, of which 1 goes when asked.
+        assert_eq!(room_beside(21 * GIB / 2, 17 * GIB / 2, GIB), 3 * GIB as i64 / 2);
+        assert!(room_beside(21 * GIB / 2, 10 * GIB, 0) < 0);
+        // (Never less than 1 nor more than 2 for the others, and no end beyond numbers.)
+        assert_eq!([room_beside(6 * GIB, 0, GIB), room_beside(24 * GIB, 0, 0)], [5 * GIB as i64, 22 * GIB as i64]);
+    }
 
     #[test]
     fn an_eight_gb_card_keeps_room_for_the_upscaler_and_frame_generation() {

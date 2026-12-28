@@ -3,9 +3,14 @@
 //! The console had a piece of hardware that read, unpacked and put in place what the engine asked for. Here a few threads do: each takes the next
 //! read, has it from Windows, unpacks it into its place and says that it has landed. What is urgent goes first, but not at the cost of everything
 //! else ([`Lanes`]).
+//!
+//! A bend in the road brings hundreds of reads at once, and three threads on a processor of twelve are most of the time waiting for the disk, one read
+//! each: the last of those hundreds waits a second and more. `LARP_READ_HELPERS` (0 to 4, unset 0) gives them so many more threads for just that: they
+//! sleep until more reads wait than there are threads, and a disk that is asked for more at once gives more. (The idea is SHADDER v12.0's burst
+//! workers, `crates/larp-hle/src/modules/dstorage.rs`, GPL-3.0-or-later.)
 
 use std::collections::{BTreeMap, VecDeque};
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed, Ordering::SeqCst};
+use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering::Relaxed, Ordering::SeqCst};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::Instant;
 
@@ -197,6 +202,11 @@ impl Lanes {
         Some(next)
     }
 
+    /// How many there are.
+    fn wait(&self) -> usize {
+        self.waiting.iter().map(VecDeque::len).sum()
+    }
+
     /// What comes behind this one, as far as anyone knows by now.
     fn behind(&self, lane: usize) -> Option<Read> {
         self.waiting[lane].front().map(|next| next.read)
@@ -248,12 +258,18 @@ struct Counts {
     /// The longest a read has waited for its turn, in microseconds.
     waited: AtomicU64,
     failed: AtomicU64,
+    /// Reads done by helpers.
+    helped: AtomicU64,
 }
 
 /// The threads and what they have to do.
 struct Reads {
     lanes: Mutex<Lanes>,
     more: Condvar,
+    /// For the helpers: many wait. How many threads there are without them, and how many of them.
+    many: Condvar,
+    threads: AtomicUsize,
+    helpers: AtomicUsize,
     places: Mutex<Places>,
     numbers: AtomicU64,
     store: Option<Store>,
@@ -328,6 +344,9 @@ impl Reads {
         Reads {
             lanes: Mutex::new(Lanes { before: ordered(std::env::var("LARP_DSTORAGE_BARRIER_PRIO").ok().as_deref()), ..Default::default() }),
             more: Condvar::new(),
+            many: Condvar::new(),
+            threads: AtomicUsize::new(1),
+            helpers: AtomicUsize::new(0),
             places: Mutex::default(),
             numbers: AtomicU64::new(1),
             store,
@@ -350,12 +369,19 @@ impl Reads {
             }
         }
         let n = reads.len();
-        lock(&self.lanes).add(lane, reads.into_iter());
+        let many = {
+            let mut lanes = lock(&self.lanes);
+            lanes.add(lane, reads.into_iter());
+            lanes.wait() > self.threads.load(Relaxed)
+        };
         if n == 1 { self.more.notify_one() } else { self.more.notify_all() }
+        if many && self.helpers.load(Relaxed) != 0 {
+            self.many.notify_all();
+        }
     }
 
-    /// What each thread does; the first ones are lifted ([`shield`]).
-    fn work(&self, reader: usize) {
+    /// What each thread does; the first ones are lifted ([`shield`]), and a helper looks on only while many wait.
+    fn work(&self, reader: usize, helper: bool) {
         let large = crate::engine::placement::frame_threads() > 16;
         let shielded = shield::on(std::env::var("LARP_DSTORAGE_SHIELD").ok().as_deref(), large);
         if reader == 0 {
@@ -366,21 +392,25 @@ impl Reads {
             let (next, behind) = {
                 let mut lanes = lock(&self.lanes);
                 loop {
-                    if let Some(next) = lanes.next() {
+                    let mine = !helper || lanes.wait() > self.threads.load(Relaxed);
+                    if let Some(next) = if mine { lanes.next() } else { None } {
                         let behind = lanes.behind(next.lane);
                         break (next, behind);
                     }
-                    lanes = self.more.wait(lanes).unwrap_or_else(|e| e.into_inner());
+                    lanes = if helper { &self.many } else { &self.more }.wait(lanes).unwrap_or_else(|e| e.into_inner());
                 }
             };
             crate::engine::placement::behind(true);
             let waited = next.since.elapsed();
             self.counts.waited.fetch_max(waited.as_micros() as u64, Relaxed);
             let texture = matches!(next.landing, Landing::Texture(..));
-            let raised = shield::raise(shield::lift(shielded, large, reader, next.lane != SOMETIME, texture, waited));
+            let raised = shield::raise(shield::lift(shielded, large, self.helpers.load(Relaxed) != 0, reader, next.lane != SOMETIME, texture, waited));
             super::quiet::next(next.lane != SOMETIME, texture);
             self.finish(next, &mut room, behind);
             drop(raised);
+            if helper {
+                self.counts.helped.fetch_add(1, Relaxed);
+            }
         }
     }
 
@@ -605,9 +635,10 @@ pub(super) fn line() -> String {
     let Some(reads) = READS.get() else { return "files: none yet".into() };
     let take = |count: &AtomicU64| count.swap(0, Relaxed);
     let (counts, mb) = (&reads.counts, |bytes: u64| bytes as f64 / (1 << 20) as f64);
-    let waiting: usize = lock(&reads.lanes).waiting.iter().map(VecDeque::len).sum();
+    let waiting = lock(&reads.lanes).wait();
+    let helped = if reads.helpers.load(Relaxed) == 0 { String::new() } else { format!(", {} by helpers", take(&counts.helped)) };
     format!(
-        "files: {} reads, {:.1} MiB to {:.1} MiB, {} textures as they were kept, {}; {} ms reading, {} ms unpacking, {} ms the longest wait, {waiting} waiting, {} tried again, {} failed; {}",
+        "files: {} reads{helped}, {:.1} MiB to {:.1} MiB, {} textures as they were kept, {}; {} ms reading, {} ms unpacking, {} ms the longest wait, {waiting} waiting, {} tried again, {} failed; {}{}",
         take(&counts.reads),
         mb(take(&counts.stored)),
         mb(take(&counts.bytes)),
@@ -619,6 +650,7 @@ pub(super) fn line() -> String {
         super::files::AGAIN.load(Relaxed),
         take(&counts.failed),
         reads.store.as_ref().map_or_else(|| "nothing is kept".into(), Store::line),
+        super::direct::line(),
     )
 }
 
@@ -627,10 +659,11 @@ pub(super) fn install(threads: usize, store: Option<Store>) -> Result<(), String
     if READS.set(Reads::new(store)).is_err() {
         return Err("the threads that read are there already".into());
     }
+    reads().threads.store(threads.max(1), Relaxed);
     for i in 0..threads.max(1) {
         std::thread::Builder::new()
             .name(format!("pc-reads-{i}"))
-            .spawn(move || reads().work(i))
+            .spawn(move || reads().work(i, false))
             .map_err(|e| format!("a thread that reads files: {e}"))?;
     }
     if reads().store.is_some() {
@@ -640,6 +673,35 @@ pub(super) fn install(threads: usize, store: Option<Store>) -> Result<(), String
             .map_err(|e| format!("the thread that keeps textures: {e}"))?;
     }
     Ok(())
+}
+
+/// How many helpers the player asks for.
+fn helpers(asked: Option<&str>) -> usize {
+    asked.and_then(|n| n.trim().parse::<usize>().ok()).map_or(0, |n| n.min(4))
+}
+
+/// Starts so many helpers, once the threads are there ([`install`]).
+pub(super) fn help(asked: Option<&str>) -> Result<(), String> {
+    let (n, reads) = (helpers(asked), reads());
+    let threads = reads.threads.load(Relaxed);
+    for i in threads..threads + n {
+        std::thread::Builder::new()
+            .name(format!("pc-reads-{i}"))
+            .spawn(move || reads.work(i, true))
+            .map_err(|e| format!("a thread that helps with files: {e}"))?;
+    }
+    reads.helpers.store(n, Relaxed);
+    if n != 0 {
+        tracing::info!("files: {n} more threads read while more than {threads} reads wait (LARP_READ_HELPERS)");
+    }
+    Ok(())
+}
+
+/// How long the oldest of the reads has waited that somebody will see.
+pub(super) fn waits() -> std::time::Duration {
+    let Some(reads) = READS.get() else { return std::time::Duration::ZERO };
+    let lanes = lock(&reads.lanes);
+    lanes.waiting[..SOMETIME].iter().filter_map(|lane| lane.front()).map(|read| read.since.elapsed()).max().unwrap_or_default()
 }
 
 #[cfg(test)]

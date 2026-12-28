@@ -7,6 +7,9 @@
 //!
 //! From Tequila's `crates/larp-hle/src/modules/dstorage/shield.rs` (GPL-3.0-or-later), which has it from VODKA v0.9.1.
 //! `LARP_DSTORAGE_SHIELD`: 1 on any processor, 0 on none.
+//!
+//! With helpers (`LARP_READ_HELPERS`, [`super::reads::help`]) a read is late sooner, and the first two are lifted for it on any processor, as in
+//! SHADDER v12.0 (`ReadBoost`, GPL-3.0-or-later).
 
 use std::cell::Cell;
 use std::collections::VecDeque;
@@ -24,6 +27,9 @@ const READERS: usize = 2;
 /// A read that has waited so long is late, and one that is urgent is late sooner.
 const LATE: Duration = Duration::from_millis(30);
 const LATE_URGENT: Duration = Duration::from_millis(10);
+/// The same with helpers.
+const LATE_HELPED: Duration = Duration::from_millis(12);
+const LATE_URGENT_HELPED: Duration = Duration::from_millis(5);
 
 /// What a read is lifted by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,11 +42,12 @@ pub(super) enum Lift {
 }
 
 /// What is known of a read when its turn comes: whether it is of an urgent kind, whether it is a texture's, and how long it has waited.
-pub(super) fn lift(on: bool, large: bool, reader: usize, urgent: bool, texture: bool, waited: Duration) -> Lift {
-    let late = waited >= LATE || urgent && waited >= LATE_URGENT;
+pub(super) fn lift(on: bool, large: bool, helped: bool, reader: usize, urgent: bool, texture: bool, waited: Duration) -> Lift {
+    let [any, soon] = if helped { [LATE_HELPED, LATE_URGENT_HELPED] } else { [LATE, LATE_URGENT] };
+    let late = waited >= any || urgent && waited >= soon;
     if on && reader < READERS && (urgent || texture || late) {
         Lift::Most
-    } else if late && (reader == 0 || large && reader < READERS) {
+    } else if late && (reader == 0 || (large || helped) && reader < READERS) {
         Lift::Step
     } else {
         Lift::No
@@ -191,15 +198,18 @@ mod tests {
     fn who_is_lifted() {
         let ms = Duration::from_millis;
         // What is urgent, a texture, or late, by the first two.
-        assert_eq!(lift(true, true, 0, true, false, ms(0)), Lift::Most);
-        assert_eq!(lift(true, true, 1, false, true, ms(0)), Lift::Most);
-        assert_eq!(lift(true, true, 1, false, false, ms(30)), Lift::Most);
-        assert_eq!(lift(true, true, 0, false, false, ms(29)), Lift::No);
-        assert_eq!(lift(true, true, 2, true, true, ms(500)), Lift::No);
+        assert_eq!(lift(true, true, false, 0, true, false, ms(0)), Lift::Most);
+        assert_eq!(lift(true, true, false, 1, false, true, ms(0)), Lift::Most);
+        assert_eq!(lift(true, true, false, 1, false, false, ms(30)), Lift::Most);
+        assert_eq!(lift(true, true, false, 0, false, false, ms(29)), Lift::No);
+        assert_eq!(lift(true, true, false, 2, true, true, ms(500)), Lift::No);
         // Off: only what is late, and on a small processor only by the first.
-        assert_eq!(lift(false, false, 0, true, true, ms(9)), Lift::No);
-        assert_eq!(lift(false, false, 0, true, false, ms(10)), Lift::Step);
-        assert_eq!((lift(false, false, 1, true, false, ms(99)), lift(false, true, 1, true, false, ms(99))), (Lift::No, Lift::Step));
+        assert_eq!(lift(false, false, false, 0, true, true, ms(9)), Lift::No);
+        assert_eq!(lift(false, false, false, 0, true, false, ms(10)), Lift::Step);
+        assert_eq!((lift(false, false, false, 1, true, false, ms(99)), lift(false, true, false, 1, true, false, ms(99))), (Lift::No, Lift::Step));
+        // With helpers sooner, by the first two on any processor, and by no other.
+        assert_eq!([(0, 5), (1, 5), (0, 4), (2, 90)].map(|(reader, waited)| lift(false, false, true, reader, true, false, ms(waited))), [Lift::Step, Lift::Step, Lift::No, Lift::No]);
+        assert_eq!([11, 12].map(|waited| lift(false, false, true, 1, false, true, ms(waited))), [Lift::No, Lift::Step]);
         assert!(on(None, true) && !on(None, false) && on(Some(" 1 "), false) && !on(Some("OFF"), true) && on(Some("?"), true) && !on(Some("?"), false));
     }
 }

@@ -493,9 +493,11 @@ fn stale_stick_reports_and_stale_camera_rates_predict_nothing() {
         pan.frame(0.8, deg(60.0));
     }
     let t = &mut pan.t;
-    let polled = t.consumed.stick_ts;
-    assert!(t.stick_rate(polled + 49_000_000)[0] > 0.0);
-    assert_eq!(t.stick_rate(polled + 50_000_000), [0.0; 2]);
+    let (polled, fresh) = (t.consumed.stick_ts, t.stick_fresh());
+    // (Longer than the least with slow frames, of which each reads the stick once.)
+    assert!((50_000_000..150_000_000).contains(&fresh), "{fresh}");
+    assert!(t.stick_rate(polled + fresh - 1_000_000)[0] > 0.0);
+    assert_eq!(t.stick_rate(polled + fresh), [0.0; 2]);
     // A fresh stick report cannot revive a camera rate 150 ms old.
     let rated = t.cam_rate_ns;
     t.consumed.stick_ts = rated + 140_000_000;
@@ -601,15 +603,18 @@ fn slow_pan_validates_each_anchor_at_its_own_stamp() {
             mouse_ts: 120_000_000,
             ..a
         };
-        assert!(anchors_valid(a, b, b.mouse_ts, 150_000_000));
-        assert!(!anchors_valid(a, b, 0, 150_000_000));
+        assert!(anchors_valid(a, b, b.mouse_ts, 150_000_000, 100_000_000));
+        assert!(!anchors_valid(a, b, 0, 150_000_000, 100_000_000));
         assert!(!anchors_valid(
             a,
             ConsumedInput { generation: 2, ..b },
             b.mouse_ts,
-            150_000_000
+            150_000_000,
+            100_000_000
         ));
-        assert!(!anchors_valid(a, b, b.mouse_ts, 230_000_000));
+        assert!(!anchors_valid(a, b, b.mouse_ts, 230_000_000, 100_000_000));
+        // (For a picture that is turned as it is shown it may lie further back.)
+        assert!(anchors_valid(a, b, b.mouse_ts, 230_000_000, 250_000_000));
     }
     assert!(!fresh(101, 100));
 }
@@ -716,4 +721,107 @@ fn parallax_is_bounded_and_preserves_inverse_camera() {
         &early,
         [1920, 1080]
     ));
+}
+
+// Pictures that are turned one by one, as they are shown.
+
+/// Who turns the camera.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum By {
+    Mouse,
+    Stick,
+    /// It does so by itself, as behind a car.
+    Itself,
+}
+
+/// What a player sees who turns the camera evenly by `rate` degrees a second while the engine takes 43 ms for a frame, which is shown 60 ms after its
+/// camera was read, with `each` generated pictures before it: how far each picture looks behind the hand, in degrees, and the largest and smallest
+/// step from one to the next. `reach`: none, they are shown as they were made.
+fn seen_by_the_hand(by: By, rate: f64, each: u32, reach: Option<f64>) -> (f64, [f64; 2]) {
+    const EVERY: u64 = 43;
+    const LATER: u64 = 60;
+    const COUNT: f64 = 0.0005;
+    let hand = |ms: u64| ((ms as f64 * 1e-3 * rate.to_radians()) / COUNT).floor() as i64;
+    let mut t = PoseTracker::new(CameraTuning::parse(None, None));
+    (0..40).for_each(|_| t.mouse_yaw.measure(10.0, 10.0 * COUNT));
+    let mut frames: Vec<(View, ConsumedInput, f64)> = Vec::new();
+    let mut late: Option<(usize, Option<Seen>)> = None;
+    let (mut behind, mut shown) = (Vec::new(), Vec::new());
+    let mut view = test_view([0.0; 3], 0.0, 0.0);
+    for ms in 1..=EVERY * 45 {
+        if by == By::Mouse && hand(ms) != hand(ms - 1) {
+            t.push_mouse(ms * MS, hand(ms), 0);
+        }
+        if ms % EVERY == 0 {
+            match by {
+                By::Mouse => t.consume_mouse(ms * MS),
+                By::Stick => t.integrate_stick(ms * MS, 0, 0.7, 0.0),
+                By::Itself => {}
+            }
+            let yaw = hand(ms) as f64 * COUNT;
+            view = build_target_view(&view, yaw - frames.last().map_or(0.0, |f| f.2), 0.0);
+            let c = ConsumedInput { frame_ns: ms * MS, scale: [COUNT, 0.0], ..t.consumed };
+            t.latest = Some((view, c));
+            frames.push((view, c, yaw));
+        }
+        if ms > LATER && (ms - LATER) % EVERY == 0 {
+            let at = ((ms - LATER) / EVERY) as usize - 1;
+            let (view, c, _) = frames[at];
+            late = Some((at, t.learn(&view, c, ms * MS, false)));
+        }
+        let Some((at, seen)) = &late else { continue };
+        // (The last of them is the engine's own.)
+        let since = (ms - LATER) % EVERY;
+        let Some(k) = (0..=each).find(|k| u64::from(*k) * EVERY / u64::from(each + 1) == since) else { continue };
+        let (Some(seen), (view, c, yaw)) = (seen, frames[*at]) else { continue };
+        let part = f64::from(k + 1) / f64::from(each + 1);
+        let (drawn, taken) = if part < 1.0 { seen.between(&view, c, part) } else { (view, c) };
+        let before = frames[at - 1].2;
+        let looks = before + (yaw - before) * part;
+        assert!((observed_camera_delta(&drawn, &view).0 - (yaw - looks)).abs() < 1e-6);
+        let turned = reach.map_or(0.0, |reach| t.aim(&drawn, taken, seen, ms * MS, 0, reach, Some(each + 1)).turn[0]);
+        if *at > 20 {
+            behind.push((hand(ms) as f64 * COUNT - looks - turned).to_degrees());
+            shown.push((looks + turned).to_degrees());
+        }
+    }
+    let steps: Vec<f64> = shown.windows(2).map(|w| w[1] - w[0]).collect();
+    let of = |pick: fn(f64, f64) -> f64| steps.iter().copied().reduce(pick).unwrap();
+    (behind.iter().sum::<f64>() / behind.len() as f64, [of(f64::max), of(f64::min)])
+}
+
+#[test]
+fn pictures_that_are_turned_as_they_are_shown_follow_the_hand() {
+    for (by, rate, each) in [(By::Mouse, 15.0, 1), (By::Mouse, 60.0, 1), (By::Mouse, 60.0, 3), (By::Stick, 15.0, 1), (By::Stick, 60.0, 1), (By::Stick, 60.0, 3)] {
+        let as_made = seen_by_the_hand(by, rate, each, None);
+        let [usual, far, free] = [1.9, 4.0, 15.0].map(|reach| seen_by_the_hand(by, rate, each, Some(reach)));
+        println!("{by:?}, {rate} degrees a second, {}x: {as_made:.2?} behind, turned {usual:.2?}, at most 4 degrees {far:.2?}, at most 15 {free:.2?}", each + 1);
+        // As far as it may, and no unevenness for it.
+        let step = rate * 0.043 / f64::from(each + 1);
+        for turned in [usual, far, free] {
+            assert!(turned.0 < as_made.0 && turned.1[0] < step * 1.35 && turned.1[1] > step * 0.65, "{turned:?}");
+        }
+        assert!(far.0 <= usual.0 && free.0 < as_made.0 * 0.25 && free.0 > -0.3, "{free:?}");
+    }
+    // What the camera does by itself is known only where the engine read it: turned to there the pictures would go in jerks. They stay as they are.
+    assert_eq!(seen_by_the_hand(By::Itself, 30.0, 1, Some(4.0)), seen_by_the_hand(By::Itself, 30.0, 1, None));
+}
+
+#[test]
+fn a_picture_between_two_is_seen_from_between_them() {
+    let mut t = PoseTracker::new(CameraTuning::parse(None, None));
+    let (a, b) = (test_view([1.0, 2.0, 3.0], 0.0, 0.0), test_view([1.4, 2.0, 3.0], 0.08, 0.02));
+    let first = ConsumedInput { frame_ns: 100 * MS, mouse_ts: 98 * MS, mouse_x: 100, first: true, ..Default::default() };
+    let next = ConsumedInput { frame_ns: 140 * MS, mouse_ts: 138 * MS, mouse_x: 180, mouse_y: -20, ..first };
+    assert!(t.learn(&a, first, 150 * MS, false).is_none(), "nothing before it");
+    let seen = t.learn(&b, next, 190 * MS, false).unwrap();
+    let (view, taken) = seen.between(&b, next, 0.5);
+    let ((x, y, far), (whole, up, _)) = (observed_camera_delta(&view, &b), observed_camera_delta(&a, &b));
+    assert!((x - whole / 2.0).abs() < 1e-3 && (y - up / 2.0).abs() < 1e-3 && (far - 0.2).abs() < 1e-6, "{x} {y} {far}");
+    assert_eq!((taken.mouse_x, taken.mouse_y, taken.mouse_ts, taken.frame_ns), (140, -10, 118 * MS, 120 * MS));
+    let (same, all) = seen.between(&b, next, 1.0);
+    assert_eq!((all.mouse_x, all.frame_ns), (180, 140 * MS));
+    assert!(observed_camera_delta(&same, &b).0.abs() < 1e-9);
+    // A cut: nothing is foretold across it.
+    assert!(t.learn(&test_view([50.0, 2.0, 3.0], 0.0, 0.0), ConsumedInput { frame_ns: 180 * MS, ..next }, 230 * MS, false).is_none());
 }

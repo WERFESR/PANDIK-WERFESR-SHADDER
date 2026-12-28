@@ -15,6 +15,7 @@ pub mod draw_distance;
 pub mod effects;
 pub mod first_person;
 mod futex;
+pub(crate) mod ground;
 mod guards;
 mod hair;
 mod hotspots;
@@ -43,6 +44,7 @@ mod small;
 mod spins;
 mod split;
 mod tables;
+mod texture_room;
 mod textures;
 pub mod threads;
 mod tree_keys;
@@ -122,6 +124,7 @@ pub unsafe fn install(base: usize) -> Result<(), String> {
         ranges::install(base, hooks)?;
         tables::install(base, hooks)?;
         textures::install(base)?;
+        ground::install(base)?;
         small::install(base, hooks)?;
         // (It compares the places the next one changes.)
         joinwake::install(crate::title::BUILD, base);
@@ -165,6 +168,19 @@ pub unsafe fn install(base: usize) -> Result<(), String> {
     watchdog_table::install(crate::title::BUILD, base);
     // SAFETY: by contract.
     unsafe { view_guard::install(crate::title::BUILD, base) };
+    // (Those Suspect's players met: `LARP_TITLE_GUARDS=0` leaves them out. A script's calls on a gone object have a guard already, `start.rs`.)
+    larp_loader::title_guards::install(crate::title::BUILD, base, false);
+    // (Two more of the Port's: a pack's entry without a type, and "is it loaded" asked about no model.)
+    if larp_loader::title_guards::wanted("LARP_ENTRY_TYPE_GUARD") {
+        larp_loader::entry_type::install(crate::title::BUILD, base);
+    }
+    if larp_loader::title_guards::wanted("LARP_MODEL_NONE_GUARD") {
+        larp_loader::model_check::install(crate::title::BUILD, base);
+    }
+    // (What came late into view: `LARP_TEXTURE_KEEP`, `LARP_FAST_DRIVE_TEXTURES`, `LARP_FINER_TEXTURES`, `LARP_WORLD_LOADER`. All off unless asked for.)
+    larp_loader::texture_keep::install(crate::title::BUILD, base);
+    larp_loader::world_loader::install(crate::title::BUILD, base);
+    larp_loader::near_detail::install(crate::title::BUILD, base);
     // (On unless `LARP_WEATHER_FIX=0`, `LARP_RAIN_FIX=0`.)
     weather::install(base);
     rain::install(base, image::BYTES, weather::installed());

@@ -96,6 +96,30 @@ fn a_turn_moves_the_picture_with_and_without_depth() {
     assert!(said.is_empty(), "{}", said.join(" | "));
 }
 
+/// A generated picture shows red up to its right edge; the engine's own of the same frame looks farther to the right, where there is green.
+#[test]
+fn a_generated_picture_is_filled_from_the_one_that_was_seen_later() {
+    let Some(gpu) = Gpu::get() else { return };
+    let mut scene = Scene::new(&gpu);
+    let (drawn, later, to) = (test_view([0.0; 3], 0.0, 0.0), test_view([0.0; 3], 0.2, 0.0), test_view([0.0; 3], 0.1, 0.0));
+    let other = generate::texture(&gpu.device, &generate::plain(SIZE, FORMAT, D3D12_RESOURCE_FLAG_NONE)).unwrap();
+    scene.paint(|x, _| if x < 32 { BLUE } else { RED });
+    scene.fill(&other, FORMAT, |_, _| GREEN);
+    for filled in [true, false, true] {
+        let picture = Picture { texture: &scene.picture, size: SIZE, format: FORMAT };
+        let (mut keeps, mut made) = (Keeps::new(), Err(String::new()));
+        let with = filled.then_some((&other, &later));
+        gpu.run(|l| made = scene.own.turns(&gpu.device, l, picture, true, &drawn, &to, with, &mut keeps));
+        gpu.copy_rows(&made.unwrap(), &scene.buffer, FORMAT, SIZE, PITCH, false);
+        let bytes = gpu.read_buffer(&scene.buffer, 0, u64::from(PITCH) * 37);
+        let at = |x: usize, y: usize| <[u8; 4]>::try_from(&bytes[y * PITCH as usize + x * 4..][..4]).unwrap();
+        assert_eq!((at(27, 18), at(30, 18), at(58, 18)), (BLUE, RED, RED));
+        assert_eq!(at(64, 18), if filled { GREEN } else { RED });
+    }
+    let said = gpu.complaints();
+    assert!(said.is_empty(), "{}", said.join(" | "));
+}
+
 #[test]
 fn the_hands_stay_and_what_is_far_goes() {
     let Some(gpu) = Gpu::get() else { return };

@@ -85,6 +85,11 @@ pub(crate) fn set_scale(ratio: Option<f32>) {
     RENDER_RATIO.store(bits, Relaxed);
 }
 
+/// How much of the screen's width is drawn while an upscaler makes the rest; nought: all of it, as far as anyone knows.
+pub(crate) fn drawn() -> f32 {
+    render_ratio().unwrap_or(0.0)
+}
+
 fn render_ratio() -> Option<f32> {
     let bits = RENDER_RATIO.load(Relaxed);
     (bits != 0).then(|| f32::from_bits(bits))

@@ -25,6 +25,7 @@
 mod engine;
 mod file;
 mod menu;
+mod ground_cache;
 mod tex_upgrades;
 
 use std::path::{Path, PathBuf};
@@ -955,12 +956,13 @@ pub unsafe fn applying(block: *mut u8) {
                     || o.title.is_none()
                     || !(draw_scale.is_some() && is_draw_scale_controlled(o.def.key)))
                     && !tex_upgrades::ours(o.def.key, was, o.title)
+                    && !ground_cache::ours(o.def.key, was, o.title)
                 {
                     o.title = Some(was);
                 }
                 // (One of ours that is not wanted any more goes back to the title's.)
                 let own = o.title.filter(|_| tex_upgrades::ours(o.def.key, was, o.title));
-                if let Some(v) = tex_upgrades::floor(o.def.key, None, o.title).or(own) {
+                if let Some(v) = tex_upgrades::floor(o.def.key, None, o.title).or_else(|| ground_cache::floor(o.def.key, o.title)).or(own) {
                     // SAFETY: as above, and writable (the caller).
                     unsafe { put(block, o.def.target, v) };
                 }
@@ -1196,6 +1198,7 @@ pub unsafe fn updating(manager: usize) {
 /// update's condition.
 pub unsafe fn asking(manager: usize) {
     hold_lod_scale();
+    crate::texture_room::frame();
     if tex_upgrades::turns() {
         give_again(tex_upgrades::KEY);
     }

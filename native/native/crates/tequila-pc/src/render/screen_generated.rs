@@ -15,6 +15,9 @@
 //! they are made on a queue for computing, while the card draws. They get the same and do the same in the same order: the pictures are the same. Two
 //! sets of [`Pictures`] take turns, so that the window still has the last while the next is made. No frame is begun before the last but one is through
 //! with it: the copies of a frame wait until what the last was made of has been read. `LARP_PC_RENDER_BESIDE=0`: on the engine's queue, as in Tequila.
+//!
+//! **Frame Warp** turns each of a frame's pictures by itself in the list that lays it into the window ([`warp::Late`]): by then the player has gone on
+//! for most of a frame since the engine read its camera. The frame's depth has to last that long, so it is copied once for each set.
 use std::sync::{Condvar, Weak};
 use std::time::Duration;
 
@@ -80,6 +83,8 @@ struct Frame {
     number: u64,
     /// Its number for Reflex, if its first picture waits: by then the engine may be at its next frame.
     marked: Option<u64>,
+    /// Frame Warp turns each of its pictures right before it is shown.
+    late: Option<warp::Late>,
 }
 
 /// What a maker of pictures is made for.
@@ -135,8 +140,11 @@ pub(super) struct Generated {
     read: [u64; 2],
     /// What the window's queue has to wait for before its next list. (Told to it right before that: a present may be on its way there now.)
     behind: Vec<(By, u64)>,
-    /// The frame's depth and movements for what is made beside the next one, which has its own copied in the meantime.
-    inputs: Option<Arc<Copies>>,
+    /// The frame's depth and movements for what is made beside the next one, which has its own copied in the meantime. If the window reads them too
+    /// ([`Self::late`]), for each of [`Self::pictures`]; else there is the first alone.
+    inputs: [Option<Arc<Copies>>; 2],
+    /// Frame Warp turns the pictures one by one.
+    late: bool,
     /// The queue that gathered the last frame.
     gathered: Option<By>,
     /// The last list of a frame that was shown as it is: neural rendering may have been in it.
@@ -315,7 +323,7 @@ impl State {
             g.earlier = None;
             if each == 0 {
                 // (Lists that still use them have them.)
-                (g.pictures, g.inputs, g.maker, g.frame, g.refused) = (Default::default(), None, None, None, None);
+                (g.pictures, g.inputs, g.maker, g.frame, g.refused) = (Default::default(), Default::default(), None, None, None);
                 generate::let_go();
             }
         }
@@ -392,6 +400,11 @@ impl State {
             }
         };
         let reset = inputs.said.reset || earlier.is_none() || stalled;
+        let late = self.warp.turns_each(&self.device, of.apart);
+        if std::mem::replace(&mut self.generated.late, late) != late {
+            // (Lists that still use them have them.)
+            self.generated.inputs = Default::default();
+        }
         let mut number = 0;
         if beside {
             let copies = self.kept(&inputs.copies)?;
@@ -404,8 +417,12 @@ impl State {
         let mut keeps = warp::Keeps::new();
         // SAFETY: an open list of ours; the engine's pictures are at home, as are ours, and all are kept with it.
         let worked = unsafe { self.neural(&list, of, &pictures, beside.then_some(&inputs.copies), &mut keeps) };
-        let turned = warp::Picture { texture: &pictures.real, size: of.size, format: of.format };
-        let field = self.warp.before_generated(&self.device, &list, turned, &inputs, &view, reset, of.apart, &mut keeps);
+        let field = if late {
+            None
+        } else {
+            let turned = warp::Picture { texture: &pictures.real, size: of.size, format: of.format };
+            self.warp.before_generated(&self.device, &list, turned, &inputs, &view, reset, of.apart, &mut keeps)
+        };
         let maker = match self.generated.maker.clone().filter(|m| m.of() == made_for) {
             Some(maker) => Ok(maker),
             None => Maker::new(&self.device, &list, made_for),
@@ -428,6 +445,15 @@ impl State {
             done
         });
         keeps.push(Box::new((pictures.clone(), inputs.copies.clone(), maker.clone().ok())));
+        if late && !beside {
+            // (The engine copies its next frame's into the same.)
+            let copies = self.kept(&inputs.copies)?;
+            // SAFETY: an open list of ours, which waits for what the window still reads of these; both are at home, and kept with it.
+            unsafe { inputs.copies.copy_to(&list, &copies) };
+            keeps.push(Box::new(copies.clone()));
+            inputs.copies = copies;
+        }
+        let late = late.then(|| warp::Late::new(inputs, view, reset, each + 1));
         if beside {
             self.goes_beside(n, keeps)?;
         } else {
@@ -453,7 +479,7 @@ impl State {
             Ok(maker) => g.maker = Some(maker),
             Err(_) => g.refused = Some(made_for),
         }
-        g.frame = Some(Frame { pictures, set, canvas: of.canvas, bright: of.bright, over_bright: of.over.is_some_and(|o| o.2), begun: false, panes: of.panes.to_vec(), number, marked: None });
+        g.frame = Some(Frame { pictures, set, canvas: of.canvas, bright: of.bright, over_bright: of.over.is_some_and(|o| o.2), begun: false, panes: of.panes.to_vec(), number, marked: None, late });
         if let Err(why) = done {
             if field.is_some() {
                 // (It may be what DLSS does not take: the next goes without.)
@@ -515,7 +541,7 @@ impl State {
         keeps.push(Box::new((pictures.clone(), copies)));
         self.goes_beside(n, keeps)?;
         let set = self.generated.set;
-        self.generated.frame = Some(Frame { pictures, set, canvas: of.canvas, bright: of.bright, over_bright: of.over.is_some_and(|o| o.2), begun: false, panes: of.panes.to_vec(), number, marked: None });
+        self.generated.frame = Some(Frame { pictures, set, canvas: of.canvas, bright: of.bright, over_bright: of.over.is_some_and(|o| o.2), begun: false, panes: of.panes.to_vec(), number, marked: None, late: None });
         self.put(One::Real).map(|()| true)
     }
 
@@ -525,14 +551,15 @@ impl State {
         Ok((n, if beside { &self.air.beside } else { &self.air.all }[n].list.clone()))
     }
 
-    /// Where the frame's depth and movements lie for what is made beside the next one.
+    /// Where the frame's depth and movements lie for what is made beside the next one, and for Frame Warp.
     fn kept(&mut self, like: &Arc<Copies>) -> Result<Arc<Copies>, String> {
-        if let Some(copies) = self.generated.inputs.as_ref().filter(|c| c.of == like.of) {
+        let at = if self.generated.late { self.generated.set } else { 0 };
+        if let Some(copies) = self.generated.inputs[at].as_ref().filter(|c| c.of == like.of) {
             return Ok(copies.clone());
         }
         let copies = Arc::new(Copies::like(&self.device, &like.depth, &like.vectors)?);
         // (Lists that still use the last have it.)
-        self.generated.inputs = Some(copies.clone());
+        self.generated.inputs[at] = Some(copies.clone());
         Ok(copies)
     }
 
@@ -675,6 +702,16 @@ impl State {
         let (whose, set) = (self.windows(), frame.set);
         let n = self.air.open(&self.device)?;
         let list = self.air.all[n].list.clone();
+        // As the player looks by now. (What a generated one does not show yet the engine's own may, which was seen later.)
+        let shown = frame.late.as_ref().and_then(|late| {
+            let (part, other) = match one {
+                One::Generated(i) => ((i + 1) as f64 / (pictures.generated.len() + 1) as f64, Some((&pictures.real, 1.0))),
+                One::Real => (1.0, None),
+            };
+            let picture = warp::Picture { texture, size: pictures.of.0, format: pictures.of.1 };
+            self.warp.as_shown(&self.device, &list, late, part, picture, other, &mut self.air.all[n].keeps)
+        });
+        let texture = shown.as_ref().unwrap_or(texture);
         // SAFETY: a plain query.
         let (buffer, view) = &chain.targets[unsafe { chain.swap.GetCurrentBackBufferIndex() } as usize];
         let over = pictures.over.as_ref().zip(pictures.of.3).map(|(t, (_, format))| Part { texture: t, format, bright: frame.over_bright });

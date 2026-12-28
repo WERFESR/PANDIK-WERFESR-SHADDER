@@ -889,7 +889,8 @@ impl Game {
         Ok(me)
     }
 
-    /// The gameplay camera's pitch and heading in degrees.
+    /// The gameplay camera's pitch and heading in radians, as the title gives them (its own SET_ENTITY_HEADING
+    /// brings a heading within -pi to pi, and what makes the rotation ends in an arc tangent; build 1.0.2.1).
     ///
     /// # Safety
     /// On the title's thread, from the deferred call.
@@ -897,7 +898,7 @@ impl Game {
         // SAFETY: GET_GAMEPLAY_CAM_ROT (order 2), a rotation packed as a place.
         let r = unsafe { self.native(super::flags::GET_GAMEPLAY_CAM_ROT, &[2]) }.ok()?;
         let (pitch, heading) = (f32::from_bits(r[0] as u32), f32::from_bits(r[1] as u32));
-        (pitch.is_finite() && heading.is_finite() && pitch.abs() <= 180.0 && heading.abs() <= 720.0).then_some((pitch, heading))
+        (pitch.is_finite() && heading.is_finite() && pitch.abs() <= 4.0 && heading.abs() <= 13.0).then_some((pitch, heading))
     }
 
     /// One update of the flying mode: the player (or the vehicle) held still, without collision, and moved by
@@ -1435,9 +1436,9 @@ fn packed(p: [f32; 3]) -> [u64; 2] {
     [u64::from(p[0].to_bits()) | u64::from(p[1].to_bits()) << 32, u64::from(p[2].to_bits())]
 }
 
-/// Where a pitch and heading (degrees, as the camera's) look: forward, and right on the ground.
+/// Where a pitch and heading (radians, as the camera's) look: forward, and right on the ground.
 fn camera_axes(pitch: f32, heading: f32) -> ([f32; 3], [f32; 3]) {
-    let (p, h) = (pitch.to_radians(), heading.to_radians());
+    let (p, h) = (pitch, heading);
     ([-h.sin() * p.cos(), h.cos() * p.cos(), p.sin()], [h.cos(), h.sin(), 0.0])
 }
 
@@ -1708,14 +1709,14 @@ mod noclip_tests {
         a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-5)
     }
 
-    /// Heading 0 looks north (+Y), 90 west (-X), as the title's headings turn; right is on the ground.
+    /// Heading 0 looks north (+Y), a quarter turn west (-X), as the title's headings turn; right is on the ground.
     #[test]
     fn the_camera_axes_follow_the_titles_headings() {
         let (f, r) = camera_axes(0.0, 0.0);
         assert!(near(f, [0.0, 1.0, 0.0]) && near(r, [1.0, 0.0, 0.0]));
-        let (f, r) = camera_axes(0.0, 90.0);
+        let (f, r) = camera_axes(0.0, std::f32::consts::FRAC_PI_2);
         assert!(near(f, [-1.0, 0.0, 0.0]) && near(r, [0.0, 1.0, 0.0]));
-        let (f, _) = camera_axes(90.0, 0.0);
+        let (f, _) = camera_axes(std::f32::consts::FRAC_PI_2, 0.0);
         assert!(near(f, [0.0, 0.0, 1.0]));
     }
 

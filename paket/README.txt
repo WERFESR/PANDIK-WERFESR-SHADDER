@@ -1,4 +1,4 @@
-PANDİK 3.0 - GTA VI, Xbox Series 1.0.2.1 dosyalarıyla Windows'ta
+PANDİK 3.1 - GTA VI, Xbox Series 1.0.2.1 dosyalarıyla Windows'ta
 ==================================================================
 
 GEREKENLER
@@ -27,7 +27,9 @@ GÖRÜNTÜ SEVİYELERİ
   Launcher > Ayarlar > Grafik'te ve oyunda F10 > Grafik'te: Çok düşük, Düşük, Orta, Yüksek, Çok yüksek, Özel.
   Uygulamadan önce sorar. Kendi ayarların saklanır; Özel'e basınca geri gelir.
   Obje ve ağaçlar gözünün önünde beliriyorsa: "Objelerin belirme mesafesi" 1.25 ya da 1.5 (FPS'i biraz düşürür).
-  Port'ta araçla giderken yollar bulanık kalıyorsa: Ayarlar > Paket ayarları > "Dokular daha çabuk netleşsin".
+  Sürerken yollar, ağaçlar geç netleşiyorsa ya da araba parçaları sonradan geliyorsa (3.1'de yeni, kapalı gelir, 10 GB ve üstü kartlar için):
+  Native'de Dokular ve sahne, Port'ta Paket ayarları: "Dokuları elde tut", "Dokuları ekrandaki boyuta göre yükle",
+  "Hızlı sürerken de netleştir", "Sahnedeki şeyler geç gelmesin". Port'ta "Dokular daha çabuk netleşsin" de.
   Yeni kurulumda Port başlatıcısı bilgisayarı bir kez inceler ve ayarları kendisi seçer; eski options.ini'ye dokunmaz.
 
 OYUNDA TUŞLAR

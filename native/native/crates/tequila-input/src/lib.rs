@@ -11,6 +11,7 @@
 pub mod actions;
 pub mod aim;
 mod band;
+pub mod cheats;
 mod chord_gate;
 mod controls_ini;
 mod engine;

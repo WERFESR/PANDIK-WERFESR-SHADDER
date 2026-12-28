@@ -59,6 +59,32 @@
    "default": "0"
   },
   {
+   "id": "titleGuards",
+   "group": "Konsol ve oyun",
+   "label": "Yeni çökme korumaları",
+   "hint": "Oyunun kendi kodundaki on yer korunur: uzun duraklatmadan dönüş, çok kalabalık sahneler, üst üste binen iş kuyrukları, iç mekanlar, eksik parçalar, menü geçişi, olmayan görev listesi, açılıştaki erken istek, olmayan model, türü bilinmeyen kayıt. O yerlere gelinmezse hiçbir şey değişmez.",
+   "type": "bool",
+   "default": "1",
+   "env": {
+    "0": {
+     "LARP_TITLE_GUARDS": "0"
+    }
+   }
+  },
+  {
+   "id": "waterGlass",
+   "group": "Konsol ve oyun",
+   "label": "Su altından camlar siyah olmasın",
+   "hint": "Kamera suyun altındayken oyun pencere ve araba camlarını siyah çizer; konsolda da böyledir. Açıkken camın arkası görünür.",
+   "type": "bool",
+   "default": "0",
+   "env": {
+    "1": {
+     "LARP_WATER_GLASS": "1"
+    }
+   }
+  },
+  {
    "id": "vsync",
    "group": "Ekran",
    "label": "Dikey eşitleme (VSync)",
@@ -130,7 +156,7 @@
    "id": "dlssInt8",
    "group": "DLSS ve kare üretimi",
    "label": "DLSS INT8 çekirdekleri",
-   "hint": "RTX 20 ve 30 kartlarda DLSS'i daha hızlı çekirdeklerle çalıştırır. Dosyaları pakette yoksa Port launcher'ında DLSS INT8 kartından indir.",
+   "hint": "RTX 20 ve 30 kartlarda DLSS'i daha hızlı çekirdeklerle çalıştırır. Dosyaları bin-native\\dlss-int8 içinde.",
    "type": "choice",
    "default": "off",
    "choices": [
@@ -176,7 +202,7 @@
    "id": "mfgUnlocker",
    "group": "DLSS ve kare üretimi",
    "label": "Kendi MFG Unlocker dosyan",
-   "hint": "Boş bırakırsan paketteki ya da Port launcher'ında indirdiğin kullanılır. Başka bir MFGUnlocker.dll için tam yolunu yaz.",
+   "hint": "Boş bırakırsan bin-native\\mfg içindeki kullanılır. Başka bir MFGUnlocker.dll için tam yolunu yaz.",
    "type": "path",
    "default": ""
   },
@@ -255,17 +281,124 @@
    "id": "dstorageCacheGb",
    "group": "Bellek",
    "label": "Açılmış veri önbelleği",
-   "hint": "Diskte tutulan açılmış oyun verisinin üst sınırı. Boş: 256 GB.",
+   "hint": "Açılmış dokular diskte durur, sonraki girişte işlemci yeniden açmaz. Boş: 256 GB'a kadar, ama yalnız diskte 40 GB'tan fazla boş yer varsa. Sayı yazarsan 6 GB boş kalması yeter. 0: kapalı.",
    "type": "number",
    "default": "",
    "env": {
     "*": {
-     "LARP_DSTORAGE_CACHE_GB": "{0}"
+     "LARP_DSTORAGE_CACHE_GB": "{0}",
+     "LARP_KEEP_MIN_FREE_MB": "6144"
     }
    },
    "min": 0,
    "max": 100000,
    "unit": "GB"
+  },
+  {
+   "id": "directReads",
+   "group": "Bellek",
+   "label": "Oyun dosyalarını doğrudan diskten oku",
+   "hint": "Oyun dosyaları Windows'un dosya önbelleğinden geçmez; o önbellek dolup boşalırken oyunun belleğini diske atmaz. 16 GB RAM'li bilgisayarda oyun SSD'deyken aç. Sabit diskteki dosyalar yine önbellekten okunur.",
+   "type": "bool",
+   "default": "0",
+   "env": {
+    "1": {
+     "LARP_DSTORAGE_DIRECT": "1"
+    }
+   }
+  },
+  {
+   "id": "ramProtect",
+   "group": "Bellek",
+   "label": "Oyunun RAM'ini koru",
+   "hint": "RAM azalınca Windows önce boştaki programları diske atar, oyunu değil. Belleğin en az %45'i oyunda kalır (2 ile 8 GB arası). Ek bellek kullanmaz.",
+   "type": "bool",
+   "default": "0",
+   "env": {
+    "1": {
+     "LARP_WORKING_SET_MIN_MB": "auto"
+    }
+   }
+  },
+  {
+   "id": "cardReserve",
+   "group": "Bellek",
+   "label": "Ekran kartı belleğini ayırt",
+   "hint": "Windows'tan oyunun ekran kartı belleğini kartta tutması istenir; başka programlar yer isteyince oyunun dokuları RAM'e taşınmaz. 3 ile 12 GB arası kartlar için.",
+   "type": "bool",
+   "default": "0",
+   "env": {
+    "1": {
+     "LARP_CARD_RESERVE": "auto"
+    }
+   }
+  },
+  {
+   "id": "textureKeep",
+   "group": "Dokular ve sahne",
+   "label": "Dokuları elde tut",
+   "hint": "Oyun, yarım saniye ekranda görünmeyen dokunun net halini bellekte yer olsa da atar; kamerayı çevirince diskten yeniden okur ve o şey bir süre bulanık kalır. Açıkken yer oldukça 15 saniye tutar. Oyunun doku havuzu, ekran kartı ya da RAM daralınca kendiliğinden oyunun süresine döner.",
+   "type": "bool",
+   "default": "0",
+   "env": {
+    "1": {
+     "LARP_TEXTURE_KEEP": "15"
+    }
+   }
+  },
+  {
+   "id": "finerTextures",
+   "group": "Dokular ve sahne",
+   "label": "Dokuları ekrandaki boyuta göre yükle",
+   "hint": "DLSS, FSR ve XeSS ile oyun görüntüyü küçük çizer ve dokuları da o küçük boya göre yükler; büyütülünce zemin bulanık kalır. Açıkken dokular ekrandaki boya göre yüklenir, en çok bir kademe daha net. Yalnız bellek bolken çalışır; 10 GB ve üstü kartlar için.",
+   "type": "bool",
+   "default": "0",
+   "env": {
+    "1": {
+     "LARP_FINER_TEXTURES": "1"
+    }
+   }
+  },
+  {
+   "id": "driveTextures",
+   "group": "Dokular ve sahne",
+   "label": "Hızlı sürerken de netleştir",
+   "hint": "Oyun 100 km/sa üstünde küçük şeylerin dokusunu hiç, büyüklerinkini yarım netleştirir. Açıkken okuma yetiştiği sürece hepsi netleşir. Okuma sırası uzayınca iki yardımcı iş parçacığı devreye girer. Oyun SSD'deyken aç.",
+   "type": "bool",
+   "default": "0",
+   "env": {
+    "1": {
+     "LARP_FAST_DRIVE_TEXTURES": "1",
+     "LARP_READ_HELPERS": "2"
+    }
+   }
+  },
+  {
+   "id": "worldLoader",
+   "group": "Dokular ve sahne",
+   "label": "Sahnedeki şeyler geç gelmesin",
+   "hint": "Ağaçları, araba parçalarını ve binaları sahneye koyan iş parçacığı oyunda en düşük öncelikle çalışır; işlemci doluyken sırası gelmez ve parçalar sonradan belirir. Açıkken yalnız geç kaldığında öncelik alır. Yakındaki küçük şeylerin bir anlığına kaybolup geri gelmesini de önler. 12 iş parçacığı ve altı işlemciler için; FPS'i çok az düşürebilir.",
+   "type": "bool",
+   "default": "0",
+   "env": {
+    "1": {
+     "LARP_WORLD_LOADER": "late",
+     "LARP_NEAR_DETAIL": "1"
+    }
+   }
+  },
+  {
+   "id": "aniso16",
+   "group": "Dokular ve sahne",
+   "label": "Eğik zemin net olsun (16x)",
+   "hint": "Yol, kaldırım ve duvarlar uzağa doğru bulanıklaşmaz. Ekran kartına biraz iş ekler.",
+   "type": "bool",
+   "default": "0",
+   "env": {
+    "1": {
+     "LARP_ANISO_ALL": "1"
+    }
+   }
   },
   {
    "id": "cpuProfile",
@@ -336,6 +469,19 @@
    "default": "1"
   },
   {
+   "id": "abovePriority",
+   "group": "İşlemci",
+   "label": "Oyuna öncelik ver",
+   "hint": "İşlemci dolduğunda oyun, yanında açık programlardan önce çalışır. Port'ta da vardır.",
+   "type": "bool",
+   "default": "0",
+   "env": {
+    "1": {
+     "LARP_ABOVE_NORMAL": "1"
+    }
+   }
+  },
+  {
    "id": "keyboardMouse",
    "group": "Klavye, fare ve kol",
    "label": "Klavye ve fare",
@@ -393,6 +539,19 @@
     "auto": {},
     "*": {
      "LARP_XBOX_LED": "{0}"
+    }
+   }
+  },
+  {
+   "id": "stickyKeys",
+   "group": "Klavye, fare ve kol",
+   "label": "Yapışkan tuşlar penceresi çıkmasın",
+   "hint": "Oyun öndeyken Shift'e art arda basınca Windows'un Yapışkan Tuşlar penceresi açılmaz. Oyundan çıkınca Windows ayarın eski hâline döner.",
+   "type": "bool",
+   "default": "0",
+   "env": {
+    "1": {
+     "LARP_STICKY_KEYS_GUARD": "1"
     }
    }
   },
@@ -608,6 +767,77 @@
    "hint": "Oyun açılmadan önce Port ile Native'in kayıtlarından en yenisi ikisine de konur, eskisi yedeklenir. Kapalıyken ikisinin kayıtları ayrı kalır.",
    "type": "bool",
    "default": "1"
+  },
+  {
+   "id": "achievements",
+   "group": "PANDİK",
+   "label": "Başarımları kaydet",
+   "hint": "Oyunun kazandığını söylediği başarımlar Başarımlar sayfasında görünür; oyunda kazanınca bildirim çıkar ve duraklatma menüsüne bir Başarımlar satırı eklenir. Port'un kayıtları ilk açılışta alınır.",
+   "type": "bool",
+   "default": "0",
+   "env": {
+    "1": {
+     "LARP_ACHIEVEMENTS": "1"
+    }
+   }
+  },
+  {
+   "id": "trPatch",
+   "group": "PANDİK",
+   "label": "Türkçe yama",
+   "hint": "Port'taki Türkçe yamayı (turkceoyna.com) Native'de de yükler; oyunun dili İngilizce olmalı. Yama Port için yazıldı, Native'de daha denenmedi: oyun açılmazsa ya da yazılar İngilizce kalırsa kapat.",
+   "type": "bool",
+   "default": "0",
+   "env": {
+    "1": {
+     "LARP_HOST_NAME": "GTA6.exe"
+    }
+   }
+  },
+  {
+   "id": "discord",
+   "group": "PANDİK",
+   "label": "Discord durumu",
+   "hint": "Discord'da oyunda ne yaptığın görünür: yaya mı araçta mı, hızın, aranman, oyundaki saat. Yalnız bu bilgisayardaki Discord ile konuşur.",
+   "type": "bool",
+   "default": "0",
+   "env": {
+    "1": {
+     "LARP_DISCORD": "1"
+    }
+   }
+  },
+  {
+   "id": "discordAppId",
+   "group": "PANDİK",
+   "label": "Discord uygulama numarası",
+   "hint": "Discord geliştirici sayfasında yaptığın uygulamanın numarası (15 ile 19 rakam). Boş: Port'un ayarındaki numara kullanılır.",
+   "type": "number",
+   "default": null,
+   "env": {
+    "*": {
+     "LARP_DISCORD_APP_ID": "{0}"
+    }
+   },
+   "min": 100000000000000,
+   "max": 9223372036854775807,
+   "unit": ""
+  },
+  {
+   "id": "ownTrainer",
+   "group": "PANDİK",
+   "label": "Kendi trainer'ını da başlat",
+   "hint": "Port launcher'ının Çalışma dosyaları sayfasında seçtiğin enjektörü (trainer.ini) Native'de de başlatır. Native'in programı tequila.exe adıyla çalışır; yalnız GTA6.exe arayan enjektörler onu bulamaz. F4 menüsü bunsuz da vardır.",
+   "type": "bool",
+   "default": "0"
+  },
+  {
+   "id": "detailedLogs",
+   "group": "PANDİK",
+   "label": "Ayrıntılı günlükler",
+   "hint": "Oyun açıkken RAM, disk, işlemci ve ekran kartı saniyede bir yazılır; oyun kapanınca her takılmanın yanında bilgisayarın o an ne yaptığı görünür (logs\\native\\izleme).",
+   "type": "bool",
+   "default": "0"
   },
   {
    "id": "cache_dir",

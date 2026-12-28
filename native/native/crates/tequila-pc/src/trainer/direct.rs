@@ -103,6 +103,11 @@ pub(super) fn base() -> usize {
     crate::scripthook::base()
 }
 
+/// The player's own body in the title's memory.
+pub(super) fn player() -> Option<usize> {
+    read::<usize>(base() + PLAYER_PED).filter(|&p| plausible(p))
+}
+
 /// Reads `T` from the title's memory; `None` when it can't be read.
 pub(super) fn read<T: Copy + Default>(at: usize) -> Option<T> {
     if at < 0x10000 {
@@ -614,6 +619,8 @@ mod tests {
         assert!(UNCHECKED.iter().all(|u| code_at(u.fault, u.code) && code_at(u.reject, u.reject_code)));
         assert!(super::super::WIND_VECTOR_CODE.iter().all(|&(rva, code)| code_at(rva, code)));
         assert!(crate::engine::cutscene_bars::is_in(&image));
+        super::super::pandik::check();
+        assert!(super::super::pandik::all_there(), "the Port's options");
     }
 
     #[test]

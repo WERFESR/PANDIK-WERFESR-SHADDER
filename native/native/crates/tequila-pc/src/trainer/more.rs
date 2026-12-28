@@ -146,7 +146,7 @@ fn step(rot: [f32; 3], m: [f32; 4], dist: f32) -> [f32; 3] {
     std::array::from_fn(|i| d * (fwd[i] * m[0] + right[i] * m[1] + if i == 2 { m[2] } else { 0.0 }))
 }
 
-fn cam_rot() -> Option<[f32; 3]> {
+pub(super) fn cam_rot() -> Option<[f32; 3]> {
     call(N::GetGameplayCamRot, &[2]).map(|r| to_v3(&r))
 }
 

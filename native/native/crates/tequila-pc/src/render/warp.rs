@@ -10,7 +10,12 @@
 //! The interface is no part of the picture and stays where it is. A picture the engine drew it into (`LARP_UI_PLANE_4K=0`) is not turned: the
 //! interface would swim with it.
 //!
-//! A frame's depth and camera come from [`generate`], as those for generated pictures do. With DLSS making those, the engine's picture is turned before
+//! A frame's depth and camera come from [`generate`], as those for generated pictures do.
+//!
+//! **With generated pictures that our window shows** (DLSS's and FSR's) each picture, the generated ones too, is turned by itself right before it is
+//! shown ([`Late`]): the generator gets the engine's as it is, and what the player did until a picture is seen counts for that one. (Before, the
+//! engine's alone was turned before the others were made, up to a frame before it was seen itself, and not at all with FSR.) It is done with our own
+//! programs. `LARP_FRAME_WARP_EACH=0`, where NVIDIA's library is to turn them, and where Streamline shows them: the engine's picture is turned before
 //! they are made, about the eye alone, and DLSS is told of the turn by a field of where everything went. From Darner's `dlss/framewarp.rs` and
 //! Tequila's `crates/larp-gpu/src/framewarp.rs` (GPL-3.0-or-later).
 use std::any::Any;
@@ -31,7 +36,7 @@ mod foretell;
 mod own;
 
 pub(super) use foretell::ConsumedInput;
-use foretell::{CameraTuning, now_ns, orbit_view, pose};
+use foretell::{CameraTuning, Prediction, now_ns, orbit_view, pose};
 use own::{Own, Target};
 
 /// NGX's number for it.
@@ -81,6 +86,8 @@ struct Tuning {
     /// With generated pictures too (`WITH_FG`), told of the turn (`FG_FIELD`).
     generated: bool,
     field: bool,
+    /// Each of them by itself, right before it is shown (`EACH`).
+    each: bool,
     /// How much of the picture is mirrored on each side (`EDGE_PAD`).
     edge: u32,
     /// So late does what was read count (`INPUT_DELAY_MS`), to see what it does.
@@ -117,6 +124,7 @@ fn tuning() -> &'static Tuning {
             nvidia: nvidia_said(said("BACKEND").as_deref()),
             generated: yes(said("WITH_FG").as_deref(), true),
             field: yes(said("FG_FIELD").as_deref(), true),
+            each: yes(said("EACH").as_deref(), true),
             edge: edge(said("EDGE_PAD").as_deref()),
             late_ns: (late.clamp(0.0, 50.0) * 1e6) as u64,
             trace: yes(said("TRACE").as_deref(), false),
@@ -186,7 +194,7 @@ enum Now {
     /// The last picture had nothing to be turned for.
     Ready,
     Turns,
-    /// Another generator than DLSS makes pictures, or the environment keeps it from those, or there is black beside them.
+    /// Who generates pictures shows them by itself and cannot be told, or the environment keeps it from those, or there is black beside them.
     Aside,
     /// DLSS refused the field.
     FieldRefused,
@@ -343,23 +351,32 @@ fn foretold(view: &View, size: [u32; 2], taken: ConsumedInput, reset: bool, abou
     if let Some(to) = tests::told(view) {
         return Some(to);
     }
-    let t = tuning();
-    let fresh = reset
-        || locked()
-        || taken.generation != AGAIN.load(Relaxed)
-        || taken.first != crate::engine::first_person::on()
-        || taken.vehicle != DRIVES.load(Relaxed);
+    let fresh = reset || another(taken);
     let said = {
         let mut pose = pose();
         pose.knee = nvidias();
-        pose.predict(view, taken, now_ns(), t.late_ns, fresh, f32::from_bits(REACH.load(Relaxed)).into())
+        pose.predict(view, taken, now_ns(), tuning().late_ns, fresh, reach())
     };
+    aimed(view, size, taken, &said, about_the_eye)
+}
+
+/// What the game had taken is of another view than the player's now: nothing is foretold from it.
+fn another(taken: ConsumedInput) -> bool {
+    locked() || taken.generation != AGAIN.load(Relaxed) || taken.first != crate::engine::first_person::on() || taken.vehicle != DRIVES.load(Relaxed)
+}
+
+fn reach() -> f64 {
+    f32::from_bits(REACH.load(Relaxed)).into()
+}
+
+/// The camera that was foretold for a picture of this size; none: it looks hardly anywhere else.
+fn aimed(view: &View, size: [u32; 2], taken: ConsumedInput, said: &Prediction, about_the_eye: bool) -> Option<Target> {
     note(if said.calibrating { Now::Learns } else { Now::Ready });
     let [right, up] = said.turn;
     let degrees = right.hypot(up).to_degrees();
     AGE.store((said.age_ms as f32).to_bits(), Relaxed);
     DEGREES.store((degrees as f32).to_bits(), Relaxed);
-    if t.trace {
+    if tuning().trace {
         tracing::info!("Frame Warp: {said:?} (the camera went {:?}, {:?} off), {taken:?}", said.observed, said.error);
     }
     let radius = if about_the_eye { 0.0 } else { said.radius };
@@ -372,6 +389,40 @@ fn foretold(view: &View, size: [u32; 2], taken: ConsumedInput, reset: bool, abou
         foretell::translate(&mut to, said.translation);
     }
     Some(Target { view: to, deep: taken.first || radius != 0.0, before: said.before })
+}
+
+// ---- Pictures that are turned one by one -------------------------------------------------------------------------------------------------
+
+/// A frame whose pictures, the generated ones and its own, are each turned right before they are shown.
+pub(super) struct Late {
+    inputs: Inputs,
+    view: View,
+    /// What it taught of the camera; none: it has nothing before it.
+    seen: Option<foretell::Seen>,
+    /// So many are shown of it.
+    pictures: u32,
+}
+
+impl Late {
+    /// Once for each frame. `inputs`: whose depth stays as it is until the last of its pictures is shown.
+    pub(super) fn new(inputs: Inputs, view: View, reset: bool, pictures: u32) -> Late {
+        let taken = inputs.consumed;
+        let fresh = reset || another(taken);
+        let seen = {
+            let mut pose = pose();
+            pose.knee = false;
+            pose.learn(&view, taken, now_ns(), fresh)
+        };
+        Late { inputs, view, seen, pictures }
+    }
+
+    /// The camera a picture `part` of the way (1: the frame's own) from the frame before was made for, and what the game had taken by then.
+    fn drawn(&self, part: f64) -> (View, ConsumedInput) {
+        match &self.seen {
+            Some(seen) if part < 1.0 => seen.between(&self.view, self.inputs.consumed, part),
+            _ => (self.view, self.inputs.consumed),
+        }
+    }
 }
 
 // ---- The library's part -------------------------------------------------------------------------------------------------------------------
@@ -709,6 +760,90 @@ impl Warp {
             return self.said(device, list, picture.size, view, view).ok();
         }
         Some(field)
+    }
+
+    /// Whether the frame's pictures are each to be turned right before they are shown ([`Late`]); else [`Self::before_generated`] has a say. `apart`: the
+    /// interface is not in them.
+    pub(super) fn turns_each(&mut self, device: &ID3D12Device, apart: bool) -> bool {
+        if !wanted() {
+            self.own.let_go();
+            return false;
+        }
+        let t = tuning();
+        t.generated && t.each && apart && !nvidias() && self.ready(device)
+    }
+
+    /// One of a frame's pictures as the player looks by now, right before it is shown: another texture, at home. None: it is shown as it is. `part`: how
+    /// far it lies from the frame before to this one (1: its own). `other`: a picture of the same frame that shows more of what comes into view, and
+    /// where that lies.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn as_shown(
+        &mut self,
+        device: &ID3D12Device,
+        list: &ID3D12GraphicsCommandList7,
+        late: &Late,
+        part: f64,
+        picture: Picture,
+        other: Option<(&ID3D12Resource, f64)>,
+        keeps: &mut Keeps,
+    ) -> Option<ID3D12Resource> {
+        if !wanted() {
+            return None;
+        }
+        let (drawn, taken) = late.drawn(part);
+        #[cfg(test)]
+        let told = tests::told(&drawn);
+        #[cfg(not(test))]
+        let told = None;
+        let to = match told {
+            Some(to) => to,
+            None => {
+                let Some(seen) = late.seen.as_ref().filter(|_| !another(late.inputs.consumed)) else {
+                    note(Now::Ready);
+                    self.own.forgets();
+                    return None;
+                };
+                let said = pose().aim(&drawn, taken, seen, now_ns(), tuning().late_ns, reach(), Some(late.pictures));
+                aimed(&drawn, picture.size, taken, &said, false)?
+            }
+        };
+        let done = if to.deep {
+            self.beside_itself(device, picture).and_then(|into| {
+                let i = &late.inputs;
+                let inputs = Inputs { copies: i.copies.clone(), moves: i.moves, said: i.said, view: Some(drawn), consumed: taken };
+                let to = Target { before: self.own.last(), ..to };
+                self.own.record(device, list, picture, &inputs, &drawn, &to, false, &into, keeps).map(|()| into)
+            })
+        } else {
+            let other = other.map(|(texture, part)| (texture, late.drawn(part).0));
+            self.own.turns(device, list, picture, late.inputs.said.inverted, &drawn, &to.view, other.as_ref().map(|o| (o.0, &o.1)), keeps)
+        };
+        match done {
+            Ok(texture) => {
+                note(Now::Turns);
+                BY_NVIDIA.store(false, Relaxed);
+                if TURNED.fetch_add(1, Relaxed) == 0 {
+                    tracing::info!("Frame Warp: programs of our own turn the pictures now: this one of {:?} by {:.2}°", picture.size, f32::from_bits(DEGREES.load(Relaxed)));
+                }
+                keeps.push(Box::new(texture.clone()));
+                Some(texture)
+            }
+            Err(why) => {
+                give_up(&why);
+                self.own.let_go();
+                None
+            }
+        }
+    }
+
+    /// A texture of ours like `picture`, which is shown in its place.
+    fn beside_itself(&mut self, device: &ID3D12Device, picture: Picture) -> Result<ID3D12Resource, String> {
+        if let Some(shown) = self.shown.as_ref().filter(|s| (s.1, s.2) == (picture.size, picture.format)) {
+            return Ok(shown.0.clone());
+        }
+        let texture = generate::texture(device, &generate::plain(picture.size, picture.format, D3D12_RESOURCE_FLAG_NONE))?;
+        self.shown = Some((texture.clone(), picture.size, picture.format));
+        Ok(texture)
     }
 
     /// DLSS's pictures are made of one that cannot be turned.

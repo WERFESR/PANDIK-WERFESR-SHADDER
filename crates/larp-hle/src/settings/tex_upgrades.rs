@@ -66,6 +66,7 @@ impl Room {
 #[derive(Clone, Copy, Debug)]
 struct Card {
     dedicated: u64,
+    /// What is needed: without the textures nobody shows, which go as soon as there is something else to hold.
     used: u64,
     /// What may be used before memory is given back; 0 while nothing is known of it.
     target: u64,
@@ -75,6 +76,7 @@ struct Card {
 
 fn card() -> Card {
     let (used, target, short) = larp_gpu::cardmem::room().unwrap_or_default();
+    let used = used.saturating_sub(larp_gpu::cardmem::free_on_demand());
     Card { dedicated: larp_gpu::card_memory().unwrap_or(0), used, target, short }
 }
 

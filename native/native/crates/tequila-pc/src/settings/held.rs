@@ -89,6 +89,9 @@ pub(super) fn held(key: &'static str, chosen: Option<f64>, own: Option<f64>) -> 
     if let Some(step) = tex_upgrades::floor(key, chosen, own) {
         return Some(step);
     }
+    if key == "ground_cache" {
+        return ground_cache(chosen, own, crate::render::card_memory(), switch("LARP_TITLE_GROUND_CACHE", yes));
+    }
     // (The engine without its own anti-aliasing does not shake its camera, and an upscaler of ours needs that.)
     if key == "taa" && chosen == Some(0.0) && ours_makes_it_large() && !switch("LARP_ALLOW_TAA_OFF", |n| std::env::var(n).is_ok_and(|v| v.trim() == "1")) {
         return Some(1.0);
@@ -100,6 +103,18 @@ pub(super) fn held(key: &'static str, chosen: Option<f64>, own: Option<f64>) -> 
         "shadow_soft_shadows" if switch("LARP_SOFT_SHADOWS_LOW", yes) || switch("LARP_SOFT_SHADOWS_ABOVE_LOW", no) => at_most(now, own, 0.0),
         _ => now,
     }
+}
+
+/// The size of the ground's cache where the player says nothing: the largest takes 80 MB more than the engine's own, the next one 24 MB
+/// (`engine/ground.rs`). `LARP_TITLE_GROUND_CACHE=1` keeps the engine's.
+fn ground_cache(chosen: Option<f64>, own: Option<f64>, card: u64, keeps_title: bool) -> Option<f64> {
+    // (A card of 6 GB reports about 5.8 GiB, one of 4 about 3.9.)
+    let room = match card >> 20 {
+        5_500.. => 2.0,
+        3_500.. => 1.0,
+        _ => 0.0,
+    };
+    chosen.or((!keeps_title && own.is_some_and(|v| v < room)).then_some(room))
 }
 
 /// Asked once a frame: whether the engine has to hear anew how many textures it may sharpen a frame, as the room on the card changed and the player
@@ -233,6 +248,17 @@ mod tests {
                 assert_eq!(opted_in(rule.free, value), words, "{}", rule.free);
             }
         }
+    }
+
+    #[test]
+    fn the_card_decides_how_much_ground_is_kept_unless_the_player_does() {
+        let gib = |hundredths: u64| (hundredths << 30) / 100;
+        let of = |card| ground_cache(None, Some(0.0), card, false);
+        assert_eq!([0, 195, 390, 580, 780, 1170].map(|v| of(gib(v))), [None, None, Some(1.0), Some(2.0), Some(2.0), Some(2.0)]);
+        // The engine's own is never made smaller, and stays where that is wanted.
+        assert_eq!(ground_cache(None, Some(2.0), gib(390), false), None);
+        assert_eq!(ground_cache(None, Some(0.0), gib(1170), true), None);
+        assert_eq!([Some(0.0), Some(1.0)].map(|v| ground_cache(v, Some(2.0), gib(1170), false)), [Some(0.0), Some(1.0)]);
     }
 
     #[test]

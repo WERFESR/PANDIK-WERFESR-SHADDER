@@ -107,7 +107,7 @@ pub(crate) fn part() -> Option<f32> {
 
 /// The same of what the engine was told last, which is what it draws ([`frame_begins`] has it told anew a moment after the player's wish): the size it
 /// got by the size of the output, once it has asked. (Whole tiles, the bound for very wide pictures and Series S make that another than the wish.)
-pub(super) fn drawn_part() -> Option<f32> {
+pub(crate) fn drawn_part() -> Option<f32> {
     let now = (*held(&TAKEN)).unwrap_or_else(asked);
     let told = Some(DRAWN.load(Relaxed)).filter(|&bits| bits != 0);
     (now.who != Who::Own).then(|| f32::from_bits(told.unwrap_or(now.part)))

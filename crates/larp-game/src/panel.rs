@@ -73,7 +73,7 @@ pub static SHEETS: [Sheet; 3] = [
                 "Dokular",
                 "Textures",
                 &[
-                    "texture_detail", "texture_quality", "texture_streaming_quality", "mip_bias", "vehicle_max_texture_quality", "ped_max_texture_quality", "ped_prop_max_texture_quality",
+                    "texture_detail", "texture_quality", "texture_streaming_quality", "ground_cache", "mip_bias", "vehicle_max_texture_quality", "ped_max_texture_quality", "ped_prop_max_texture_quality",
                     "weapon_max_texture_quality", "decal_quality", "decoration_resolution_shift", "pom_quality",
                 ],
             ),
@@ -309,6 +309,7 @@ pub fn said(text: String, tongue: Tongue) -> String {
         ("Fell back to DLSS SR after driver refusals.", "Sürücü kabul etmedi, normal DLSS çalışıyor."),
         ("Unavailable (NGX SuperSamplingDenoising missing; check bin/dlss/nvngx_dlssd.dll).", "Kullanılamıyor: bin\\dlss\\nvngx_dlssd.dll eksik."),
         ("Needs the layer's upscaler (DLSS or FSR) on.", "Önce görüntü büyütücü (DLSS ya da FSR) açık olmalı."),
+        ("Intel XeLL has its place with XeSS frame generation.", "XeSS kare üretimiyle bu işi Intel XeLL yapar."),
         ("Paused while XeSS frame generation uses Intel XeLL.", "XeSS kare üretimi çalışırken durur."),
         ("Given to the driver at the title's next frame.", "Bir sonraki karede geçerli."),
         ("The driver refused the mode.", "Sürücü bu kipi kabul etmedi."),
