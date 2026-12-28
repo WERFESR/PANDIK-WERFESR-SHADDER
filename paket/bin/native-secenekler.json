@@ -230,6 +230,19 @@
    }
   },
   {
+   "id": "fgShadowMotion",
+   "group": "DLSS ve kare üretimi",
+   "label": "Üretilen karelerde gölge düzeltmesi",
+   "hint": "Oyun, hareket eden bir gölgenin hareketini kare üretimine söylemez; üretilen karede araban ilerler, altındaki gölge yerinde kalır ve çift görünür. Açıkken gölgenin nereye gittiği iki kareden bulunur ve üreticiye verilir. Yalnız FSR kare üretiminde çalışır: DLSS gölgeyi zaten kendi buluyor. DLSS 5 açıkken devreye girmez.",
+   "type": "bool",
+   "default": "0",
+   "env": {
+    "1": {
+     "LARP_FG_SHADOW_MOTION": "1"
+    }
+   }
+  },
+  {
    "id": "streamBudget",
    "group": "Bellek",
    "label": "Doku ve model belleği",
@@ -347,6 +360,19 @@
    }
   },
   {
+   "id": "texturesAround",
+   "group": "Dokular ve sahne",
+   "label": "Çevreyi önceden netleştir",
+   "hint": "Oyun ağaçların ve binaların net dokusunu ancak onlar ekrana girince ister; kamerayı çevirince önce kaba hali görünür, sonra netleşir. Açıkken çevredeki 120 metre, hangi yöne bakarsan bak önceden netleşir. Ekran kartı, RAM ya da disk zorlanınca mesafe kendiliğinden kısalır. Biraz daha fazla ekran kartı belleği ve disk okuması ister.",
+   "type": "bool",
+   "default": "0",
+   "env": {
+    "1": {
+     "LARP_TEXTURES_AROUND": "120"
+    }
+   }
+  },
+  {
    "id": "finerTextures",
    "group": "Dokular ve sahne",
    "label": "Dokuları ekrandaki boyuta göre yükle",
@@ -397,6 +423,19 @@
    "env": {
     "1": {
      "LARP_ANISO_ALL": "1"
+    }
+   }
+  },
+  {
+   "id": "lightProbes",
+   "group": "Dokular ve sahne",
+   "label": "Araba altı gölgesi karıncalanmasın",
+   "hint": "Araba altındaki ve köşelerdeki yumuşak gölge, ekranı karelere bölüp her kareden bir ölçüm alarak hesaplanır. DLSS, FSR ya da XeSS oyunu küçük çizdirince ölçüm sayısı dörtte bire kadar düşer, gölge koyulaşıp karıncalanır. Açıkken ölçüm tam boydaki sıklığa çıkar. Performans, dengeli ve kalite kipinde ekran kartına biraz iş ekler (RTX 3060'ta kare başına yaklaşık 1,5 ile 4 ms, hesapla); tam boyda hiçbir şey değişmez.",
+   "type": "bool",
+   "default": "0",
+   "env": {
+    "1": {
+     "LARP_LIGHT_PROBES": "1"
     }
    }
   },

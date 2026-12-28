@@ -22,6 +22,8 @@
 //! larger one of it, and have textures read finer for that: finer than what was loaded. The title has a number for just that, but takes 1 for it with
 //! every quality of its streaming. With room it becomes the screen's width over the drawn picture's, one level at the most ([`finer`]).
 //!
+//! The fourth is for what stands around the camera and is not in view: [`around`].
+//!
 //! The number of the third rule and the place it is read at were found by Darner (`engine/finer.rs`, as in Tequila 0.7.2, GPL-3.0-or-later), who came
 //! upon the rule for fast drives, too.
 //!
@@ -35,6 +37,8 @@ use std::sync::atomic::{
 };
 use std::sync::{Mutex, PoisonError};
 use std::time::Instant;
+
+mod around;
 
 /// The image these places were read in.
 const BUILD: &str = "b99f876b74d4a77f03af5f878223b27bd647b5c35a79d5decd9f716504239e93";
@@ -329,6 +333,8 @@ unsafe fn turn() {
         told.full = [told.full[0].max(now.full[0]), told.full[1].max(now.full[1])];
         (now, is_fast())
     };
+    // SAFETY: by contract.
+    unsafe { around::turn(&now) };
     let (share, why) = share(&now);
     let wanted = (WANTED.load(Relaxed) as f32 * share) as u32;
     let more = towards(MORE.load(Relaxed), wanted, share == 0.0);
@@ -375,7 +381,9 @@ extern "system" fn look(table: usize) {
 }
 
 extern "system" fn over(age: u16, life: u16) -> bool {
-    u32::from(age) >= end(life.into(), MORE.load(Relaxed))
+    // (Those of the fourth rule are asked for again as long as they are wanted.)
+    let more = if life == around::LIFE { 0 } else { MORE.load(Relaxed) };
+    u32::from(age) >= end(life.into(), more)
 }
 
 extern "system" fn step_at_speed(wanted: u8, has: u8, object: usize) -> u32 {
@@ -456,11 +464,16 @@ pub fn install(blake3_hex: &str, base: usize) {
         tracing::warn!("textures kept: {KEEP}={} is no number of seconds from 0 to 60: the title's half second", keep.unwrap_or_default());
         0
     });
-    if more == 0 && !fast && !fine {
+    let far = std::env::var(around::AROUND).ok();
+    let metres = around::metres(far.as_deref()).unwrap_or_else(|| {
+        tracing::warn!("textures around: {}={} is no number of metres from 20 to 250: only what is in view", around::AROUND, far.unwrap_or_default());
+        0
+    });
+    if more == 0 && !fast && !fine && metres == 0 {
         return;
     }
     if !blake3_hex.eq_ignore_ascii_case(BUILD) {
-        tracing::warn!("textures kept: not known for this build: as the title has it ({KEEP}, {FAST}, {FINE})");
+        tracing::warn!("textures kept: not known for this build: as the title has it ({KEEP}, {FAST}, {FINE}, {})", around::AROUND);
         return;
     }
     // SAFETY: the mapped image of the build, before any title thread runs.
@@ -476,13 +489,30 @@ pub fn install(blake3_hex: &str, base: usize) {
                 if fine { "shown needs them, where there is room" } else { "drawn" }
             );
         }
-        Err(why) => tracing::warn!("textures kept: as the title has it: {why}"),
+        Err(why) => {
+            tracing::warn!("textures kept: as the title has it: {why}");
+            return;
+        }
+    }
+    if metres == 0 {
+        return;
+    }
+    let trees = !std::env::var(around::TREES).is_ok_and(|v| matches!(v.trim(), "0" | "off"));
+    // SAFETY: as above, and [`BASE`] is set.
+    match unsafe { around::place(base, metres, trees) } {
+        Ok(()) => tracing::info!(
+            "textures around: what stands within {metres} m of the camera has them fine before it is in view, where there is room for them ({}); the trees there {} ({})",
+            around::AROUND,
+            if trees { "too" } else { "as the title has them" },
+            around::TREES
+        ),
+        Err(why) => tracing::warn!("textures around: only what is in view: {why}"),
     }
 }
 
 /// Whether [`frame`] is worth its question.
 pub fn wants_room() -> bool {
-    WANTED.load(Relaxed) != 0 || ASKED.load(Relaxed) != 0 || LARGER.load(Relaxed) != 0
+    WANTED.load(Relaxed) != 0 || ASKED.load(Relaxed) != 0 || LARGER.load(Relaxed) != 0 || around::wanted()
 }
 
 /// A frame is over, and this is the room there is now.
@@ -504,6 +534,11 @@ pub fn line() -> Option<String> {
         std::mem::replace(&mut *told, Told { look, ..Told::NEW })
     };
     (told.frames > 0).then(|| said(&told))
+}
+
+/// How it went with the textures around the camera, for the log.
+pub fn around_line() -> Option<String> {
+    around::line()
 }
 
 fn said(told: &Told) -> String {

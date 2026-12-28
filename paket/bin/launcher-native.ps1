@@ -9,6 +9,7 @@ $ErrorActionPreference = 'Stop'
 $NtAsked = @{ Test = [bool]$SelfTest; Png = $RenderPng; Root = $PackageRoot }
 . (Join-Path $PSScriptRoot 'launcher.ps1') -AsLibrary -PackageRoot $NtAsked.Root
 . (Join-Path $PSScriptRoot 'native.ps1')
+. (Join-Path $PSScriptRoot 'native-oneri.ps1')
 Initialize-NativePaths $script:Root
 Read-NativeDefs
 $script:LogPath = Join-Path ([IO.Path]::GetTempPath()) 'pandik-native-launcher.log'
@@ -43,7 +44,6 @@ function Get-TrState { return 'none' }
 function Get-GameRunning { return ((Get-NativeRunning) -eq 'game') }
 function Update-FpsView { }
 function Sync-RtCombo { }
-function Start-Analysis { Update-NtFiles }
 
 # Shader kartı (shader.ps1): Native'in kendi komutu ve dosyaları.
 function Get-ShaderLogPath { return $script:NtShaderLog }
@@ -142,8 +142,13 @@ $script:NtXaml = @'
               </StackPanel>
             </Border>
 
-            <TextBlock Text="HAZIR AYARLAR" Style="{StaticResource Sec}" Margin="2,8,0,4"/>
-            <TextBlock Style="{StaticResource Dim}" Margin="2,0,0,12" Text="Tequila'nın kendi hazır ayarları. Karta tıkla: ne değişeceğini gösteririz, onaylarsan uygulanır ve kaydedilir. Çok düşükten çok yükseğe hazır seviyeler Ayarlar > Grafik'te."/>
+            <TextBlock Text="BU BİLGİSAYARA GÖRE" Style="{StaticResource Sec}" Margin="2,8,0,4"/>
+            <TextBlock x:Name="OwnNote" Style="{StaticResource Dim}" Margin="2,0,0,12"/>
+            <UniformGrid x:Name="OwnPanel" Columns="2"/>
+            <TextBlock x:Name="OwnWarn" Foreground="{StaticResource Orange}" FontSize="12.5" TextWrapping="Wrap" Margin="2,0,0,12" Visibility="Collapsed"/>
+
+            <TextBlock Text="TEQUILA'NIN HAZIR AYARLARI" Style="{StaticResource Sec}" Margin="2,8,0,4"/>
+            <TextBlock Style="{StaticResource Dim}" Margin="2,0,0,12" Text="Motorun kendi hazır ayarları, bilgisayarına bakmaz. Karta tıkla: ne değişeceğini gösteririz, onaylarsan uygulanır ve kaydedilir. Çok düşükten çok yükseğe hazır seviyeler Ayarlar > Grafik'te."/>
             <UniformGrid x:Name="PresetPanel" Columns="3"/>
 
             <TextBlock Text="OYUN KAYITLARI" Style="{StaticResource Sec}" Margin="2,8,0,10"/>
@@ -441,19 +446,76 @@ function Get-Presets($Traits, $Sys = $null) {
         [pscustomobject]@{ Id = [string]$p.id; Title = [string]$p.label; Desc = [string]$p.about; Detail = [string]$p.about; F10 = $f; Opt = $o }
     }
 }
+# Bu bilgisayara göre olanlar (native-oneri.ps1); analiz bitmeden boş.
+function Get-OwnPresets {
+    if (-not $script:Sys -or -not $script:Sys.MainGpu) { return @() }
+    $script:NtFacts = Get-NtFacts $script:Sys (Get-GpuTraits $script:Sys) $script:St.OptCur ([string]$script:St.F10Cur['resolution']) (Read-NativeSessions)
+    return @(Get-NtOwnPresets $script:NtFacts)
+}
+# Karta basılınca hesap o anki ayarlarla yeniden yapılır.
+function Get-PresetPlan([string]$Id) {
+    $script:Presets = @(@(Get-OwnPresets) + @(Get-Presets $null))
+    $p = $script:Presets | Where-Object { $_.Id -eq $Id } | Select-Object -First 1
+    return @{ Preset = $p; Result = (Resolve-Preset $p $script:Schema $script:St.F10Cur $script:St.OptCur) }
+}
 function Update-Presets {
     $u = $script:UI
-    $script:Presets = @(Get-Presets $null)
-    $u.PresetPanel.Children.Clear()
+    $own = @(Get-OwnPresets); $base = @(Get-Presets $null)
+    $script:Presets = @($own + $base)
+    $u.PresetPanel.Children.Clear(); $u.OwnPanel.Children.Clear()
+    if ($own.Count) {
+        $f = $script:NtFacts
+        $u.OwnNote.Text = "$($own[0].Plan.Reasons -join ' ') $(if ($f.Sessions) { "FPS tahminleri kendi son $($f.Sessions) oturumuna göre düzeltildi." } else { 'FPS tahminleri bir RTX 3060 ile ölçülenden hesaplandı; ilk 5 dakikalık oyundan sonra senin ölçümlerinle düzelir.' }) Kalabalık ve ağaçlık yerlerde yaklaşık beşte bir düşer."
+        $n = @(Get-NtNotes $f); $u.OwnWarn.Text = ($n -join "`n"); $u.OwnWarn.Visibility = $(if ($n.Count) { 'Visible' } else { 'Collapsed' })
+    } else {
+        $u.OwnNote.Text = $(if ($script:AnaBusy -or -not $script:AnaPS) { 'Bilgisayarın inceleniyor: ekran kartı, işlemci, bellek, diskler ve ekran...' } else { 'Ekran kartı okunamadı; bilgisayara göre ayar çıkarılamıyor.' })
+        $u.OwnWarn.Visibility = 'Collapsed'
+    }
     foreach ($p in $script:Presets) {
+        $mine = $null -ne $p.PSObject.Properties['Plan']
         $sp = New-Object Windows.Controls.StackPanel
         $t = New-Object Windows.Controls.TextBlock; $t.Text = $p.Title; $t.FontSize = 17; $t.FontWeight = 'Bold'; $t.Foreground = [Windows.Media.Brushes]::White
         $a = New-Object Windows.Controls.TextBlock; $a.Text = $p.Desc; $a.Style = $script:Win.FindResource('Dim'); $a.Margin = '0,8,0,0'
-        [void]$sp.Children.Add($t); [void]$sp.Children.Add($a)
+        [void]$sp.Children.Add($t)
+        if ($mine) { $l = New-Object Windows.Controls.TextBlock; $l.Text = $p.Line; $l.FontSize = 12.5; $l.FontWeight = 'SemiBold'; $l.TextWrapping = 'Wrap'; $l.Margin = '0,6,0,0'; $l.Foreground = $script:Win.FindResource('Orange'); [void]$sp.Children.Add($l); $a.Margin = '0,6,0,0' }
+        [void]$sp.Children.Add($a)
         $b = New-Object Windows.Controls.Button; $b.Style = $script:Win.FindResource('PresetBtn'); $b.Content = $sp; $b.Tag = $p.Id; $b.Margin = '0,0,14,14'
         $b.Add_Click({ param($snd, $ea) Invoke-Guard { Invoke-PresetFlow ([string]$snd.Tag) } })
-        [void]$u.PresetPanel.Children.Add($b)
+        [void]$(if ($mine) { $u.OwnPanel } else { $u.PresetPanel }).Children.Add($b)
     }
+}
+
+# Bilgisayarın incelenmesi arkada sürer (birkaç saniye), pencere beklemez.
+function Start-Analysis {
+    Update-NtFiles
+    if ($script:AnaBusy) { return }
+    $script:AnaBusy = $true
+    $ps = [powershell]::Create()
+    [void]$ps.AddScript('function Get-SystemInfo {' + ${function:Get-SystemInfo}.ToString() + "}`nGet-SystemInfo -Root `$args[0] -CacheDir `$args[1]").AddArgument($script:Root).AddArgument((Get-NativeCacheDir $script:St.OptOrig))
+    $script:AnaPS = $ps; $script:AnaAsync = $ps.BeginInvoke()
+    $script:AnaTimer = New-Object Windows.Threading.DispatcherTimer; $script:AnaTimer.Interval = [TimeSpan]::FromMilliseconds(400)
+    $script:AnaTimer.Add_Tick({ if ($script:AnaAsync.IsCompleted) { $script:AnaTimer.Stop(); Invoke-Guard { Complete-Analysis } } })
+    $script:AnaTimer.Start()
+}
+function Complete-Analysis {
+    try { $script:Sys = $script:AnaPS.EndInvoke($script:AnaAsync) | Select-Object -Last 1 } catch { Write-Log ('analiz hatasi: ' + $_.Exception.Message) }
+    try { $script:AnaPS.Dispose() } catch { }
+    $script:AnaBusy = $false
+    Update-Presets
+    # Yeni kurulum: oyuncunun daha hiç ayarı yok, bu bilgisayarınki bir kez kendiliğinden yazılır. Eski ayarlara dokunulmaz.
+    if ($script:NtNew -and (Set-NtFirstRun)) {
+        Sync-F10Rows; Sync-Options; Update-Levels; Update-Dirty
+        if (Save-All) { Set-Status 'Bilgisayarın incelendi, sana en uygun ayarlar kendiliğinden yapıldı. Dilediğini değiştirebilirsin.' 'ok' }
+    }
+}
+function Set-NtFirstRun {
+    $script:NtNew = $false
+    # (Analiz birkaç saniye sürer: bu arada kendisi bir şey seçtiyse, kaydettiyse ya da oyunu açtıysa karışılmaz.)
+    if ((Get-Changes).Count -gt 0 -or (Test-Path -LiteralPath $script:OptPath) -or (Test-Path -LiteralPath $script:NtSettings) -or (Get-GameRunning)) { return $false }
+    $p = $script:Presets | Where-Object { $_.Id -eq 'auto' } | Select-Object -First 1
+    if (-not $p) { return $false }
+    foreach ($c in (Resolve-Preset $p $script:Schema $script:St.F10Cur $script:St.OptCur).Changes) { if ($c.Kind -eq 'f10') { $script:St.F10Cur[$c.Key] = $c.New } else { $script:St.OptCur[$c.Key] = $c.New } }
+    return $true
 }
 
 function Update-NtSaves {
@@ -793,6 +855,7 @@ function Invoke-NtRender([string]$OutDir) {
     $u = $script:UI; $root = $w.Content
     $script:SdState = '{"state":"small","listed":104000,"ready":101300,"missing":2700,"more_known":0,"refused":0,"blobs":101300,"behind":false,"adapter":"NVIDIA GeForce RTX 3060","driver":"32.0.16.1088","made_with":"32.0.16.1088","same_driver":true,"same_engine":true,"same_settings":true}' | ConvertFrom-Json
     Show-ShaderState
+    $script:Sys = Get-SystemInfo -Root $script:Root -CacheDir (Get-NativeCacheDir $script:St.OptOrig); Update-Presets
     $pages = @(@(0, -1, 'oyna'), @(0, -1, 'oyna-uzun'))
     $n = $u.SetTabs.Items.Count
     for ($i = 0; $i -lt $n; $i++) { $pages += , @(1, $i, ('ayarlar-' + (@(Get-Sheets | ForEach-Object { $_.Id }) + 'kontroller', 'baslatma')[$i])) }
@@ -832,6 +895,41 @@ function Invoke-NtSelfTest {
     T 'bozuk değer reddedilir' (-not (Test-NativeOption 'vsync' 'on') -and -not (Test-NativeOption 'streamBudget' '12x') -and -not (Test-NativeOption 'dsHapticsGainDb' '25') -and -not (Test-NativeOption 'mfgUnlocker' 'C:\x.exe') -and -not (Test-NativeOption 'yok' '1'))
     T 'eksi ve boş sayı' ((Test-NativeOption 'dsHapticsGainDb' '-24') -and (Test-NativeOption 'streamBudget' ''))
     # Hazır ayarlar ve seviyeler: her anahtar ve değer şemada.
+    # Bu bilgisayara göre olanlar: farklı bilgisayarlarda hangi görüntüyü seçtikleri, her değerin geçerliliği.
+    $pc = { param([string]$Gpu, [double]$Gb, [string]$Cpu, [int]$Th, [double]$Ram, [string]$Disk, [string]$Mode, $Rows = @(), [double]$Free = 100)
+        $g = [pscustomobject]@{ Name = $Gpu; Vendor = $(if ($Gpu -match 'NVIDIA') { 'NVIDIA' } elseif ($Gpu -match 'AMD') { 'AMD' } else { 'Intel' }); VramBytes = $Gb * 1GB; Mode = $Mode }
+        $y = [pscustomobject]@{ Gpus = @($g); MainGpu = $g; Cpu = [pscustomobject]@{ Name = $Cpu; Threads = $Th }; Ram = [pscustomobject]@{ TotalGB = $Ram }
+            GameDrive = [pscustomobject]@{ Kind = $Disk; Letter = 'D' }; CacheDrive = [pscustomobject]@{ Kind = 'SSD'; FreeGB = $Free } }
+        $f = Get-NtFacts $y (Get-GpuTraits $y) (Copy-Map $script:OptDefaults) '' $Rows
+        $m = @{}; foreach ($x in @(Get-NtOwnPresets $f)) { $m[$x.Id] = $x }; $m['facts'] = $f; return $m }
+    $rows = @([pscustomobject]@{ resolution = '2560x1440'; upscaler = 'dlss'; mode = 'balanced'; frame_generation = '2x'; minutes = '23.4'; samples = '152'; fps_p50 = '19.8' }
+        [pscustomobject]@{ resolution = '2560x1440'; upscaler = 'dlss'; mode = 'native'; frame_generation = 'off'; minutes = '28.3'; samples = '289'; fps_p50 = '19.1' }
+        [pscustomobject]@{ resolution = '2560x1440'; upscaler = 'dlss'; mode = 'native'; frame_generation = 'off'; minutes = '2'; samples = '289'; fps_p50 = '60' })
+    $pcs = [ordered]@{
+        mid = (& $pc 'NVIDIA GeForce RTX 3060' 11.9 'AMD Ryzen 5 5500' 12 15.9 'SSD' '1920x1080 @ 239 Hz' $rows 22)
+        ti = (& $pc 'NVIDIA GeForce RTX 3060 Ti' 8 'AMD Ryzen 5 5600X 6-Core Processor' 12 16 'SSD' '1920x1080 @ 144 Hz')
+        top = (& $pc 'NVIDIA GeForce RTX 4090' 24 'AMD Ryzen 7 7800X3D 8-Core Processor' 16 32 'SSD' '3840x2160 @ 120 Hz')
+        amd = (& $pc 'AMD Radeon RX 6700 XT' 12 '12th Gen Intel(R) Core(TM) i5-12400F' 12 32 'SSD' '2560x1440 @ 165 Hz')
+        old = (& $pc 'NVIDIA GeForce GTX 1650' 4 'Intel(R) Core(TM) i5-9400F CPU @ 2.90GHz' 6 8 'HDD' '1920x1080 @ 60 Hz')
+        arc = (& $pc 'Intel(R) Arc(TM) B580 Graphics' 12 'AMD Ryzen 5 7600' 12 32 'SSD' '2560x1600 @ 120 Hz') }
+    foreach ($n in $pcs.Keys) {
+        foreach ($w in 'auto', 'picture', 'smooth', 'response') {
+            $p = $pcs[$n][$w]; $r = Resolve-Preset $p $script:Schema (Copy-Map $script:St.F10Orig) (Copy-Map $script:St.OptOrig)
+            T "bu PC: $n $w atlanan yok ($(@($r.Skipped | ForEach-Object { $_.Key + '=' + $_.Value }) -join ', '))" ($r.Skipped.Count -eq 0 -and $p.Plan.Fps -ge 5 -and [bool]$p.Line)
+            T "bu PC: $n $w denenmemiş ayarı açmaz" (@('ramProtect', 'texturesAround', 'lightProbes', 'fgShadowMotion', 'modsKeepJobs', 'cache_dir' | Where-Object { $p.Opt.Contains($_) }).Count -eq 0)
+        }
+        T "bu PC: $n en akıcı en az otomatik kadar hızlı" ($pcs[$n].smooth.Plan.Pick.Ms -le $pcs[$n].auto.Plan.Pick.Ms + 0.01 -and $pcs[$n].picture.F10['frame_generation'] -eq 'off' -and $pcs[$n].response.F10['frame_generation'] -eq 'off')
+    }
+    $m = $pcs.mid; $k = $m.facts
+    T "bu PC: ölçülen oturumlar tahmini düzeltir ($($k.By))" ($k.Sessions -eq 2 -and [math]::Abs($k.By - 1) -lt 0.12)
+    T "bu PC: 3060 ($($m.auto.Line) / $($m.picture.Line) / $($m.smooth.Line) / $($m.response.Line))" ($m.auto.F10['resolution'] -eq '2560x1440' -and $m.auto.F10['upscaler_mode'] -eq 'quality' -and $m.auto.F10['frame_generation'] -eq '2x' -and $m.picture.F10['upscaler_mode'] -eq 'native' -and [math]::Abs($m.picture.Plan.Fps - 19) -le 2 -and $m.auto.Opt['console'] -eq 'series-x' -and $m.response.F10['reflex'] -eq 'boost')
+    T 'bu PC: 22 GB boş yere 9 GB pay' ($m.auto.Opt['dstorageCacheGb'] -eq '9' -and -not $pcs.ti.auto.Opt.Contains('dstorageCacheGb'))
+    T "bu PC: 8 GB kart Series S ($($pcs.ti.auto.Line))" ($pcs.ti.auto.Opt['console'] -eq 'series-s' -and $pcs.ti.auto.Opt['finerTextures'] -eq '0' -and $pcs.ti.picture.Plan.Pick.Mode -ne 'native' -or $pcs.ti.picture.Plan.Pick.Name -eq '1080p')
+    T "bu PC: 4090 4K ($($pcs.top.auto.Line))" ($pcs.top.auto.F10['resolution'] -eq '3840x2160' -and $pcs.top.auto.F10['frame_generator'] -eq $(if ($pcs.top.facts.Streamline) { 'dlss' } else { 'fsr' }) -and $pcs.top.auto.Opt['dlssInt8'] -eq 'off')
+    T "bu PC: AMD ve Arc ($($pcs.amd.auto.Line) / $($pcs.arc.auto.Line))" ($pcs.amd.auto.F10['upscaler'] -eq 'fsr' -and $pcs.amd.auto.F10['frame_generator'] -eq 'fsr' -and $pcs.arc.auto.F10['upscaler'] -eq 'xess' -and $pcs.arc.auto.F10['resolution'] -eq '2560x1600')
+    T "bu PC: eski bilgisayar ($($pcs.old.auto.Line))" ($pcs.old.auto.F10['resolution'] -eq '1920x1080' -and $pcs.old.auto.Opt['directReads'] -eq '0' -and $pcs.old.auto.Opt['driveTextures'] -eq '0' -and @(Get-NtNotes $pcs.old.facts).Count -eq 2)
+    T 'bu PC: işlemci gücü' ((Get-CpuPower 'AMD Ryzen 7 9800X3D 8-Core Processor' 16) -eq 2.0 -and (Get-CpuPower 'AMD Ryzen 5 5500' 12) -eq 1.0 -and (Get-CpuPower 'Intel(R) Core(TM) i7-13700K' 24) -eq 1.5 -and (Get-CpuPower 'Intel(R) Core(TM) i5-13400F' 16) -eq 1.25 -and (Get-CpuPower 'bilinmeyen' 0) -eq 1.0)
+    $keepSys = $script:Sys; $script:Sys = $null; T 'bu PC: analiz yokken kart yok' (@(Get-OwnPresets).Count -eq 0); $script:Sys = $keepSys
     foreach ($p in @(Get-Presets $null)) {
         $r = Resolve-Preset $p $script:Schema (Copy-Map $script:St.F10Orig) (Copy-Map $script:St.OptOrig)
         T "hazır ayar $($p.Id): atlanan yok ($(@($r.Skipped | ForEach-Object { $_.Key + '=' + $_.Value }) -join ', '))" ($r.Skipped.Count -eq 0)
@@ -853,9 +951,9 @@ function Invoke-NtSelfTest {
     $tg = [ordered]@{}; foreach ($k in $o.Keys) { $tg[$k] = $o[$k] }; $tg['titleGuards'] = '0'; $tg['waterGlass'] = '1'; $te = Get-NativeEnvironment $tg 'X:\oyun' $cpu
     T 'çökme korumaları ve su altı camı' ($te['LARP_TITLE_GUARDS'] -eq '0' -and $te['LARP_WATER_GLASS'] -eq '1' -and -not $e.Contains('LARP_TITLE_GUARDS') -and -not $e.Contains('LARP_WATER_GLASS'))
     # (Geç gelen dokular ve parçalar: hiçbiri istenmeden motora gitmez.)
-    $tx = [ordered]@{}; foreach ($k in $o.Keys) { $tx[$k] = $o[$k] }; foreach ($k in 'textureKeep', 'finerTextures', 'driveTextures', 'worldLoader', 'aniso16') { $tx[$k] = '1' }; $xe = Get-NativeEnvironment $tx 'X:\oyun' $cpu
-    $late = [ordered]@{ LARP_TEXTURE_KEEP = '15'; LARP_FINER_TEXTURES = '1'; LARP_FAST_DRIVE_TEXTURES = '1'; LARP_READ_HELPERS = '2'; LARP_WORLD_LOADER = 'late'; LARP_NEAR_DETAIL = '1'; LARP_ANISO_ALL = '1' }
-    T 'geç gelen dokular' (@($late.Keys | Where-Object { [string]$xe[$_] -cne $late[$_] -or $e.Contains($_) }).Count -eq 0)
+    $tx = [ordered]@{}; foreach ($k in $o.Keys) { $tx[$k] = $o[$k] }; foreach ($k in 'textureKeep', 'texturesAround', 'finerTextures', 'driveTextures', 'worldLoader', 'aniso16', 'lightProbes', 'fgShadowMotion') { $tx[$k] = '1' }; $xe = Get-NativeEnvironment $tx 'X:\oyun' $cpu
+    $late = [ordered]@{ LARP_TEXTURE_KEEP = '15'; LARP_TEXTURES_AROUND = '120'; LARP_FINER_TEXTURES = '1'; LARP_FAST_DRIVE_TEXTURES = '1'; LARP_READ_HELPERS = '2'; LARP_WORLD_LOADER = 'late'; LARP_NEAR_DETAIL = '1'; LARP_ANISO_ALL = '1'; LARP_LIGHT_PROBES = '1'; LARP_FG_SHADOW_MOTION = '1' }
+    T 'geç gelen dokular ve gölge ayarları' (@($late.Keys | Where-Object { [string]$xe[$_] -cne $late[$_] -or $e.Contains($_) }).Count -eq 0)
     # (Modlar: Port'un klasörü ve çalışma klasörü; kapalıyken hiçbiri.)
     $mo = [ordered]@{}; foreach ($k in $o.Keys) { $mo[$k] = $o[$k] }; $mo['mods'] = '0'; $mo['modsKeepJobs'] = '1'; $me = Get-NativeEnvironment $mo 'X:\oyun' $cpu
     $hasMods = Test-Path -LiteralPath (Join-Path $script:Root 'bin\mods')
@@ -974,6 +1072,13 @@ function Invoke-NtSelfTest {
     T 'küçük karta uyarı' (@((Get-LevelQuestion 4).Points).Count -eq $w + 1 -and @((Get-LevelQuestion 3).Points).Count -eq $w); $script:CardGb = $null
     $script:UI.Tabs.SelectedIndex = 4; Update-TrophyView; T 'başarımlar sayfası' ($script:UI.TrophyList.Children.Count -eq 55 -and ($script:UI.TrophyRaw.Text -like '*Başlatma > PANDİK*' -or [string]$script:St.OptCur['achievements'] -eq '1') -and $script:NtTrophy -like '*birlikte sayılır*')
     Undo-All; T 'geri al' ((Get-Changes).Count -eq 0)
+    # İlk açılış: önerilen ayar yalnız oyuncunun hiç ayarı yokken, bir kez.
+    $keep = $script:OptPath, $script:NtSettings, $script:Presets, $script:St.OptOrig, $script:St.OptCur; $script:Presets = @($pcs.top.auto)
+    T 'ilk açılış: dosyası olana karışmaz' (-not (Set-NtFirstRun) -or -not (Test-Path -LiteralPath $keep[0]))
+    Undo-All; $script:OptPath = 'X:\yok.ini'; $script:NtSettings = 'X:\yok2.ini'; $script:St.OptOrig = Copy-Map $script:OptDefaults; $script:St.OptCur = Copy-Map $script:OptDefaults
+    T 'ilk açılış: önerilen seçilir' ((Set-NtFirstRun) -and [string]$script:St.F10Cur['resolution'] -eq '3840x2160' -and [string]$script:St.OptCur['textureKeep'] -eq '1' -and $script:NtNew -eq $false)
+    Undo-All; $script:St.OptCur['vsync'] = $(if ([string]$script:St.OptOrig['vsync'] -eq '1') { '0' } else { '1' }); T 'ilk açılış: oyuncu bir şey seçtiyse karışmaz' (-not (Set-NtFirstRun))
+    $script:OptPath, $script:NtSettings, $script:Presets, $script:St.OptOrig, $script:St.OptCur = $keep; Undo-All
     foreach ($s in 'nothing', 'driver', 'unchecked', 'not_ready', 'small', 'ready') {
         $script:SdState = [pscustomobject]@{ state = $s; listed = 10; ready = 5; missing = 5; more_known = 0; refused = 0; blobs = 5; behind = $false; adapter = 'NVIDIA X'; driver = '32.0.16.1088'; made_with = '32.0.15.9999'; same_engine = $true; same_settings = $true }
         $w = Get-ShaderWords $script:SdState; T "shader durumu $s" ([bool]$w.Title -and [bool]$w.Text -and ($w.Ask -eq ($s -eq 'ready')))
@@ -999,6 +1104,7 @@ if (-not $script:Schema) {
     exit 1
 }
 Initialize-KeyCanon; Set-CtlMode
+$script:NtNew = -not (Test-Path -LiteralPath $script:OptPath) -and -not (Test-Path -LiteralPath $script:NtSettings)
 if (-not (Test-Path -LiteralPath $script:OptPath) -and (Test-Path -LiteralPath $script:OptDefaultPath)) { try { New-NativeOptions $script:OptDefaultPath $script:OptPath (Get-CardGb) } catch { Write-Log "options-native.ini olusturulamadi: $($_.Exception.Message)" } }
 Initialize-State
 if ($NtAsked.Test) { exit (Invoke-NtSelfTest) }
@@ -1006,7 +1112,7 @@ if ($NtAsked.Png) { Invoke-NtRender $NtAsked.Png; exit 0 }
 
 [void](Build-MainWindow)
 try { [Windows.Threading.Dispatcher]::CurrentDispatcher.add_UnhandledException({ param($snd, $ea) Write-Log ('Yakalanmamış hata: ' + $ea.Exception.Message); $ea.Handled = $true }) } catch { }
-$script:Win.Add_ContentRendered({ Invoke-Guard { Start-ShaderCheck } })
+$script:Win.Add_ContentRendered({ Invoke-Guard { Start-ShaderCheck; Start-Analysis; Update-Presets } })
 $gameTimer = New-Object Windows.Threading.DispatcherTimer
 $gameTimer.Interval = [TimeSpan]::FromSeconds(3)
 $gameTimer.Add_Tick({ Invoke-Guard { if ($script:UI.StartView.Visibility -ne 'Visible') { Update-GameState } } })

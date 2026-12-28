@@ -186,7 +186,7 @@ fn inputs_reach_the_present_after_their_list_and_keep_a_reset() {
     let one = || texture(&gpu.device, &plain([64, 32], DXGI_FORMAT_R16G16_FLOAT, D3D12_RESOURCE_FLAG_NONE)).unwrap();
     let copies = Arc::new(Copies { depth: one(), vectors: one(), of: [(64, 32, 34); 2] });
     let inputs = |x: f32, reset| Inputs { copies: copies.clone(), moves: true, said: Said { reset, jitter: [x, 0.0], ..SAID }, view: None, consumed: Default::default() };
-    let mut way = Way { pending: Vec::new(), ran: None };
+    let mut way = Way::new();
     let x = |i: &Option<Inputs>| i.as_ref().map(|i| (i.said.jitter[0], i.said.reset));
     way.recorded(10, inputs(1.0, true));
     way.recorded(11, inputs(2.0, false));
@@ -202,6 +202,41 @@ fn inputs_reach_the_present_after_their_list_and_keep_a_reset() {
     assert_eq!(way.pending.len(), 8);
 }
 
+#[test]
+fn a_cut_the_engine_does_not_tell_of_is_one_all_the_same() {
+    let fov = 60f32.to_radians();
+    let view = |at: [f32; 3], degrees: f32| View::of(&camera_at(at, degrees.to_radians()), [900.0, 0.2], fov, true).unwrap();
+    let before = view([4000.0, 1200.0, 30.0], 10.0);
+    // A car at 300 km/h with ten frames a second, a quick turn, and both: that is how one moves.
+    for (at, degrees) in [([4008.3, 1200.0, 30.0], 10.0), ([4000.0, 1200.0, 30.0], 65.0), ([4006.0, 1206.0, 30.0], -40.0)] {
+        assert!(!view(at, degrees).cut_from(&before), "{at:?} {degrees}");
+    }
+    for (at, degrees) in [([4026.0, 1200.0, 30.0], 10.0), ([4000.0, 1200.0, 30.0], 75.0), ([4000.0, 1200.0, 30.0], 190.0)] {
+        assert!(view(at, degrees).cut_from(&before), "{at:?} {degrees}");
+    }
+    let through_a_scope = View { fov: before.fov - 0.4, ..before };
+    assert!(through_a_scope.cut_from(&before) && !View { fov: before.fov - 0.1, ..before }.cut_from(&before));
+
+    let Some(gpu) = crate::render::testgpu::Gpu::get() else { return };
+    let one = || texture(&gpu.device, &plain([64, 32], DXGI_FORMAT_R16G16_FLOAT, D3D12_RESOURCE_FLAG_NONE)).unwrap();
+    let copies = Arc::new(Copies { depth: one(), vectors: one(), of: [(64, 32, 34); 2] });
+    let mut way = Way::new();
+    let mut goes = |list, view: Option<View>, taken: bool| {
+        way.recorded(list, Inputs { copies: copies.clone(), moves: true, said: SAID, view, consumed: Default::default() });
+        way.ran(list);
+        let reset = way.ran.as_ref().unwrap().said.reset;
+        if taken {
+            way.ran = None;
+        }
+        reset
+    };
+    let (here, there) = (view([0.0; 3], 0.0), view([90.0, 0.0, 0.0], 0.0));
+    assert!(!goes(1, Some(here), true) && !goes(2, Some(here), true), "the first has none before it, and then nothing moves");
+    // (Nobody showed the cut's own: the next still has nothing before it.)
+    assert!(goes(3, Some(there), false) && goes(4, Some(there), true) && !goes(5, Some(there), true));
+    assert!(!goes(6, None, true) && !goes(7, Some(here), true), "without a camera nobody knows, and the frame after it has none before");
+}
+
 fn camera_at(at: [f32; 3], yaw: f32) -> Camera {
     let (s, c) = yaw.sin_cos();
     Camera { matrix: [[c, 0.0, -s, 0.0], [0.0, 1.0, 0.0, 0.0], [s, 0.0, c, 0.0], [at[0], at[1], at[2], 1.0]], near: 0.2, far: 900.0, degrees: 60.0, aspect: 1.5 }
@@ -212,6 +247,13 @@ pub(in super::super) const SAID_SMALL: Said = Said { render: [640, 360], vectors
 
 /// For whoever tries the window with it.
 pub(in super::super) const SAID_LARGE: Said = Said { render: [1280, 720], vectors_size: [1280, 720], ..SAID };
+
+/// Of a camera with these axes (right, up, back) and place.
+pub(in super::super) fn view_with([right, up, back, at]: [[f32; 3]; 4], [near, far]: [f32; 2], fov: f32, aspect: f32) -> View {
+    let row = |v: [f32; 3], w| [v[0], v[1], v[2], w];
+    let camera = Camera { matrix: [row(right, 0.0), row(up, 0.0), row(back, 0.0), row(at, 1.0)], near, far, degrees: fov.to_degrees(), aspect };
+    View::of(&camera, [near, far], fov, true).expect("a camera")
+}
 
 pub(in super::super) fn view_at(x: f32) -> View {
     View::of(&camera_at([x, 0.0, 0.0], 0.0), [900.0, 0.2], 60f32.to_radians(), true).unwrap()

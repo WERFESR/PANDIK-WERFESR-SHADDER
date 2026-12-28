@@ -352,7 +352,8 @@ unsafe fn probe_spacing_drift(base: usize) -> Option<(i32, i32, i32)> {
     unsafe {
         let tier: i32 = read(base, GI_TIER);
         let index = usize::try_from(tier).ok().filter(|&t| t <= 3)?;
-        let row: i32 = read(base, GI_ROWS + index * GI_ROW);
+        // (Squares of ours are not in the row: `LARP_LIGHT_PROBES`.)
+        let row: i32 = larp_loader::light_probes::ours().map_or_else(|| read(base, GI_ROWS + index * GI_ROW), |side| side as i32);
         let live: i32 = read(base, PROBE_CLAMP);
         spacing_drifted(row, live).then_some((tier, row, live))
     }

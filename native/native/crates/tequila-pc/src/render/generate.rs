@@ -362,6 +362,16 @@ impl View {
         mul(&mul(&mul(&self.from_clip, &self.to_world), &other.from_world), &other.to_clip)
     }
 
+    /// Whether the camera is somewhere else than in the frame `before`, and did not just move there: by more than 25 metres, turned by more than 60
+    /// degrees, or sees 20 degrees more or less. Such a picture has nothing in common with the last, and one made between the two would show both at
+    /// once, smeared. (The engine tells its upscaler of most cuts, but not of each. The bounds are those of clancy-larp 2.2, GPL-3.0-or-later.)
+    pub(super) fn cut_from(&self, before: &View) -> bool {
+        let moved: f64 = (0..3).map(|i| (self.to_world[3][i] - before.to_world[3][i]).powi(2)).sum();
+        // (What a turn leaves of the axes: 1 + 2 cos of its angle.)
+        let left: f64 = (0..3).flat_map(|a| (0..3).map(move |i| self.to_world[a][i] * before.to_world[a][i])).sum();
+        moved > 25.0 * 25.0 || left < 2.0 || (self.fov - before.fov).abs() > 0.35
+    }
+
     /// Right, up, forward, and where it is.
     pub(super) fn axes(&self) -> [[f32; 3]; 4] {
         let row = |i: usize, sign: f64| [0, 1, 2].map(|j| (self.to_world[i][j] * sign) as f32);
@@ -514,7 +524,9 @@ impl Copies {
             MipLevels: d.MipLevels,
             ..plain([d.Width as u32, d.Height], d.Format, d.Flags & D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL)
         };
-        Ok(Copies { depth: texture(device, &like(&descs[0]))?, vectors: texture(device, &like(&descs[1]))?, of: Copies::are(depth, vectors) })
+        let mut moves = like(&descs[1]);
+        moves.Flags |= super::shadowmotion::flags(moves.Format);
+        Ok(Copies { depth: texture(device, &like(&descs[0]))?, vectors: texture(device, &moves)?, of: Copies::are(depth, vectors) })
     }
 
     /// Records a copy of these into others like them, both at home before and after.
@@ -553,9 +565,15 @@ pub(super) fn copy(list: &ID3D12GraphicsCommandList7, depth: &Tex, vectors: &Tex
 }
 
 /// The upscaler's work is in `list`, which is open: the frame's depth and movements are copied behind it. Nothing, if nobody wants them.
-/// [`recorded`] has to follow.
-pub(super) fn copied(list: &ID3D12GraphicsCommandList7, depth: &Tex, vectors: &Tex, said: Said) -> Option<Inputs> {
-    let generates = matches!(wanted(), Ok(1..));
+/// `color`: the picture it was made of. [`recorded`] has to follow.
+pub(super) fn copied(list: &ID3D12GraphicsCommandList7, color: &Tex, depth: &Tex, vectors: &Tex, said: Said) -> Option<Inputs> {
+    let request = asked();
+    let generates = matches!(wanted_by(request), Ok(1..));
+    // (The model of the finished picture reads the same copy, and needs what the surfaces do.)
+    let shadows = generates && super::shadowmotion::wanted(request.1) && !super::neural::asked();
+    if !shadows {
+        super::shadowmotion::rests();
+    }
     if !generates && !super::warp::wanted() {
         return None;
     }
@@ -574,6 +592,17 @@ pub(super) fn copied(list: &ID3D12GraphicsCommandList7, depth: &Tex, vectors: &T
     if view.is_none() && !SAID.swap(true, Relaxed) {
         tracing::warn!("frame generation: a frame without: the camera is not the one of the upscaler: {camera:?}, planes {:?}, angle {}", said.planes, said.fov);
     }
+    if shadows {
+        let color = (&color.resource, super::passes::plain(DXGI_FORMAT(color.format as i32)));
+        let of = super::shadowmotion::Of { color, depth: &copies.depth, vectors: &copies.vectors, said: &said, view: view.as_ref() };
+        let mut device: Option<ID3D12Device> = None;
+        // SAFETY: a plain question.
+        if unsafe { copies.depth.GetDevice(&mut device) }.is_ok()
+            && let Some(device) = device
+        {
+            super::shadowmotion::record(&device, list, &of);
+        }
+    }
     let consumed = super::warp::seen(view.filter(|_| !said.reset));
     Some(Inputs { copies, moves, said, view, consumed })
 }
@@ -584,9 +613,25 @@ struct Way {
     pending: Vec<(u64, Inputs)>,
     /// Its list went to the card, and no present took it yet.
     ran: Option<Inputs>,
+    /// The camera of the last frame that went to the card.
+    seen: Option<View>,
 }
 
-static WAY: Mutex<Way> = Mutex::new(Way { pending: Vec::new(), ran: None });
+impl Way {
+    const fn new() -> Way {
+        Way { pending: Vec::new(), ran: None, seen: None }
+    }
+}
+
+static WAY: Mutex<Way> = Mutex::new(Way::new());
+/// Cuts the engine did not tell of.
+static CUTS: AtomicU32 = AtomicU32::new(0);
+
+/// `LARP_FG_CUTS=0`: only those cuts count that the engine tells of.
+fn looks_for_cuts() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| super::dlss_inputs::says("LARP_FG_CUTS"))
+}
 static ANY: AtomicBool = AtomicBool::new(false);
 
 impl Way {
@@ -601,6 +646,13 @@ impl Way {
     fn ran(&mut self, list: u64) {
         let Some(i) = self.pending.iter().position(|&(of, _)| of == list) else { return };
         let mut inputs = self.pending.remove(i).1;
+        let before = std::mem::replace(&mut self.seen, inputs.view);
+        if !inputs.said.reset && looks_for_cuts() && before.zip(inputs.view).is_some_and(|(before, now)| now.cut_from(&before)) {
+            inputs.said.reset = true;
+            if CUTS.fetch_add(1, Relaxed) < 5 {
+                tracing::info!("frame generation: the camera is somewhere else at once, which the engine did not say: nothing is made between the two (LARP_FG_CUTS)");
+            }
+        }
         // (Nobody showed the one before: that the picture has nothing before it still counts.)
         inputs.said.reset |= self.ran.as_ref().is_some_and(|before| before.said.reset);
         self.ran = Some(inputs);
@@ -637,7 +689,7 @@ pub(super) fn sweep() {
 pub(super) fn let_go() {
     let mut way = held(&WAY);
     way.pending.clear();
-    way.ran = None;
+    (way.ran, way.seen) = (None, None);
     drop(way);
     copies_go();
 }

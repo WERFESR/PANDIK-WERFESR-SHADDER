@@ -181,6 +181,8 @@ pub unsafe fn install(base: usize) -> Result<(), String> {
     larp_loader::texture_keep::install(crate::title::BUILD, base);
     larp_loader::world_loader::install(crate::title::BUILD, base);
     larp_loader::near_detail::install(crate::title::BUILD, base);
+    // (The light from everywhere, for a picture an upscaler makes large: `LARP_LIGHT_PROBES`, off unless asked for.)
+    larp_loader::light_probes::install(crate::title::BUILD, base);
     // (On unless `LARP_WEATHER_FIX=0`, `LARP_RAIN_FIX=0`.)
     weather::install(base);
     rain::install(base, image::BYTES, weather::installed());

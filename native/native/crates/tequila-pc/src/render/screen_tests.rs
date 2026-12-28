@@ -643,7 +643,7 @@ fn dlss_makes_pictures_between_those_of_a_window() {
         // (Ten in the middle are a menu's.)
         if !(20..30).contains(&n) {
             let mut inputs = None;
-            gpu.run(|l| inputs = generate::copied(l, &depth, &vectors, generate::tests::SAID_LARGE));
+            gpu.run(|l| inputs = generate::copied(l, &vectors, &depth, &vectors, generate::tests::SAID_LARGE));
             let mut inputs = inputs.unwrap_or_else(|| panic!("{:?}", generate::wanted()));
             inputs.view = Some(generate::tests::view_at(n as f32 * 0.1));
             if neural_too {
@@ -820,7 +820,7 @@ fn xess_makes_pictures_between_those_of_a_window() {
                 n += 1;
                 if !menu.contains(&i) {
                     let mut inputs = None;
-                    gpu.run(|l| inputs = generate::copied(l, &depth, &vectors, generate::tests::SAID_LARGE));
+                    gpu.run(|l| inputs = generate::copied(l, &vectors, &depth, &vectors, generate::tests::SAID_LARGE));
                     if let Some(mut inputs) = inputs {
                         inputs.view = Some(generate::tests::view_at(n as f32 * 0.1));
                         generate::recorded(1 << 41 | n, inputs);

@@ -122,6 +122,7 @@ pub(crate) mod samplers;
 mod sizes;
 pub(crate) mod slow;
 pub(crate) mod space;
+mod shadowmotion;
 mod sides;
 mod start;
 mod stock;

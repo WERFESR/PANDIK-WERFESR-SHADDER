@@ -34,6 +34,7 @@ mod crash_exit;
 pub mod title_guards;
 pub mod texture_keep;
 pub mod near_detail;
+pub mod light_probes;
 pub mod world_loader;
 mod detour;
 pub mod ps5_rumble;

@@ -29,6 +29,13 @@ Oyun dosyalarını kullanıcının kendisinin sağladığı bir Xbox Series uyum
 - **Logları analiz et ve ayarla:** son oyunun logundan takılma ve FPS düşüşünün sebebini bulur, çözecek ayarı tek tek sorar ve onaylanırsa uygular. PC kurulumu sayfası disk, RAM, sürücü ve eklenti sorunlarını da gösterir.
 - **Discord:** isteğe bağlı "GTA VI oynuyor" durumu; altında oyundan okunan bilgi (karakter, araç, hız, aranma, saat).
 
+**v3.3'te neler var**
+- **Ağaç ve binaların iki hâli (iki sürümde de, ayar: "Çevreyi önceden netleştir", kapalı gelir):** oyun bir şeyin net dokusunu ancak o şey ekrana girince istiyor; kamerayı çevirince önce kaba hâli, sonra neti görünüyordu. Açıkken çevredeki 120 metre, hangi yöne bakılırsa bakılsın önceden netleşir. Ekran kartı, RAM ya da disk zorlanınca mesafe kendiliğinden kısalır.
+- **Araba altı gölgesi (iki sürümde de, ayar: "Araba altı gölgesi karıncalanmasın", kapalı gelir):** DLSS, FSR ve XeSS oyunu küçük çizdirince gölgeyi veren ışık ölçümü dörtte bire kadar düşüyordu; tam boydaki sıklığa çıkar. Hesapla karede 1,5-4 ms ister, tam boyda bir şey değiştirmez.
+- **Kare üretimi (iki sürümde de açık):** oyunun haber vermediği kamera kesmeleri ve uzun duraklamalar tanınır, iki ayrı sahnenin arasına kare üretilmez.
+- **FSR kare üretiminde hareketli gölgeler (Native, kapalı gelir):** üretilen karede arabanın gölgesi arabayla birlikte ilerler.
+- **Bilgisayarına göre dört hazır ayar (Native):** Önerilen, En iyi görüntü, En akıcı, En az gecikme. Launcher ekran kartını, işlemciyi, RAM'i, diski ve varsa son oturumlarını okur; her kartta tahmini FPS yazar.
+
 **v3.2'de neler var**
 - **Port modları Native'de:** `bin\mods` klasöründeki `.dll` ve `.asi` modları iki sürüm de kendiliğinden yükler. Motor oyunu modlara konsoldaki adıyla ve boyutuyla gösterir; bunlar olmadan birçok mod yükleniyor ama oyunu tanımayıp kapanıyordu.
 - **Modlar sayfası (iki launcher'da da):** modları tek tek ya da hepsini birden aç kapa. Native'de "Modları kontrol et" modları oyuna girmeden dener; oyun bir mod yüzünden açılmazsa launcher söyler ve modsuz açmayı önerir.
@@ -174,6 +181,11 @@ GPL-3.0-or-later ([LICENSE](LICENSE)).
 - **One glass look for both (v3.0):** F4 trainer, F9 figures and F10 settings drawn by the same code in both engines, Turkish and English, with mouse, keyboard and pad.
 - **Graphics levels (v3.0):** five levels and the player's own, in F10 and in both launchers. A level is asked for before it is taken: how many settings change, and whether the card has the memory it needs.
 - **Shaders made ready from the launcher (v3.0):** `shaders --prepare` in both engines makes what is missing without starting the game, with progress and time left.
+- **Fine textures before they are in view (v3.3, both engines, `textures_around`, opt-in):** the title asks for an object's fine textures only while the object is in view, so trees and buildings changed from coarse to fine as the camera turned to them. The title's own world search now finds what stands within 120 m of the camera, whichever way it looks, and the title's own functions ask for its textures. The distance shrinks while the card, the RAM or the disk have little to spare. Not played yet.
+- **Shade under cars with an upscaler (v3.3, both engines, `light_probes`, opt-in):** the title measures indirect light once per 32x32 square of the drawn picture, so at half the width there are a quarter of the squares and the shade under a car swarms. The squares are 16x16 while an upscaler draws at about 0.67 of the width or less, up to the number the title makes itself for 3840x2160. Worked out at 1.5 to 4 ms a frame on an RTX 3060; nothing changes at full size. Not played yet.
+- **Camera cuts in frame generation (v3.3, both engines, on):** cuts the title does not report, and long stalls, are found from the camera itself, so no picture is generated between two different scenes. `LARP_FG_CUTS=0` turns it off.
+- **Moving shadows in FSR frame generation (v3.3, native, opt-in):** the motion of a shadow on the ground is found from two frames and given to the generator. In our test scene the error under a moving car fell from 21.9 to 4.1 (of 255) near the camera. DLSS finds shadow motion itself and one of its scenes got worse with it, so it is for FSR only.
+- **Presets worked out for the PC (v3.3, native launcher):** Recommended, Best picture, Smoothest and Lowest latency, from the card, its memory, the CPU, RAM, disk and the player's last sessions, each with the frame rate it expects. Checked against measurements on one PC (RTX 3060); worked out for the others.
 - **The port's mods in the native version (v3.2):** `.dll` and `.asi` files in `bin\mods` are loaded by both. The game answers to its console name (`larp-image-<build>.dll`) for modules of the mods folder, and its headers in memory say the console version's image size; without the second, mods that check their build by it loaded and then stayed off. Mods load last, after the engine's own patches, and `LARP_MODS_CHECK=1` loads them, lists the places they changed and ends without playing. With 13 mods on the test PC: 10 places hooked instead of 1, none shared with ours. Not played yet.
 - **A page for mods in both launchers (v3.2):** single mods or all of them on and off, a check without entering the game, and a way out when a mod keeps the native version from starting.
 - **Hitches that come like a clock (v3.2, port):** after nine evenly spaced long frames the engine reads every thread's stack in the next six of them and logs which modules ran inside the title's threads; the launcher's log analysis names the mod.
@@ -229,6 +241,7 @@ GPL-3.0-or-later ([LICENSE](LICENSE)).
 | Playable on foot and driving, keyboard/mouse and controller | ✅ |
 | Shader pipelines | ✅ First start compiles about 60,000 pipelines (20-30 min), later starts load them from the cache |
 | PC (Native) version | ✅ Played on an RTX 3060, see below. Not tried on AMD or Intel cards, nor on 8 GB cards |
+| Textures around the camera, shade under cars (v3.3) | 🟡 Unit tests pass in both engines. Not played yet |
 | Texture and pop-in switches (v3.1) | 🟡 One 14 min drive on the native version, see below. Not yet played in the port |
 | Frame Warp for every shown picture (v3.1) | 🟡 Experimental, off by default: a GPU hang was seen once with it at 4K and full card memory, cause not found |
 | Built-in DLSS 5 (neural rendering) | ✅ Evaluated in game on RTX 3060 (openNR route) |
@@ -238,6 +251,16 @@ GPL-3.0-or-later ([LICENSE](LICENSE)).
 | Full story completion | ✅ Finished, as reported by the maintainer. The build it was finished on is not noted yet |
 
 ### Playtest and measurements
+
+Session of 2026-12-28 in the evening, the PC (Native) version of v3.2 (RTX 3060 12 GB, Ryzen 5 5500, 16 GB RAM):
+
+| | |
+|---|---|
+| Settings | 2560x1440 drawn and shown, DLSS at full size, no frame generation, Series X profile |
+| Length | 28.3 min, no crash |
+| Frame rate | 19.1 fps median, 15.8 to 26 fps for the middle 80% (289 log lines) |
+| Hitches | 13 of half a second or more, the longest 2,745 ms |
+| Known problem | After loading, 20 of the 32 frames over 200 ms waited for ready shaders from the SSD. That drive answers small reads in 214 ms instead of 0.2 ms for about 3 s now and then, with the game closed too. Not solved in the engine |
 
 Drive of 2026-12-28, the PC (Native) version with v3.1's texture switches on (RTX 3060 12 GB, Ryzen 5 5500, 16 GB RAM, a browser and Discord open):
 

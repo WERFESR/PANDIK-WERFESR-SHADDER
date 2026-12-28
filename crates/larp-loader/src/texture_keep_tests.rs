@@ -62,6 +62,10 @@ fn a_record_is_over_when_the_title_says_or_later() {
     assert_eq!(end(65_535, 500), 65_535);
     MORE.store(0, Relaxed);
     assert_eq!([499, 500, 501].map(|age| over(age, 500)), [false, true, true]);
+    // What is asked for around the camera is over when it says, however long the others live.
+    MORE.store(14_500, Relaxed);
+    assert_eq!([over(500, 500), over(15_000, 500), over(around::LIFE - 1, around::LIFE), over(around::LIFE, around::LIFE)], [false, true, false, true]);
+    MORE.store(0, Relaxed);
 }
 
 #[test]

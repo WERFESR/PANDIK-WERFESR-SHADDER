@@ -1,4 +1,4 @@
-PANDİK 3.2 - GTA VI, Xbox Series 1.0.2.1 dosyalarıyla Windows'ta
+PANDİK 3.3 - GTA VI, Xbox Series 1.0.2.1 dosyalarıyla Windows'ta
 ==================================================================
 
 GEREKENLER
@@ -30,6 +30,9 @@ GÖRÜNTÜ SEVİYELERİ
   Sürerken yollar, ağaçlar geç netleşiyorsa ya da araba parçaları sonradan geliyorsa (kapalı gelir, 10 GB ve üstü kartlar için):
   Native'de Dokular ve sahne, Port'ta Paket ayarları: "Dokuları elde tut", "Dokuları ekrandaki boyuta göre yükle",
   "Hızlı sürerken de netleştir", "Sahnedeki şeyler geç gelmesin". Port'ta "Dokular daha çabuk netleşsin" de.
+  Kamerayı çevirince ağaçlar, binalar gözünün önünde netleşiyorsa: "Çevreyi önceden netleştir". Kalite, dengeli ya da performans
+  kipinde arabanın altındaki gölge karıncalanıyorsa: "Araba altı gölgesi karıncalanmasın". İkisi de kapalı gelir, aynı yerdedir.
+  Native > Oyna > "Bu bilgisayara göre": bilgisayarına bakıp dört hazır ayar önerir, tahmini FPS'iyle. Tıklayınca önce sorar.
   Yeni kurulumda Port başlatıcısı bilgisayarı bir kez inceler ve ayarları kendisi seçer; eski options.ini'ye dokunmaz.
 
 OYUNDA TUŞLAR

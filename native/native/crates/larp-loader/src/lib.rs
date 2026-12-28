@@ -30,6 +30,7 @@ pub mod entry_type;
 pub mod model_check;
 pub mod texture_keep;
 pub mod near_detail;
+pub mod light_probes;
 pub mod world_loader;
 mod frame_batch_take;
 mod script_guard;

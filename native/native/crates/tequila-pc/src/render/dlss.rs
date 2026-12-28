@@ -1034,7 +1034,7 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
                 sweep(ngx);
                 let clean = dlss_inputs::clean(&renderer.device, list, [(&color, render), (&vectors, area)]);
                 made = rays_guides(&renderer, list, found, (&color, &masks, planes, asked.flags & DEPTH_INVERTED != 0), render, jitter).map(|guides| (clean, guides));
-                inputs = super::generate::copied(list, &depth, &vectors, said);
+                inputs = super::generate::copied(list, &color, &depth, &vectors, said);
                 neural = super::neural::copied(list, &depth, &vectors, said, inputs.as_ref().map(|i| &i.copies));
                 // (Pictures between the frames are made of a copy of the depth too: one does for both.)
                 depth_copy = inputs.as_ref().map(|i| &i.copies).or(neural.as_ref().map(|i| &i.copies)).filter(|_| known.is_for_rays(depth.id) && !super::sides::before("depth")).map(|c| c.depth.clone());
@@ -1147,7 +1147,7 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
                 turn(list, &out.resource, Is::Written, Is::Home);
             }
             if done.is_ok() {
-                inputs = super::generate::copied(list, &depth, &vectors, said);
+                inputs = super::generate::copied(list, &color, &depth, &vectors, said);
             }
             neural = super::neural::copied(list, &depth, &vectors, said, inputs.as_ref().map(|i| &i.copies));
             return;
@@ -1246,7 +1246,7 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
         }
         turn(list, &out.resource, Is::Written, Is::Home);
         if done.is_ok() {
-            inputs = super::generate::copied(list, &depth, &vectors, said);
+            inputs = super::generate::copied(list, &color, &depth, &vectors, said);
         }
         neural = super::neural::copied(list, &depth, &vectors, said, inputs.as_ref().map(|i| &i.copies));
     };

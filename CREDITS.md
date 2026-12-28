@@ -16,6 +16,8 @@ PANDİK is distributed under the **GNU General Public License v3.0 or later** (`
 - **Coroq 1.5.1, Darner, PengVIn, SHADDER v12 (GPL-3.0-or-later):** the rules for late textures and objects: the world loader's rank (`world_loader.rs`, Coroq), the texture detail for the screen (`texture_keep.rs`, Darner), the full detail area in double precision (`near_detail.rs`, PengVIn), the balance of readers on a fast drive (SHADDER v12); all in `crates/larp-loader/src/`
 - **vodka-continued (GPL-3.0-or-later):** buffer views asked again after a list cut (VODKA pull 90) and the split of the lists' view slots
 - **Tequila 0.7.1 (recompdev, GPL-3.0-or-later):** the native version (`native/`, see `native/ATTRIBUTION.md`); in the port the order real-time reads start in (`crates/larp-hle/src/modules/dstorage.rs`, after VODKA v0.9.1), the helpers beside the readers, the spreading of texture uploads over the frames (`crates/larp-gpu/src/mips/pace.rs`) and the memory rule of the texture cap (`crates/larp-hle/src/settings/tex_upgrades.rs`)
+- **Clancy 2.2.0 (GPL-3.0-or-later):** the bounds for camera cuts in frame generation (`crates/larp-gpu/src/dlssfg.rs`, `render/generate.rs` in the native version)
+- **VIctory Suspect 3.0.1 (GPL-3.0-or-later):** the passes that give a frame generator the motion of shadows (`render/shadowmotion.rs` and `shaders/shadow_motion.hlsl` in the native version; first in LarpCity, by way of Amelo32's larp)
 - **larp-more-better v0.8.1 (GPL-3.0-or-later):** the distance objects appear at held every frame (`crates/larp-hle/src/settings.rs`)
 - Built upon the open-source GPL-3.0 GTA VI PC compatibility runtime ecosystem.
 

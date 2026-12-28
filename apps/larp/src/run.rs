@@ -363,6 +363,8 @@ pub fn run(
     larp_loader::texture_keep::install(&hash, image.base());
     larp_loader::world_loader::install(&hash, image.base());
     larp_loader::near_detail::install(&hash, image.base());
+    // The light from everywhere measured as closely for a picture an upscaler makes large as for one drawn whole (LARP_LIGHT_PROBES).
+    larp_loader::light_probes::install(&hash, image.base());
     // More places where the title ends the game, or writes past a list of its own, from Suspect 2.4.0 (launcher
     // `title_guards`: `LARP_TITLE_GUARDS=0` leaves all of them out; each has a switch of its own, see its file). And the
     // glass seen from under water, only with `LARP_WATER_GLASS=1` (launcher `water_glass`).
@@ -383,7 +385,7 @@ pub fn run(
     larp_loader::console_patch::start_report();
     larp_gpu::on_report_always(crate::model_check::frame);
     larp_gpu::on_report_always(|| {
-        for line in [larp_loader::texture_keep::line(), larp_loader::world_loader::line()].into_iter().flatten() {
+        for line in [larp_loader::texture_keep::line(), larp_loader::texture_keep::around_line(), larp_loader::world_loader::line()].into_iter().flatten() {
             tracing::info!("{line}");
         }
     });

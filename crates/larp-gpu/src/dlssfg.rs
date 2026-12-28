@@ -749,12 +749,59 @@ pub(crate) fn submitted(lists: &[This]) {
             let mut submitted = held(&SUBMITTED);
             // A dispatch no present took: its reset still counts.
             if let Some(inputs) = &mut inputs {
+                inputs.reset |= breaks(inputs, Instant::now());
                 inputs.reset |= submitted.as_ref().is_some_and(|earlier| earlier.reset);
             }
             *submitted = inputs;
         }
     }
     PENDING_ANY.store(!pending.is_empty(), Relaxed);
+}
+
+/// `LARP_FG_CUTS=0`: only the breaks count that the title tells its upscaler of.
+fn finds_breaks() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("LARP_FG_CUTS").map_or(true, |v| !matches!(v.trim(), "0" | "off" | "false" | "no")))
+}
+
+/// What the frame before was like: its camera, when it was submitted, and how long frames take.
+#[derive(Default)]
+struct Before {
+    view: Option<View>,
+    at: Option<Instant>,
+    usual: Duration,
+}
+
+impl Before {
+    /// Whether the next frame, seen from `view` and submitted at `now`, has nothing in common with this one: the camera was cut, or the
+    /// title stood still for so long that a picture between the two would show neither.
+    fn breaks(&mut self, view: Option<View>, now: Instant) -> bool {
+        let step = self.at.replace(now).map_or(Duration::ZERO, |last| now.saturating_duration_since(last));
+        // (Over 100 ms and twice as long as usual: a computer that is always so slow has no stall in every frame.)
+        let stood = step > Duration::from_millis(100) && step > self.usual * 2;
+        if self.usual.is_zero() {
+            self.usual = step.min(Duration::from_millis(50));
+        } else {
+            self.usual = (self.usual * 7 + step.min(self.usual * 2)) / 8;
+        }
+        let cut = std::mem::replace(&mut self.view, view).zip(view).is_some_and(|(before, now)| now.cut_from(&before));
+        stood || cut
+    }
+}
+
+/// [`Before::breaks`] for the frame of `inputs`, which the title does not call a break itself.
+fn breaks(inputs: &Inputs, now: Instant) -> bool {
+    static BEFORE: Mutex<Option<Before>> = Mutex::new(None);
+    static SAID: AtomicU64 = AtomicU64::new(0);
+    if !finds_breaks() {
+        return false;
+    }
+    let view = inputs.camera.as_ref().and_then(|c| View::of(c, inputs));
+    let found = held(&BEFORE).get_or_insert_default().breaks(view, now);
+    if found && !inputs.reset && SAID.fetch_add(1, Relaxed) < 5 {
+        tracing::info!("frame generation: the camera was cut or the title stood still, which it did not say: nothing is made between the two frames (LARP_FG_CUTS)");
+    }
+    found
 }
 
 /// What XeSS frame generation ([`crate::xefg`]) takes of the frame the title presents next.
@@ -905,6 +952,15 @@ pub(crate) struct View {
 }
 
 impl View {
+    /// Whether the camera is somewhere else than `before`, and did not just move there: by more than 25 metres, turned by more than 60
+    /// degrees, or sees 20 degrees more or less (the bounds of clancy-larp 2.2, GPL-3.0-or-later).
+    fn cut_from(&self, before: &View) -> bool {
+        let moved: f64 = (0..3).map(|i| (self.to_world[3][i] - before.to_world[3][i]).powi(2)).sum();
+        // (What a turn leaves of the axes: 1 + 2 cos of its angle.)
+        let left: f64 = (0..3).flat_map(|a| (0..3).map(move |i| self.to_world[a][i] * before.to_world[a][i])).sum();
+        moved > 25.0 * 25.0 || left < 2.0 || (self.fov - before.fov).abs() > 0.35
+    }
+
     /// From the title's camera, if it is one: finite, its axes of length
     /// one and at right angles, and its projection the one the dispatch
     /// names.
@@ -2240,7 +2296,7 @@ pub(crate) fn report(frames: f64) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Arc, AtomicBool, COPY_SLOTS, CopySlot, continuous_interval, copy_slot, dlss_status, recent_presents};
+    use super::{Arc, AtomicBool, Before, COPY_SLOTS, CopySlot, Duration, Instant, View, continuous_interval, copy_slot, dlss_status, recent_presents};
 
     #[test]
     fn dlss_status_separates_configured_and_reported_frames() {
@@ -2264,6 +2320,43 @@ mod tests {
             seen = recent_presents(seen, true, Some((0, 2, 1)));
         }
         assert!(dlss_status(1, 3, Some(seen)).ends_with("2.0x."));
+    }
+
+    fn seen_from(x: f64, degrees: f64) -> View {
+        let (s, c) = degrees.to_radians().sin_cos();
+        let to_world = [[c, 0.0, -s, 0.0], [0.0, 1.0, 0.0, 0.0], [s, 0.0, c, 0.0], [x, 0.0, 0.0, 1.0]];
+        View { to_world, from_world: to_world, to_clip: to_world, from_clip: to_world, near: 0.2, far: 900.0, fov: 1.0, aspect: 1.5 }
+    }
+
+    #[test]
+    fn a_cut_the_title_does_not_tell_of_is_found() {
+        let before = seen_from(0.0, 0.0);
+        assert!([(8.3, 0.0), (0.0, 55.0), (6.0, -50.0)].iter().all(|&(x, turn)| !seen_from(x, turn).cut_from(&before)));
+        assert!([(26.0, 0.0), (0.0, 65.0), (0.0, 180.0)].iter().all(|&(x, turn)| seen_from(x, turn).cut_from(&before)));
+        assert!(View { fov: 1.4, ..before }.cut_from(&before) && !View { fov: 1.1, ..before }.cut_from(&before));
+    }
+
+    #[test]
+    fn a_stall_breaks_once_and_a_slow_computer_never() {
+        let start = Instant::now();
+        let after = |steps: &[u64]| {
+            let (mut before, mut at) = (Before::default(), 0);
+            let mut one = |ms| {
+                at += ms;
+                before.breaks(Some(seen_from(0.0, 0.0)), start + Duration::from_millis(at))
+            };
+            one(0);
+            (0..20).for_each(|_| _ = one(steps[0]));
+            steps[1..].iter().map(|&ms| one(ms)).collect::<Vec<_>>()
+        };
+        assert_eq!(after(&[50, 101, 50, 900, 50]), [true, false, true, false]);
+        assert_eq!(after(&[50, 99, 60]), [false, false]);
+        assert_eq!(after(&[120, 120, 130, 300, 120]), [false, false, true, false]);
+        // A frame without a camera, and the one after it: nobody knows.
+        let mut before = Before::default();
+        let at = |ms| start + Duration::from_millis(ms);
+        assert!(!before.breaks(Some(seen_from(0.0, 0.0)), at(0)) && !before.breaks(None, at(16)) && !before.breaks(Some(seen_from(90.0, 0.0)), at(32)));
+        assert!(before.breaks(Some(seen_from(0.0, 0.0)), at(48)));
     }
 
     #[test]
