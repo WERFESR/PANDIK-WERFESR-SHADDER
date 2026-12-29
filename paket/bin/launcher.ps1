@@ -12,7 +12,7 @@ param(
     [switch]$AsLibrary   # yalnız işlevler ve görünüm: launcher-native.ps1 böyle yükler
 )
 $ErrorActionPreference = 'Stop'
-$script:LauncherVersion = '3.3'
+$script:LauncherVersion = '3.3.1'
 
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Xaml
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
@@ -2856,6 +2856,11 @@ function Invoke-SelfTest {
         $c1['delay'] = '3'; $c1['dll'] = (Join-Path $tdir 'yok.dll')
         Assert (@(Test-TrainerConfig $c1).Count -eq 2) 'trainer: kisa bekleme ve olmayan DLL yakalanir' (@(Test-TrainerConfig $c1) -join ' ')
         Assert ((Get-Content -LiteralPath (Join-Path $PSScriptRoot 'launch.ps1') -Raw) -match 'trainer-calistir\.ps1') 'launch.ps1 trainer yardimcisini baslatir'
+        # launch.ps1 tanimadigi bir ayari gorunce oyunu hic baslatmaz: varsayilan dosyadaki her ayar onun listesinde olmali.
+        $known = [regex]::Match((Get-Content -LiteralPath (Join-Path $PSScriptRoot 'launch.ps1') -Raw), '(?m)^\$opt = @\{(.*)\}').Groups[1].Value
+        $inFile = @(Get-Content -LiteralPath (Join-Path (Split-Path $PSScriptRoot) 'options.varsayilan.ini') -Encoding UTF8 | ForEach-Object { if ($_ -match '^\s*([A-Za-z0-9_]+)\s*=') { $Matches[1].ToLowerInvariant() } })
+        $unknown = @($inFile | Where-Object { $known -notmatch "(^|;)\s*$_\s*=" })
+        Assert ($inFile.Count -gt 50 -and $unknown.Count -eq 0) "launch.ps1 varsayilan dosyadaki her ayari taniyor (tanimadigi: $($unknown -join ', '))"
         Remove-Item -LiteralPath (Join-Path $work 'trainer.ini')
 
         Write-Host '== Calisma dosyalari (MFG Unlocker, DLSS 5, Streamline)'

@@ -1,4 +1,4 @@
-PANDİK 3.3 - GTA VI, Xbox Series 1.0.2.1 dosyalarıyla Windows'ta
+PANDİK 3.3.1 - GTA VI, Xbox Series 1.0.2.1 dosyalarıyla Windows'ta
 ==================================================================
 
 GEREKENLER

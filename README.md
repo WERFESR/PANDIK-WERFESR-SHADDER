@@ -29,6 +29,8 @@ Oyun dosyalarını kullanıcının kendisinin sağladığı bir Xbox Series uyum
 - **Logları analiz et ve ayarla:** son oyunun logundan takılma ve FPS düşüşünün sebebini bulur, çözecek ayarı tek tek sorar ve onaylanırsa uygular. PC kurulumu sayfası disk, RAM, sürücü ve eklenti sorunlarını da gösterir.
 - **Discord:** isteğe bağlı "GTA VI oynuyor" durumu; altında oyundan okunan bilgi (karakter, araç, hız, aranma, saat).
 
+**v3.3.1:** v3.3'ün yeni kurulumunda Port sürümü "not an option: light_probes" diyerek açılmıyordu, düzeltildi. Motorlar v3.3 ile aynıdır.
+
 **v3.3'te neler var**
 - **Ağaç ve binaların iki hâli (iki sürümde de, ayar: "Çevreyi önceden netleştir", kapalı gelir):** oyun bir şeyin net dokusunu ancak o şey ekrana girince istiyor; kamerayı çevirince önce kaba hâli, sonra neti görünüyordu. Açıkken çevredeki 120 metre, hangi yöne bakılırsa bakılsın önceden netleşir. Ekran kartı, RAM ya da disk zorlanınca mesafe kendiliğinden kısalır.
 - **Araba altı gölgesi (iki sürümde de, ayar: "Araba altı gölgesi karıncalanmasın", kapalı gelir):** DLSS, FSR ve XeSS oyunu küçük çizdirince gölgeyi veren ışık ölçümü dörtte bire kadar düşüyordu; tam boydaki sıklığa çıkar. Hesapla karede 1,5-4 ms ister, tam boyda bir şey değiştirmez.
