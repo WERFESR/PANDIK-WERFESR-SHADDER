@@ -383,7 +383,7 @@ pub(crate) unsafe extern "system" fn handler(info: *mut EXCEPTION_POINTERS) -> i
     let fault = unsafe { &*(*info).ExceptionRecord };
     if fault.ExceptionCode == EXCEPTION_ACCESS_VIOLATION
         // SAFETY: the faulting thread's context for this exception.
-        && crate::parachute_guard::recover(fault, unsafe { &mut *(*info).ContextRecord })
+        && unsafe { crate::parachute_guard::recover(fault, &mut *(*info).ContextRecord) || crate::aligned_moves::recover(fault, &*(*info).ContextRecord) }
     {
         return -1; // EXCEPTION_CONTINUE_EXECUTION
     }
@@ -511,7 +511,7 @@ fn diagnostic_read(address: usize, bytes: &mut [u8]) -> bool {
     ok != 0 && copied == bytes.len()
 }
 
-fn diagnostic_bytes<const N: usize>(address: usize) -> Option<[u8; N]> {
+pub(crate) fn diagnostic_bytes<const N: usize>(address: usize) -> Option<[u8; N]> {
     let mut bytes = [0; N];
     diagnostic_read(address, &mut bytes).then_some(bytes)
 }

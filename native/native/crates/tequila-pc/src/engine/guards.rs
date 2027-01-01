@@ -22,4 +22,11 @@ pub(super) fn install(base: usize) {
         let on = larp_loader::enable_script_guard(build, base);
         tracing::info!("a script's field of no object: {}", if on { "reads as zero" } else { "left to crash, not for this program" });
     }
+    // A mod that wants a vector's answer in a place that does not lie on 16 bytes.
+    if off("LARP_ALIGNED_MOVES") {
+        tracing::info!("a mod's place for a vector: refused if it does not lie on 16 bytes (LARP_ALIGNED_MOVES=0)");
+    } else {
+        let on = larp_loader::enable_aligned_moves(build, base);
+        tracing::info!("a mod's place for a vector: {}", if on { "any will do" } else { "on 16 bytes, not for this program" });
+    }
 }

@@ -82,7 +82,7 @@ pub(super) fn kept(device: &ID3D12Device, queue: &ID3D12CommandQueue, folder: Op
     let compiled = compiled::card(device).and_then(|head| Compiled::open(folder, head));
     let compiled = compiled.and_then(|all| sampler_places::hold(device, queue, folder).map(|()| all)).map_err(say).ok();
     if compiled.is_some() {
-        let off = driver::without_its_own(device);
+        let off = driver::its_own(device);
         tracing::info!(off, "PC renderer: compiled pipelines are kept in {}; the driver's own cache", folder.display());
     }
     match Drawn::open(folder) {
@@ -261,6 +261,12 @@ pub unsafe fn install(base: usize, places: &Places) -> Result<(), String> {
             tracing::info!(ms = lookup.elapsed().as_millis() as u64, "pc-ahead: looked up frequent pipelines");
             let now = r.programs.ahead(&others, there);
             tracing::info!("PC renderer: {there} pipelines of earlier runs are made ahead, and {} of {} that are often drawn with", now - there, others.len());
+            let rest = [&before[there.min(before.len())..], &others[(now - there).min(others.len())..]].concat();
+            let of = r.clone();
+            let near = move || super::near::work(&of.programs.pipelines, &rest);
+            if let Err(why) = std::thread::Builder::new().name("pc-near".into()).spawn(near) {
+                tracing::warn!("PC renderer: a thread: {why}");
+            }
             let new = descriptions.iter().find(|l| l.path == own).and_then(|l| l.get().ok()).map_or(0, |all| r.programs.keep(all));
             if new > 0 {
                 tracing::info!("PC renderer: {new} pipelines the last runs met are compiled and kept");

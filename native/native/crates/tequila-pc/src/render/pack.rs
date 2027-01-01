@@ -15,7 +15,7 @@
 //! Forms 80 to 95 are whole programs with bindings of their own, for a setting that wants a program otherwise ([`Pack::second`]).
 use std::cmp::Ordering;
 use std::fs::File;
-use std::ops::Deref;
+use std::ops::{Deref, Range};
 use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
@@ -29,7 +29,7 @@ use windows::Win32::System::Threading::GetCurrentProcess;
 
 use super::bindings::Bindings;
 use super::desc::Stage;
-use super::theirs;
+use super::{joined, theirs};
 
 const TAG: &[u8; 8] = b"HUSTLER2";
 const HEAD: usize = 16;
@@ -127,6 +127,14 @@ pub struct Code {
     len: usize,
 }
 
+impl Code {
+    /// Has it stay in memory ([`crate::system::hold`]). Whether it does.
+    pub(super) fn stays(&self) -> bool {
+        // SAFETY: a part of a view that is there for as long as this.
+        unsafe { crate::system::hold(self.as_ptr(), self.len) }
+    }
+}
+
 impl Deref for Code {
     type Target = [u8];
 
@@ -163,6 +171,31 @@ impl Pack {
             }
         };
         let _ = std::thread::Builder::new().name("pc-pack".into()).spawn(read);
+    }
+
+    /// Where all stands that a pipeline with program `hash` of `stage` may be made of: every form of it, with what it binds.
+    pub(super) fn parts(&self, hash: u64, stage: Stage, into: &mut Vec<Range<usize>>) {
+        let from = self.programs.partition_point(|e| e.key() < (hash, stage, 0));
+        let all = self.programs[from..].iter().take_while(|e| (e.hash, e.stage) == (hash, stage));
+        into.extend(all.map(|e| e.at..e.at + e.bindings + e.code));
+        if stage == Stage::Mesh {
+            into.extend(joined::of(self, hash).iter().map(|code| code.at..code.at + code.len));
+        }
+    }
+
+    /// Has Windows read these parts of the file now, all at once and in the file's order. Whoever comes to them one by one waits for each: on a hard disk
+    /// 14 ms in the middle and up to 80, some four times for a pipeline. (147 pipelines took 10.9 s so, and 0.5 s with all of it in memory: 12-29.)
+    pub(super) fn read(&self, parts: Vec<Range<usize>>) {
+        let of = |part: &Range<usize>| WIN32_MEMORY_RANGE_ENTRY {
+            // SAFETY: a place in the view: [`index`] looked at every one of them.
+            VirtualAddress: unsafe { self.map.at.add(part.start) }.cast_mut().cast(),
+            NumberOfBytes: part.len(),
+        };
+        let all: Vec<_> = together(parts).iter().map(of).collect();
+        // SAFETY: the view is there as long as this.
+        if !all.is_empty() && let Err(e) = unsafe { PrefetchVirtualMemory(GetCurrentProcess(), &all, 0) } {
+            tracing::debug!("the programs are read as they are needed: {e}");
+        }
     }
 
     pub fn open(path: &Path) -> Result<Self, String> {
@@ -273,6 +306,20 @@ impl Pack {
     }
 }
 
+/// The parts in the file's order, those as one that lie next to each other: a disk reads what is between them faster than it finds the next.
+fn together(mut parts: Vec<Range<usize>>) -> Vec<Range<usize>> {
+    const BETWEEN: usize = 64 << 10;
+    parts.sort_unstable_by_key(|part| part.start);
+    let mut all: Vec<Range<usize>> = Vec::with_capacity(parts.len());
+    for part in parts {
+        match all.last_mut() {
+            Some(last) if part.start <= last.end + BETWEEN => last.end = last.end.max(part.end),
+            _ => all.push(part),
+        }
+    }
+    all
+}
+
 /// The stage's name in a message.
 pub(super) fn name(stage: Stage) -> &'static str {
     match stage {
@@ -362,6 +409,13 @@ pub(crate) mod tests {
         // (Mapped, it cannot go: the next run of the test writes over it.)
         let _ = std::fs::remove_file(&path);
         pack
+    }
+
+    #[test]
+    fn parts_next_to_each_other_are_read_as_one() {
+        assert_eq!(together(vec![900_000..900_010, 10..20, 0..5, 15..18, 70_000..70_001]), [0..20, 70_000..70_001, 900_000..900_010]);
+        assert_eq!(together(vec![10..20, 65_556..65_600]), [10..65_600]);
+        assert!(together(Vec::new()).is_empty());
     }
 
     #[test]

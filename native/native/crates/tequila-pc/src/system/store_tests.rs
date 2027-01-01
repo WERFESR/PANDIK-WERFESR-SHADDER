@@ -279,6 +279,25 @@ fn earlier_versions_kept_the_same() {
     println!("{} entries of {} files, looked at by format: {formats:?}", entries.len(), files.len());
 }
 
+/// What is not asked for is still there, is not written a second time, and is counted.
+#[test]
+fn what_was_not_asked_for_stays() {
+    let folder = Folder::new("pulse");
+    let store = Store::open(&folder.0, 1 << 30).unwrap();
+    store.write(&[new(1, 1000)]).unwrap();
+    if !store.pulse.is_on() {
+        return; // (A disk with moving parts.)
+    }
+    assert!(there(&store, 1, 1000));
+    store.pulse.rests(Duration::from_secs(3600));
+    assert!(!there(&store, 1, 1000) && store.has(&key(1)));
+    store.keep(key(1), "a.x", &bytes(1000, 1));
+    assert_eq!(lock(&store.queue).new.len(), 0);
+    assert!(store.line().ends_with("MiB (1 of them not asked for, as their disk was slow or busy; left alone 0 times)"), "{}", store.line());
+    store.pulse.rests(Duration::ZERO);
+    assert!(there(&store, 1, 1000) && store.line().ends_with("MiB"));
+}
+
 /// With the PC short of memory, what waits for the disk goes; what comes later is kept again.
 #[test]
 fn what_waits_goes_when_memory_is_short() {

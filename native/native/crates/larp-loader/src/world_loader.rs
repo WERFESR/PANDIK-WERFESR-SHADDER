@@ -13,8 +13,9 @@
 //! Whose work this is: the two places in the title, their meaning and the rule of the 33 ms are of Coroq 1.5.1
 //! (`hooks/world_loader.rs`, GPL-3.0-or-later). Written anew here, with the second step, and at the two calls themselves.
 //!
-//! `LARP_WORLD_LOADER=late`: the above; `all`: always the rank of the others, and one more when late; unset or 0: as the title
-//! has it.
+//! `LARP_WORLD_LOADER=late`: the above; `all`: always the rank of the others, and one more when very late; `early`: always the rank of the others, and one
+//! more after those 33 ms already; `auto`: `early` with twelve processors or fewer (six cores, all of them busy with the frame), `late` with more; unset
+//! or 0: as the title has it.
 
 use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Mutex, PoisonError};
@@ -45,14 +46,20 @@ enum Rule {
     Title,
     Late,
     All,
+    Early,
 }
 
+/// So many processors are few.
+const FEW: usize = 12;
+
 impl Rule {
-    fn asked(value: Option<&str>) -> Option<Rule> {
+    fn asked(value: Option<&str>, processors: usize) -> Option<Rule> {
         Some(match value.map(str::trim).map(str::to_ascii_lowercase).as_deref() {
             None | Some("" | "0" | "off" | "false" | "no") => Rule::Title,
             Some("late" | "1" | "on" | "true" | "yes") => Rule::Late,
             Some("all") => Rule::All,
+            Some("early") => Rule::Early,
+            Some("auto") => if processors <= FEW { Rule::Early } else { Rule::Late },
             Some(_) => return None,
         })
     }
@@ -61,7 +68,7 @@ impl Rule {
     fn rank(self, own: i32, behind: u8) -> i32 {
         let wanted = match (self, behind) {
             (Rule::Title, _) | (Rule::Late, 0) => return own,
-            (_, 0 | 1) => THREAD_PRIORITY_NORMAL,
+            (_, 0) | (Rule::Late | Rule::All, 1) => THREAD_PRIORITY_NORMAL,
             _ => THREAD_PRIORITY_ABOVE_NORMAL,
         };
         own.max(wanted)
@@ -184,7 +191,7 @@ static RULE: AtomicU8 = AtomicU8::new(Rule::Title as u8);
 static LOADER: Mutex<Option<Loader>> = Mutex::new(None);
 
 fn rule() -> Rule {
-    [Rule::Title, Rule::Late, Rule::All][usize::from(RULE.load(Relaxed)).min(2)]
+    [Rule::Title, Rule::Late, Rule::All, Rule::Early][usize::from(RULE.load(Relaxed)).min(3)]
 }
 
 fn give(loader: &Loader, rank: Option<i32>) {
@@ -273,8 +280,9 @@ unsafe fn place(base: usize) -> Result<(), String> {
 /// Puts this in the image at `base`, if it is asked for and it is the build it was written for. Call before the title runs.
 pub fn install(blake3_hex: &str, base: usize) {
     let asked = std::env::var(SWITCH).ok();
-    let rule = Rule::asked(asked.as_deref()).unwrap_or_else(|| {
-        tracing::warn!("world loader: {SWITCH}={} is none of 0, late and all: as the title has it", asked.unwrap_or_default());
+    let processors = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let rule = Rule::asked(asked.as_deref(), processors).unwrap_or_else(|| {
+        tracing::warn!("world loader: {SWITCH}={} is none of 0, late, all, early and auto: as the title has it", asked.unwrap_or_default());
         Rule::Title
     });
     if rule == Rule::Title {
@@ -290,8 +298,8 @@ pub fn install(blake3_hex: &str, base: usize) {
             RULE.store(rule as u8, Relaxed);
             tracing::info!(
                 "world loader: the title's thread that brings the world in has the rank of the others {}, and one more after {} ms, until it has caught up ({SWITCH})",
-                if rule == Rule::All { "all the time".into() } else { format!("once a round has lasted {} ms", LATE.as_millis()) },
-                VERY_LATE.as_millis()
+                if rule == Rule::Late { format!("once a round has lasted {} ms", LATE.as_millis()) } else { "all the time".into() },
+                if rule == Rule::Early { LATE } else { VERY_LATE }.as_millis()
             );
         }
         Err(why) => tracing::warn!("world loader: as the title has it: {why}"),
@@ -307,9 +315,11 @@ mod tests {
     #[test]
     fn what_can_be_asked_for() {
         for (value, rule) in [("", Rule::Title), (" 0 ", Rule::Title), ("OFF", Rule::Title), ("late", Rule::Late), ("1", Rule::Late), ("All", Rule::All)] {
-            assert_eq!(Rule::asked(Some(value)), Some(rule), "{value:?}");
+            assert_eq!(Rule::asked(Some(value), 12), Some(rule), "{value:?}");
         }
-        assert_eq!((Rule::asked(None), Rule::asked(Some("2")), Rule::asked(Some("high"))), (Some(Rule::Title), None, None));
+        assert_eq!((Rule::asked(None, 12), Rule::asked(Some("2"), 12), Rule::asked(Some("high"), 12)), (Some(Rule::Title), None, None));
+        assert_eq!([4, 12, 16].map(|processors| Rule::asked(Some("auto"), processors)), [Some(Rule::Early), Some(Rule::Early), Some(Rule::Late)]);
+        assert_eq!(Rule::asked(Some("early"), 32), Some(Rule::Early));
     }
 
     #[test]
@@ -343,6 +353,10 @@ mod tests {
         assert_eq!((l.round(start + MS, Rule::All), l.rests(start + 2 * MS, Rule::All)), (Some(0), None));
         l.wakes(start + 3 * MS);
         assert_eq!((l.seen(start + 150 * MS, Rule::All), l.rests(start + 151 * MS, Rule::All)), (Some(1), Some(0)));
+        // On few processors it does not wait for the 100 ms, and never has less than the others.
+        let mut l = Loader::new(0, -1, start);
+        assert_eq!((l.seen(start + MS, Rule::Early), l.seen(start + 33 * MS, Rule::Early), l.seen(start + 34 * MS, Rule::Early)), (Some(0), None, Some(1)));
+        assert_eq!((l.seen(start + 200 * MS, Rule::Early), l.rests(start + 201 * MS, Rule::Early)), (None, Some(0)));
         // Never lower than it asked for.
         assert_eq!((Rule::Late.rank(2, 1), Rule::Late.rank(2, 2), Rule::All.rank(1, 0)), (2, 2, 1));
     }

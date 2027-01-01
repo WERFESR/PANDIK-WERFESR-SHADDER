@@ -21,7 +21,7 @@
 //! * **Blending into whole numbers** ([`blend`]).
 //!
 //! What the driver's compiler made of a pipeline is kept on disk ([`super::compiled`]) and given back to it the next time.
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread::JoinHandle;
@@ -38,11 +38,13 @@ use windows::core::{Interface, PCSTR};
 use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use windows_sys::Win32::System::WindowsProgramming::QueryThreadCycleTime;
 
+use super::ahead::Wanted;
 use super::bindings::Bindings;
 use super::compiled::{self, Compiled, NAMELESS, Name};
 use super::desc::{Graphics, Input, Pipeline, Stage, TOPOLOGY_QUADS, TOPOLOGY_RECTANGLES};
 use super::finished::Finished;
 use super::formats::{Formats, depth_bias, plain};
+use super::near::Brought;
 use super::pack::{Code, Pack};
 use super::plan::{Plan, Source};
 use super::slow::{self, On};
@@ -419,6 +421,8 @@ struct Shared {
     /// Who makes something ahead now, and [`Stats::raised`].
     makers: Mutex<Vec<Maker>>,
     raised: AtomicU64,
+    /// Where the programs lie that stay in memory ([`Pipelines::bring`]).
+    near: Mutex<HashSet<usize>>,
 }
 
 /// A thread that makes something nobody waits for yet, at a low rank. When a draw does wait for it, whoever records that draw raises it.
@@ -480,6 +484,7 @@ impl Pipelines {
             gone: AtomicU64::new(0),
             makers: Mutex::default(),
             raised: AtomicU64::new(0),
+            near: Mutex::default(),
         });
         let start = |n| {
             let shared = shared.clone();
@@ -610,6 +615,55 @@ impl Pipelines {
             }
         };
         Ok(Trial { name, programs: recipe.programs.to_string(), took: began.elapsed(), given, state: Some(state) })
+    }
+
+    /// Has all of the pack read that `these` are made of, in the file's order ([`Pack::read`]), and returns: Windows does it meanwhile.
+    pub(super) fn read(&self, these: &[Wanted]) {
+        let (pack, mut parts) = (&self.shared.pack, Vec::new());
+        for (of, quad) in these {
+            let pixel = if *quad { Stage::Quad } else { Stage::Pixel };
+            let programs = [(of.compute, Stage::Compute), (of.mesh, Stage::Mesh), (of.vertex, Stage::Vertex), (of.pixel, pixel)];
+            programs.into_iter().filter_map(|(hash, stage)| Some((hash?, stage))).for_each(|(hash, stage)| pack.parts(hash, stage, &mut parts));
+        }
+        pack.read(parts);
+    }
+
+    /// Reads what `these` are made of, and has as much of it stay in memory as fits into `room` bytes, the first of them first: [`super::near`].
+    /// Of the large compute programs among them the first `large` are made instead.
+    pub(super) fn bring(&self, these: &[Wanted], room: usize, large: usize) -> Brought {
+        let s = &*self.shared;
+        let Some(compiled) = &s.compiled else { return Brought::default() };
+        self.read(these);
+        let (mut all, mut names) = (Brought::default(), Vec::with_capacity(these.len()));
+        for (of, quad) in these {
+            // (What there is to say against one is said when a draw wants it.)
+            let Ok((_, recipe)) = s.recipe(of, *quad) else { continue };
+            let Ok((first, pixel)) = recipe.programs.code(&s.pack) else { continue };
+            if !recipe.lasting || all.bytes >= room && all.large >= large {
+                continue;
+            }
+            let name = recipe.name_with(&first, pixel.as_deref());
+            if of.compute.is_some() && all.large < large && compiled.bytes(name) >= super::near::LARGE {
+                all.large += 1;
+                drop(self.prepare(of, *quad));
+                continue;
+            }
+            if all.bytes >= room {
+                continue;
+            }
+            names.push(name);
+            let pixel = pixel.and_then(|pixel| if let Taken::Of(code) = pixel { Some(code) } else { None });
+            for code in [Some(first), pixel].into_iter().flatten() {
+                // (Many pipelines have the same programs.)
+                let at = code.as_ptr() as usize;
+                if lock(&s.near).insert(at) {
+                    all.bytes += code.len();
+                    all.loose += if code.stays() { 0 } else { code.len() };
+                }
+            }
+        }
+        let (pipelines, bytes, stays) = compiled.bring(&names, room.saturating_sub(all.bytes));
+        Brought { pipelines, bytes: all.bytes + bytes, loose: all.loose + if stays { 0 } else { bytes }, large: all.large }
     }
 
     pub(super) fn device(&self) -> &ID3D12Device2 {

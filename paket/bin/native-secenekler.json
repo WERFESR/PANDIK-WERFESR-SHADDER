@@ -363,12 +363,12 @@
    "id": "texturesAround",
    "group": "Dokular ve sahne",
    "label": "Çevreyi önceden netleştir",
-   "hint": "Oyun ağaçların ve binaların net dokusunu ancak onlar ekrana girince ister; kamerayı çevirince önce kaba hali görünür, sonra netleşir. Açıkken çevredeki 120 metre, hangi yöne bakarsan bak önceden netleşir. Ekran kartı, RAM ya da disk zorlanınca mesafe kendiliğinden kısalır. Biraz daha fazla ekran kartı belleği ve disk okuması ister.",
+   "hint": "Oyun ağaçların ve binaların net dokusunu ancak onlar ekrana girince ister; kamerayı çevirince önce kaba hali görünür, sonra netleşir. Açıkken çevredeki 200 metre, hangi yöne bakarsan bak önceden netleşir. 54 km/sa üstünde gidilen yöne bakar: 220 ile 260 metre ilerisi, arabanın iki saniye sonra olacağı yere göre hazırlanır. Ekran kartı ya da disk zorlanınca mesafe kendiliğinden kısalır. Biraz daha fazla ekran kartı belleği ve disk okuması ister.",
    "type": "bool",
    "default": "0",
    "env": {
     "1": {
-     "LARP_TEXTURES_AROUND": "120"
+     "LARP_TEXTURES_AROUND": "200"
     }
    }
   },
@@ -389,7 +389,7 @@
    "id": "driveTextures",
    "group": "Dokular ve sahne",
    "label": "Hızlı sürerken de netleştir",
-   "hint": "Oyun 100 km/sa üstünde küçük şeylerin dokusunu hiç, büyüklerinkini yarım netleştirir. Açıkken okuma yetiştiği sürece hepsi netleşir. Okuma sırası uzayınca iki yardımcı iş parçacığı devreye girer. Oyun SSD'deyken aç.",
+   "hint": "Oyun 100 km/sa üstünde küçük şeylerin dokusunu hiç, büyüklerinkini yarım netleştirir. Açıkken okuma yetiştiği sürece hepsi netleşir, yetişmediğinde en az yarısı; net olan da geri alınmaz. Okuma sırası uzayınca iki yardımcı iş parçacığı devreye girer. Oyun SSD'deyken aç.",
    "type": "bool",
    "default": "0",
    "env": {
@@ -398,6 +398,27 @@
      "LARP_READ_HELPERS": "2"
     }
    }
+  },
+  {
+   "id": "textureLine",
+   "group": "Dokular ve sahne",
+   "label": "Doku sırasını hızlandır",
+   "hint": "Oyun ekrana giren dokuları önce bir sıraya koyar ve her karede en çok 128 yenisini okumaya yollar. Kare hızı düşükken bu, konsoldakinden yavaştır: sıra uzar, doku okunmayı beklerken bulanık kalır. Açıkken saniyede konsolun en çok dört katı yollanır. Okumalar geri kalınca oyunun kendi sayısına döner.",
+   "type": "bool",
+   "default": "0",
+   "env": {
+    "1": {
+     "LARP_TEXTURE_LINE": "1"
+    }
+   }
+  },
+  {
+   "id": "textureRecord",
+   "group": "Dokular ve sahne",
+   "label": "Geç gelen dokuları kaydet",
+   "hint": "Ekranda geç netleşen her doku, ne kadar geç kaldığı ve nerede beklediği (sıra, iş, disk) yazılır: logs\\native\\doku-kayit.jsonl. Bulanık bir şey görünce F12'ye bas; ekran görüntüsüyle birlikte o an ekranda net olmayan her şey de yazılır. Oyunda hiçbir şeyi değiştirmez, karede en çok bir milisaniye kadar sürer. Dosya en çok 96 MB olur.",
+   "type": "bool",
+   "default": "0"
   },
   {
    "id": "worldLoader",
@@ -410,6 +431,48 @@
     "1": {
      "LARP_WORLD_LOADER": "late",
      "LARP_NEAR_DETAIL": "1"
+    }
+   }
+  },
+  {
+   "id": "modelsAround",
+   "group": "Dokular ve sahne",
+   "label": "Nesneleri önceden yükle",
+   "hint": "Bir binanın, ağacın ya da direğin kendisi diskten gelmeden çizilmez; yaklaşınca birden belirir. Oyun bunları ancak yaklaşınca ister. Açıkken çevredeki 120 metrede ve sürerken gidilen yönde (en çok 260 metre) eksik olanlar, en yakından başlayarak önceden istenir; oyunun bir yere ışınlanırken kullandığı yolla. En çok 512 nesne türü elde tutulur, bellek ya da disk daralınca hepsi bırakılır. \"Çevreyi önceden netleştir\" açıkken çalışır.",
+   "type": "bool",
+   "default": "0",
+   "env": {
+    "1": {
+     "LARP_MODELS_AROUND": "1"
+    }
+   }
+  },
+  {
+   "id": "softArrival",
+   "group": "Dokular ve sahne",
+   "label": "Yüklenenler yumuşak gelsin",
+   "hint": "Oyun diskten yeni gelen evi, duvarı, eşyayı ve net dokuyu tek karede ekrana koyar; hepsi birden belirmiş gibi görünür. Açıkken her biri yaklaşık 0,3 saniyede belirir ya da netleşir, süre FPS'e göre değişmez. Ağaçlarda uzak görüntü, ağacın kendisi tam gelene kadar arkada kalır. Yüklemeyi hızlandırmaz, gelişini yumuşatır.",
+   "type": "bool",
+   "default": "0",
+   "env": {
+    "1": {
+     "LARP_FADE_IN": "1",
+     "LARP_TREE_CHANGE": "1",
+     "LARP_PC_TEXTURE_FADE": "1"
+    }
+   }
+  },
+  {
+   "id": "smoothLoading",
+   "group": "Dokular ve sahne",
+   "label": "Yükleme kareyi bekletmesin",
+   "hint": "Hızlı sürerken dünyayı getiren iş parçacıkları aynı kilitte sıra bekler ve hazır çizimler ekran kartına toplu gönderilir; kart o arada boş durur. Açıkken bellek, kilidin dışında alınıp verilir; hazır çizimler de beklemeden karta gider. Görüntü değişmez.",
+   "type": "bool",
+   "default": "0",
+   "env": {
+    "1": {
+     "LARP_PC_STREAM_POOL": "1",
+     "LARP_PC_HAND_OVER": "1"
     }
    }
   },
@@ -506,6 +569,33 @@
    "hint": "Kart, hesaplama işini çizimle aynı anda yapar.",
    "type": "bool",
    "default": "1"
+  },
+  {
+   "id": "pipelinesNear",
+   "group": "İşlemci",
+   "label": "Gölgelendiricileri önceden oku",
+   "hint": "Bir gölgelendirici oyunda ilk kez gerektiğinde diskten okunur ve kare onu bekler; paket sabit diskteyse bu yüzden takılır. Açıkken daha önce kullandıkların oyun başlarken arkada okunup RAM'de tutulur: en çok 384 MB ve yalnız 1,5 GB'tan fazla boş RAM varken. Büyük hesap gölgelendiricileri de o sırada hazırlanır.",
+   "type": "bool",
+   "default": "1",
+   "env": {
+    "0": {
+     "LARP_PIPELINES_NEAR": "0"
+    }
+   }
+  },
+  {
+   "id": "quickReads",
+   "group": "İşlemci",
+   "label": "Diski beklemeden oku",
+   "hint": "Yan yana duran doku parçaları tek seferde okunur, disk aynı sürede daha çok veri verir. Önbelleğin diski takılırsa beklenmez, doku oyunun kendi diskinden alınır. Hızlı sürerken dokuların saniyelerce gelmemesi bundandı. Kapalıyken eskisi gibi okur.",
+   "type": "bool",
+   "default": "1",
+   "env": {
+    "0": {
+     "LARP_READ_RUNS": "0",
+     "LARP_STORE_PATIENCE": "0"
+    }
+   }
   },
   {
    "id": "abovePriority",
@@ -803,7 +893,7 @@
    "id": "mods",
    "group": "Modlar",
    "label": "Modları yükle",
-   "hint": "Port'un mod klasöründeki (bin\\mods) .dll ve .asi modlar Native'de de yüklenir; ayrıca bir şey kopyalamana gerek yok. Tek tek açıp kapatmak ve oyuna girmeden kontrol etmek için Modlar sayfasını kullan. Klasör boşsa hiçbir şey değişmez.",
+   "hint": "Port'un mod klasöründeki (bin\\mods) .dll ve .asi modlar Native'de de yüklenir; ayrıca bir şey kopyalamana gerek yok. Tek tek açıp kapatmak ve oyuna girmeden kontrol etmek için Mod dosyaları sayfasını kullan. Klasör boşsa hiçbir şey değişmez.",
    "type": "bool",
    "default": "1"
   },

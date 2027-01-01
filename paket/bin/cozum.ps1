@@ -126,11 +126,11 @@ function Get-LogFindings([string]$Bin, $M, [hashtable]$Opt, [hashtable]$F10, $Sy
         $why = "Son oyunda her {0:0.0} saniyede bir, saat gibi düzenli gelen uzun takılmalar var. Rastgele takılmanın çok sebebi olur; böyle düzenli olanı, oyunun içinde belli aralıkla iş yapan bir şey yapar ve bu çoğu zaman bir moddur." -f $M.Rhythm.Every
         $ch = @()
         if ($by.Count) {
-            $why += " Motor bu takılmaların {0} tanesine o anda baktı; {1} tanesinde oyunun içinde {2} çalışıyordu. Çözüm: bu modu kapatıp tekrar oyna; takılma geçmezse Modlar sayfasından geri aç." -f $M.RhythmLooks, $M.RhythmBy[$by[0]], $by[0]
+            $why += " Motor bu takılmaların {0} tanesine o anda baktı; {1} tanesinde oyunun içinde {2} çalışıyordu. Çözüm: bu modu kapatıp tekrar oyna; takılma geçmezse Mod dosyaları sayfasından geri aç." -f $M.RhythmLooks, $M.RhythmBy[$by[0]], $by[0]
             $f = if ($dir) { Join-Path $dir $by[0] } else { '' }
             if ($f -and (Test-Path -LiteralPath $f)) { $ch += @{ Kind = 'off'; Path = $f } }
         } elseif ($mods.Count) {
-            $why += " Yüklü modlar: {0}. Hangisi olduğu bu logdan belli değil. Modlar sayfasında 'Modları yükle' anahtarını kapatıp bir kez oyna: takılma geçerse modları birer birer geri aç." -f ($mods -join ', ')
+            $why += " Yüklü modlar: {0}. Hangisi olduğu bu logdan belli değil. Mod dosyaları sayfasında 'Modları yükle' anahtarını kapatıp bir kez oyna: takılma geçerse modları birer birer geri aç." -f ($mods -join ', ')
         } else { $why += " Bu oyunda yüklü mod yoktu; Logları topla ile zip'i gönder ki sebebine bakılsın." }
         & $add 'ritim' 'warn' ("Her {0:0.0} saniyede bir takılma" -f $M.Rhythm.Every) $why $ch
     }

@@ -29,6 +29,14 @@ Oyun dosyalarını kullanıcının kendisinin sağladığı bir Xbox Series uyum
 - **Logları analiz et ve ayarla:** son oyunun logundan takılma ve FPS düşüşünün sebebini bulur, çözecek ayarı tek tek sorar ve onaylanırsa uygular. PC kurulumu sayfası disk, RAM, sürücü ve eklenti sorunlarını da gösterir.
 - **Discord:** isteğe bağlı "GTA VI oynuyor" durumu; altında oyundan okunan bilgi (karakter, araç, hız, aranma, saat).
 
+**v3.4'te neler var**
+- **Mods sayfası ve Kahraman E (iki launcher'da da, kapalı gelir):** soldaki **Mods** sekmesinden açılır. Oyunda N ile siyah pelerinli, kendi çizdiğimiz bir kahramana dönüşürsün: uçuş, göz ışını, dondurucu nefes, süper hız, yumruk, tutup fırlatma. Pelerin kendi kumaş fiziğiyle savrulur. Pakette oyunun hiçbir dosyası yok: kahramanın modeli ilk açışta sizin oyununuzdan, sizin bilgisayarınızda hazırlanır. Ayrıntı: [kahraman/](kahraman/README.md).
+- **Mod dosyaları:** kendi modlarınızı açıp kapattığınız sayfanın yeni adı.
+- **Dokular (Native):** dokular boş RAM azken de ekran kartındaki yere göre tutulur; 16 GB RAM'li bilgisayarda eski kural onları neredeyse her karede kısıyordu. "Çevreyi önceden netleştir" artık 200 metre. Hızlı sürerken görünen dokular en son bırakılır (iki sürümde de).
+- **Takılmalar (Native):** Windows'u geliştirici kipinde olanlarda sürücünün shader önbelleği kapanıyordu ve her shader her açılışta baştan derleniyordu (68 ms yerine 3,5 ms); artık açık kalıyor. Daha önce çizilen shader'lar ilk çizimden önce belleğe okunur.
+- **Disk durunca beklenmez (iki sürümde de):** açılmış dokuların diski bir an cevap vermezse doku oyunun kendi dosyasından okunur; yan yana parçalar tek okumada gelir.
+- **Yumuşak geliş (iki sürümde de) ve akıcı yükleme (Native):** yeni yüklenen ev, ağaç ve dokular yaklaşık 0,3 saniyede belirir. Native'in hazır ayarları yeri olan bilgisayarda ikisini de açar; Port'ta kapalı gelir.
+
 **v3.3.1:** v3.3'ün yeni kurulumunda Port sürümü "not an option: light_probes" diyerek açılmıyordu, düzeltildi. Motorlar v3.3 ile aynıdır.
 
 **v3.3'te neler var**
@@ -154,6 +162,8 @@ cargo build --release -p larp
 - **Whiskey** (VODKA üzerinden): güneş gölgesi programlarının hızlı hâli.
 - **[Clancy](https://github.com/ka1qux/clancy-larp)**, **[VIctory Suspect](https://github.com/DKSus17/Suspect)**, **[larp-more-better](https://github.com/larp-more-better/larp-more-better)**: çökme korumaları, Intel ve AMD düzeltmeleri, belirme mesafesinin tutulması.
 - **[VODKA](https://github.com/skuza-oss/vodka)**, **VIctory**, **CptnTrainer**, **Z-ROX**, **mandy** (ProjectLeonida), **scripthook-vi** native veritabanı: menü özellikleri ve düzeltmeler. Alındıkları yer kaynak kodda yazılı.
+- **[ViceHook](https://github.com/0x000NULL/vicehook)** ve **[vicerpf](https://github.com/0x000NULL/vicerpf)** (Ethan Aldrich, MIT): kahraman modunun yükleyicileri ve modelini hazırlayan araç.
+- **LarpSandwich Native** (MochaMishu) ve **Tequila v1.0.0**: yumuşak geliş ve akıcı yükleme.
 - Üçüncü taraf kütüphaneler: [CREDITS.md](CREDITS.md).
 
 ## Lisans
@@ -183,6 +193,12 @@ GPL-3.0-or-later ([LICENSE](LICENSE)).
 - **One glass look for both (v3.0):** F4 trainer, F9 figures and F10 settings drawn by the same code in both engines, Turkish and English, with mouse, keyboard and pad.
 - **Graphics levels (v3.0):** five levels and the player's own, in F10 and in both launchers. A level is asked for before it is taken: how many settings change, and whether the card has the memory it needs.
 - **Shaders made ready from the launcher (v3.0):** `shaders --prepare` in both engines makes what is missing without starting the game, with progress and time left.
+- **A page "Mods" and our own hero (v3.4, both launchers, off until switched on):** "Kahraman E" is an original character with flight, an eye beam, freezing breath, super speed, and grabbing and throwing people; the cape is a cloth simulation of 13x16 points written into the game's skinning table. The package holds no game data for it: what was shaped from the game's own body is stored only as distances from it, and the model is put together on the player's PC from the player's own files (28 to 32 s here, 1 GB on disk, the game folder is only read). Sources in [kahraman/](kahraman/README.md).
+- **Textures kept by the card's memory (v3.4, native):** they lie on the card alone in this engine, but the rule went by the PC's free RAM and held them back in nearly every frame on a 16 GB PC. Textures around the camera now reach 200 m. In both engines what is in view gives way last at speed.
+- **The driver's shader cache stays on (v3.4, native):** where Windows is in developer mode it was switched off and every pipeline was compiled anew in every run, 68 ms each instead of 3.5.
+- **Pipelines read ahead of their first draw (v3.4, native, `LARP_PIPELINES_NEAR`):** 147 first draws that read from a hard disk took 10.9 s together, and 0.5 s with the same data in memory.
+- **No reader waits for a disk that stands still (v3.4, both engines, `quick_reads`):** a read of a kept texture is given up after 25 ms and comes from the game's own file; neighbouring pieces of up to 512 KB are one read.
+- **Soft arrival (v3.4, `soft_arrival`) and smooth loading (native):** houses, props, trees and finer textures that finish loading in view come in over about 0.3 s. It hides the jump and loads nothing sooner. Part of the native presets on PCs with room, off in the port.
 - **Fine textures before they are in view (v3.3, both engines, `textures_around`, opt-in):** the title asks for an object's fine textures only while the object is in view, so trees and buildings changed from coarse to fine as the camera turned to them. The title's own world search now finds what stands within 120 m of the camera, whichever way it looks, and the title's own functions ask for its textures. The distance shrinks while the card, the RAM or the disk have little to spare. Not played yet.
 - **Shade under cars with an upscaler (v3.3, both engines, `light_probes`, opt-in):** the title measures indirect light once per 32x32 square of the drawn picture, so at half the width there are a quarter of the squares and the shade under a car swarms. The squares are 16x16 while an upscaler draws at about 0.67 of the width or less, up to the number the title makes itself for 3840x2160. Worked out at 1.5 to 4 ms a frame on an RTX 3060; nothing changes at full size. Not played yet.
 - **Camera cuts in frame generation (v3.3, both engines, on):** cuts the title does not report, and long stalls, are found from the camera itself, so no picture is generated between two different scenes. `LARP_FG_CUTS=0` turns it off.
@@ -243,7 +259,8 @@ GPL-3.0-or-later ([LICENSE](LICENSE)).
 | Playable on foot and driving, keyboard/mouse and controller | ✅ |
 | Shader pipelines | ✅ First start compiles about 60,000 pipelines (20-30 min), later starts load them from the cache |
 | PC (Native) version | ✅ Played on an RTX 3060, see below. Not tried on AMD or Intel cards, nor on 8 GB cards |
-| Textures around the camera, shade under cars (v3.3) | 🟡 Unit tests pass in both engines. Not played yet |
+| Hero mod (v3.4) | 🟡 Changing, flight and the other powers were played on the native version. The cape's cloth, the new grab and throw and the new eye beam are not played yet. In the port only the loader was checked, not played |
+| Textures around the camera, shade under cars (v3.3) | 🟡 Played on the native version, see below. Not yet played in the port |
 | Texture and pop-in switches (v3.1) | 🟡 One 14 min drive on the native version, see below. Not yet played in the port |
 | Frame Warp for every shown picture (v3.1) | 🟡 Experimental, off by default: a GPU hang was seen once with it at 4K and full card memory, cause not found |
 | Built-in DLSS 5 (neural rendering) | ✅ Evaluated in game on RTX 3060 (openNR route) |
@@ -253,6 +270,17 @@ GPL-3.0-or-later ([LICENSE](LICENSE)).
 | Full story completion | ✅ Finished, as reported by the maintainer. The build it was finished on is not noted yet |
 
 ### Playtest and measurements
+
+Session of 2027-01-01, the PC (Native) engine of v3.4, byte for byte the one in the package (RTX 3060 12 GB, Ryzen 5 5500, 16 GB RAM), with the texture switches, soft arrival and smooth loading on and the hero mod loaded:
+
+| | |
+|---|---|
+| Settings | 2560x1440 output, DLSS Ultra Quality, no frame generation, Series X profile |
+| Length | 12.5 min, no crash |
+| Frame rate | 19.1 fps median, 15.3 to 24.2 fps for the middle 80% (132 log lines) |
+| Hitches | 1 of half a second or more, 568 ms (13 in the 28 min session below) |
+| Textures | The maintainer calls late textures "nearly solved". The latest in view came 453 to 757 ms late; 55 to 94% of a wait is the disk |
+| Not covered | The port of v3.4, other cards, the hero's new cape, grab and eye beam |
 
 Session of 2026-12-28 in the evening, the PC (Native) version of v3.2 (RTX 3060 12 GB, Ryzen 5 5500, 16 GB RAM):
 

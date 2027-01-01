@@ -10,6 +10,9 @@
 //!
 //! With helpers (`LARP_READ_HELPERS`, [`super::reads::help`]) a read is late sooner, and the first two are lifted for it on any processor, as in
 //! SHADDER v12.0 (`ReadBoost`, GPL-3.0-or-later).
+//!
+//! With the world first (`LARP_WORLD_READS=1`) and a processor of six cores or fewer the others that always read are lifted by one step as well for
+//! what is late, but only out of those 60 ms in any 100 ([`spare`]): the frame's threads never lose more than that to them.
 
 use std::cell::Cell;
 use std::collections::VecDeque;
@@ -37,6 +40,8 @@ pub(super) enum Lift {
     No,
     /// By one step.
     Step,
+    /// By one step, while there is time left for that.
+    Spare,
     /// As far as it goes, while there is time left for that.
     Most,
 }
@@ -52,6 +57,11 @@ pub(super) fn lift(on: bool, large: bool, helped: bool, reader: usize, urgent: b
     } else {
         Lift::No
     }
+}
+
+/// The same for a thread that is not lifted by that, on a small processor.
+pub(super) fn spare(waited: Duration) -> Lift {
+    if waited >= LATE_HELPED { Lift::Spare } else { Lift::No }
 }
 
 /// Whether the first is on: as the player says, else by how many threads the processor has for frames.
@@ -118,9 +128,10 @@ pub(super) struct Raised(std::marker::PhantomData<*mut ()>);
 
 pub(super) fn raise(lift: Lift) -> Option<Raised> {
     let most = lift == Lift::Most && budget().available(Instant::now()) && rank(THREAD_PRIORITY_HIGHEST);
-    let raised = most || lift != Lift::No && rank(THREAD_PRIORITY_ABOVE_NORMAL);
+    let spare = lift == Lift::Spare && budget().available(Instant::now());
+    let raised = most || (spare || matches!(lift, Lift::Most | Lift::Step)) && rank(THREAD_PRIORITY_ABOVE_NORMAL);
     raised.then(|| {
-        ACTIVE.set(Some((most.then(Instant::now), Duration::ZERO)));
+        ACTIVE.set(Some(((most || spare).then(Instant::now), Duration::ZERO)));
         Raised(std::marker::PhantomData)
     })
 }
@@ -162,8 +173,8 @@ mod tests {
                 end();
                 assert_eq!(mine(), THREAD_PRIORITY_NORMAL);
             }
-            {
-                let _raised = raise(Lift::Step);
+            for lift in [Lift::Step, Lift::Spare] {
+                let _raised = raise(lift);
                 assert_eq!(mine(), THREAD_PRIORITY_ABOVE_NORMAL);
             }
             assert_eq!(mine(), THREAD_PRIORITY_NORMAL);
@@ -210,6 +221,7 @@ mod tests {
         // With helpers sooner, by the first two on any processor, and by no other.
         assert_eq!([(0, 5), (1, 5), (0, 4), (2, 90)].map(|(reader, waited)| lift(false, false, true, reader, true, false, ms(waited))), [Lift::Step, Lift::Step, Lift::No, Lift::No]);
         assert_eq!([11, 12].map(|waited| lift(false, false, true, 1, false, true, ms(waited))), [Lift::No, Lift::Step]);
+        assert_eq!([11, 12].map(|waited| spare(ms(waited))), [Lift::No, Lift::Spare]);
         assert!(on(None, true) && !on(None, false) && on(Some(" 1 "), false) && !on(Some("OFF"), true) && on(Some("?"), true) && !on(Some("?"), false));
     }
 }

@@ -67,7 +67,7 @@ try {
     }
     $gameExe = Join-Path $gameDir 'game_scarlett_master.exe'
 
-    if (-not (Test-Path -LiteralPath $script:NtOptPath) -and (Test-Path -LiteralPath $script:NtOptDefaultPath) -and -not $Show) { Copy-Item -LiteralPath $script:NtOptDefaultPath -Destination $script:NtOptPath }
+    if (-not (Test-Path -LiteralPath $script:NtOptPath) -and (Test-Path -LiteralPath $script:NtOptDefaultPath) -and -not $Show) { $m = Get-NativeMemory; New-NativeOptions $script:NtOptDefaultPath $script:NtOptPath $m.Card $m.Ram }
     $opt = Read-NativeOptions $script:NtOptPath
     if ($NoMods) { $opt['mods'] = '0' } elseif ($Mods) { $opt['mods'] = '1' }
     $around = Get-NativeEnvironment $opt $gameDir

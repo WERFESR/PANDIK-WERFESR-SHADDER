@@ -18,6 +18,7 @@ mod futex;
 pub(crate) mod ground;
 mod guards;
 mod hair;
+mod hand_over;
 mod hotspots;
 mod image;
 mod jobpool;
@@ -47,6 +48,7 @@ mod tables;
 mod texture_room;
 mod textures;
 pub mod threads;
+mod title_code;
 mod tree_keys;
 mod tree_quality;
 pub(crate) mod ultra;
@@ -121,6 +123,8 @@ pub unsafe fn install(base: usize) -> Result<(), String> {
     let hooks = places()?;
     // SAFETY: by contract.
     unsafe {
+        // (It compares the row of finished lists before the order of the jobs changes who waits there: `LARP_PC_HAND_OVER`, off unless asked for.)
+        hand_over::install(base);
         ranges::install(base, hooks)?;
         tables::install(base, hooks)?;
         textures::install(base)?;
@@ -181,6 +185,8 @@ pub unsafe fn install(base: usize) -> Result<(), String> {
     larp_loader::texture_keep::install(crate::title::BUILD, base);
     larp_loader::world_loader::install(crate::title::BUILD, base);
     larp_loader::near_detail::install(crate::title::BUILD, base);
+    // (What finishes loading in view comes in softly, not from one picture to the next: `LARP_FADE_IN`, `LARP_TREE_CHANGE`, off unless asked for.)
+    larp_loader::arrival::install(crate::title::BUILD, base);
     // (The light from everywhere, for a picture an upscaler makes large: `LARP_LIGHT_PROBES`, off unless asked for.)
     larp_loader::light_probes::install(crate::title::BUILD, base);
     // (On unless `LARP_WEATHER_FIX=0`, `LARP_RAIN_FIX=0`.)

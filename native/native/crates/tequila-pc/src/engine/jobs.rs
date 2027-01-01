@@ -323,6 +323,7 @@ pub(crate) fn frame(took: Duration) {
     super::view_guard::flipped();
     super::texture_room::frame();
     larp_loader::world_loader::frame();
+    larp_loader::arrival::frame();
     if let Some(state) = STATE.get() {
         state.frame(took);
     }

@@ -12,6 +12,7 @@ use super::created;
 use super::desc::Pipeline;
 use super::fast::Map;
 use super::light;
+use super::near::TOGETHER;
 use super::pipelines::{KEPT, Made, Missing, Pipelines};
 use super::slow::{self, On};
 
@@ -143,7 +144,11 @@ impl Programs {
     /// `there`: so many were asked for this way already. Returned: how many are now.
     pub(crate) fn ahead(&self, before: &[Wanted], there: usize) -> usize {
         let room = (self.pipelines.most() * 3 / 4).saturating_sub(there);
-        before.iter().take(room).for_each(|(of, quad)| drop(self.pipelines.prepare(of, *quad)));
+        // (Read together first: each on its own is a wait for the disk, and all of them at once would push each other out of a small memory.)
+        for some in before[..before.len().min(room)].chunks(TOGETHER) {
+            self.pipelines.read(some);
+            some.iter().for_each(|(of, quad)| drop(self.pipelines.prepare(of, *quad)));
+        }
         there + before.len().min(room)
     }
 

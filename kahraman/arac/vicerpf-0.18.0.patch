@@ -1,0 +1,356 @@
+diff --git a/build.rs b/build.rs
+index 62a7503..76ad592 100644
+--- a/build.rs
++++ b/build.rs
+@@ -9,6 +9,10 @@ fn main() {
+ /// Gives <exe>.exe the icon and its version info (app/build.rs calls this too).
+ pub fn resource(ico: &str, exe: &str, what: &str, v: &str) {
+     println!("cargo:rerun-if-changed={ico}");
++    // (rc.exe cannot read a path with a letter outside its code page: such a build has no icon.)
++    if env::var("OUT_DIR").is_ok_and(|d| !d.is_ascii()) {
++        return;
++    }
+     if env::var("CARGO_CFG_TARGET_ENV").as_deref() != Ok("msvc") || !PathBuf::from(ico).exists() {
+         return;
+     }
+diff --git a/src/main.rs b/src/main.rs
+index f967137..bc7b569 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -83,6 +83,7 @@ mod plugins;
+ mod psin;
+ mod pso;
+ mod raytrace;
++mod recipe;
+ mod rbf;
+ mod refs;
+ mod rig;
+@@ -996,6 +997,35 @@ enum PedCmd {
+         #[arg(long)]
+         mods: Option<PathBuf>,
+     },
++    /// (Added here.) A new ped with a body of your own: a mesh whose vertices follow the donor's bones, as a JSON file
++    Own {
++        game: PathBuf,
++        donor: String,
++        name: String,
++        #[arg(short, long)]
++        out: PathBuf,
++        /// {"vertices": [[x,y,z, nx,ny,nz, u,v, tx,ty,tz,tw]], "triangles": [[a,b,c]], "bones": [[["SKEL_Spine3", 1.0]]]}
++        #[arg(long)]
++        mesh: Option<PathBuf>,
++        /// Instead of --mesh: a recipe, which takes what it shaped from the game's own body out of this game
++        #[arg(long)]
++        recipe: Option<PathBuf>,
++        /// Only write the mesh of the recipe to this file, as JSON
++        #[arg(long)]
++        check: Option<PathBuf>,
++        /// Only write the game's models a recipe speaks of to this file
++        #[arg(long)]
++        sources: Option<PathBuf>,
++        #[arg(long)]
++        picture: Option<PathBuf>,
++        #[arg(long)]
++        bumps: Option<PathBuf>,
++        #[arg(long)]
++        shine: Option<PathBuf>,
++        /// Only write the donor's bones to this file, as JSON
++        #[arg(long)]
++        skeleton: Option<PathBuf>,
++    },
+     /// Copy a ped of the game under a new name, with a body and picture of your own if you give them
+     Copy {
+         /// The game's folder
+@@ -1697,7 +1727,7 @@ fn run(cli: Cli) -> Result<()> {
+         Cmd::Gta5 { cmd: Gta5Cmd::Prop { game, .. } } => game.clone(),
+         Cmd::Lang { cmd: LangCmd::Export { game, .. } | LangCmd::Import { game, .. } } => game.clone(),
+         Cmd::Car { cmd: CarCmd::Copy { game, .. } } | Cmd::Gta5 { cmd: Gta5Cmd::Addon { game, .. } | Gta5Cmd::AddonPed { game, .. } | Gta5Cmd::AddonMap { game, .. } } => game.clone(),
+-        Cmd::Ped { cmd: PedCmd::Copy { game, .. } | PedCmd::Install { game, .. } } => game.clone(),
++        Cmd::Ped { cmd: PedCmd::Copy { game, .. } | PedCmd::Own { game, .. } | PedCmd::Install { game, .. } } => game.clone(),
+         Cmd::Mod { cmd: ModCmd::Init { .. } | ModCmd::List { .. } | ModCmd::Loader { .. } | ModCmd::Zip { .. } } | Cmd::Hash { .. } | Cmd::Whatis { .. } | Cmd::Names { cmd: NamesCmd::Export { .. } } => unreachable!(),
+         Cmd::Gta5 { cmd: Gta5Cmd::Handling { game: Some(game), .. } } => game.clone(),
+         Cmd::Gta5 { cmd: Gta5Cmd::Ls { .. } | Gta5Cmd::Handling { .. } | Gta5Cmd::Textures { .. } | Gta5Cmd::Model { .. } | Gta5Cmd::Map { .. } | Gta5Cmd::Place { .. } | Gta5Cmd::Collision { .. } | Gta5Cmd::Car { .. } | Gta5Cmd::Body { .. } | Gta5Cmd::Ped { .. } } => unreachable!("handled before the game is looked for"),
+@@ -1892,6 +1922,7 @@ fn run(cli: Cli) -> Result<()> {
+         Cmd::Mount { dir, port } => dav::serve(&ctx, &dir, port),
+         Cmd::Mcp { dir, out } => mcp::serve(&ctx, &dir, out.as_deref()),
+         Cmd::Ped { cmd: PedCmd::Install { game, dir, mods } } => newped::put_in(&ctx, &game, &dir, &mods_root(&mods)?),
++        Cmd::Ped { cmd: PedCmd::Own { game, donor, name, out, mesh, recipe, check, sources, picture, bumps, shine, skeleton } } => ydd::own_body(&ctx, &ydd::Own { game: &game, donor: &donor, name: &name, out: &out, mesh: mesh.as_deref(), recipe: recipe.as_deref(), check: check.as_deref(), sources: sources.as_deref(), picture: picture.as_deref(), bumps: bumps.as_deref(), shine: shine.as_deref(), skeleton: skeleton.as_deref() }),
+         Cmd::Ped { cmd: PedCmd::Copy { game, donor, name, out, body, picture, install, mods } } => {
+             let root = install.then(|| mods_root(&mods)).transpose()?;
+             let picture = picture.map(|p| std::fs::read(&p).with_context(|| format!("reading {}", p.display()))).transpose()?;
+diff --git a/src/recipe.rs b/src/recipe.rs
+new file mode 100644
+index 0000000..b541cb2
+--- /dev/null
++++ b/src/recipe.rs
+@@ -0,0 +1,170 @@
++//! (Added here.) `ped own --recipe`: a body of one's own that was shaped from the game's plain male body, without any of
++//! the game's data in the file. The recipe holds our own parts whole, and for the others only how far each corner was
++//! moved from a corner of the game's own model. The player's own game supplies the rest. `blender/tarif.py` writes it.
++use crate::{carwrite, model, pedwrite::Mesh, Ctx};
++use anyhow::{bail, ensure, Context, Result};
++use std::{collections::HashMap, io::{Read, Write}, path::Path};
++
++/// The game's models a recipe may speak of, in this order.
++const SOURCES: [&str; 5] = [
++    "metapeds_hand.rpf/hand_mb1_000_nude_cull+hi.zdd",
++    "metapeds_f.rpf/feet_mb1_000_nude_cull+hi.zdd",
++    "metapeds_head_mb.rpf/head_mb1_base_000_m_full+hi.zdd",
++    "metapeds_head_mr.rpf/head_mr1_base_000_m_eyes_full+hi.zdd",
++    "metapeds_head_mr.rpf/head_mr1_base_000_m_full+hi.zdd",
++];
++const MAGIC: &[u8; 8] = b"KARATRF1";
++
++pub struct Source {
++    at: Vec<[f32; 3]>,
++    normal: Vec<[f32; 3]>,
++    uv: Vec<[f32; 2]>,
++    bones: Vec<Vec<(u32, u8)>>,
++    triangles: Vec<[u32; 3]>,
++}
++
++fn sources(ctx: &Ctx, game: &Path) -> Result<Vec<Source>> {
++    let mut out = Vec::new();
++    for s in SOURCES {
++        let path = game.join("packs.rpf/packs/base/models").join(s);
++        let (a, e) = ctx.open(&path.to_string_lossy())?;
++        let e = e.with_context(|| format!("{s} is not a model"))?;
++        let d = model::drawables(&a.read(&ctx.exe, &e)?, e.virt as usize)?;
++        let d = d.into_iter().find(|d| !model::is_stand_in_box(d)).with_context(|| format!("{s} is empty"))?;
++        let g = d.geometries.into_iter().next().with_context(|| format!("{s} has no mesh"))?;
++        let uv = g.uvs.with_context(|| format!("{s} has no picture coordinates"))?;
++        ensure!(uv.len() == g.positions.len() && g.normals.len() == uv.len() && g.joints.len() == uv.len(), "{s}: a part of its corners is missing");
++        let bones = g.joints.iter().zip(&g.weights).map(|(j, w)| j.iter().zip(w).filter(|(_, w)| **w > 0).map(|(j, w)| (d.bones.get(*j as usize).map_or(0, |b| b.hash), *w)).collect()).collect();
++        out.push(Source { at: g.positions, normal: g.normals, uv, bones, triangles: g.indices.chunks_exact(3).map(|t| [t[0], t[1], t[2]]).collect() });
++    }
++    Ok(out)
++}
++
++/// The sources as one file of numbers, for the script that writes the recipe.
++pub fn dump(ctx: &Ctx, game: &Path, to: &Path) -> Result<()> {
++    let mut f = std::io::BufWriter::new(std::fs::File::create(to)?);
++    for s in sources(ctx, game)? {
++        f.write_all(&(s.at.len() as u32).to_le_bytes())?;
++        f.write_all(&(s.triangles.len() as u32).to_le_bytes())?;
++        for i in 0..s.at.len() {
++            for v in s.at[i].iter().chain(&s.normal[i]).chain(&s.uv[i]) {
++                f.write_all(&v.to_le_bytes())?;
++            }
++            for k in 0..8 {
++                let (h, w) = s.bones[i].get(k).copied().unwrap_or((0, 0));
++                f.write_all(&h.to_le_bytes())?;
++                f.write_all(&(w as u32).to_le_bytes())?;
++            }
++        }
++        for t in s.triangles.iter().flatten() {
++            f.write_all(&t.to_le_bytes())?;
++        }
++    }
++    Ok(f.flush()?)
++}
++
++struct In<'a>(&'a [u8]);
++impl In<'_> {
++    fn take<const N: usize>(&mut self) -> Result<[u8; N]> {
++        ensure!(self.0.len() >= N, "the recipe ends too early");
++        let (a, b) = self.0.split_at(N);
++        self.0 = b;
++        Ok(a.try_into()?)
++    }
++    fn u8(&mut self) -> Result<u8> { Ok(self.take::<1>()?[0]) }
++    fn u16(&mut self) -> Result<u16> { Ok(u16::from_le_bytes(self.take()?)) }
++    fn u32(&mut self) -> Result<u32> { Ok(u32::from_le_bytes(self.take()?)) }
++    /// A number of millionths.
++    fn mil(&mut self) -> Result<f64> { Ok(i32::from_le_bytes(self.take()?) as f64) }
++    fn f64(&mut self) -> Result<f64> { Ok(f64::from_le_bytes(self.take()?)) }
++    fn table(&mut self) -> Result<Vec<(f64, f64)>> {
++        let n = self.u8()?;
++        ensure!(n >= 2, "a table needs two places");
++        (0..n).map(|_| Ok((self.f64()?, self.f64()?))).collect()
++    }
++}
++
++fn along(t: &[(f64, f64)], x: f64) -> f64 {
++    if x <= t[0].0 { return t[0].1 }
++    for w in t.windows(2) {
++        if x <= w[1].0 { return w[0].1 + (w[1].1 - w[0].1) * (x - w[0].0) / (w[1].0 - w[0].0) }
++    }
++    t[t.len() - 1].1
++}
++
++/// The mesh of the recipe `file`, with the game's own corners put back in.
++pub(crate) fn mesh(ctx: &Ctx, game: &Path, file: &[u8]) -> Result<Mesh> {
++    let body = file.strip_prefix(MAGIC).context("this is not a recipe")?;
++    let mut raw = Vec::new();
++    flate2::read::ZlibDecoder::new(body).take(64 << 20).read_to_end(&mut raw)?;
++    let mut r = In(&raw);
++    let src = sources(ctx, game)?;
++    let hashes = (0..r.u16()?).map(|_| r.u32()).collect::<Result<Vec<_>>>()?;
++    let bone = |i: u16| hashes.get(i as usize).copied().context("a bone that is not in the list");
++    let follows = (0..r.u16()?).map(|_| Ok((r.u32()?, bone(r.u16()?)?))).collect::<Result<HashMap<_, _>>>()?;
++    let mut out = Mesh::default();
++    for _ in 0..r.u16()? {
++        let from = match r.u8()? {
++            0xFF => None,
++            m => Some(src.get(m as usize).context("a model the recipe does not know")?),
++        };
++        let layout = if r.u8()? == 1 { Some((r.table()?, r.table()?)) } else { None };
++        let (nv, nt, first) = (r.u32()?, r.u32()?, out.shape.vertices.len() as u32);
++        let mut made: HashMap<u32, u32> = HashMap::new();
++        for i in 0..nv {
++            let (mut base, mut uv, mut theirs) = ([0.0; 6], None, None);
++            if let Some(s) = from {
++                let k = r.u32()?;
++                let (at, n) = (s.at.get(k as usize).context("the game's model is another one than the recipe was made for")?, s.normal[k as usize]);
++                made.entry(k).or_insert(first + i);
++                base = [at[0], at[1], at[2], n[0], n[1], n[2]].map(|v| (v as f64 * 1e6).round());
++                uv = layout.as_ref().map(|(u, v)| [along(u, s.uv[k as usize][0] as f64), along(v, s.uv[k as usize][1] as f64)].map(|x| (x * 1e6).round() / 1e6));
++                theirs = Some(&s.bones[k as usize]);
++            }
++            let mut v = [0.0; 10];
++            for (j, v) in v.iter_mut().enumerate() {
++                let b = match j { 0..6 => base[j], 6..9 => base[j - 3], _ => 0.0 };
++                *v = (b + r.mil()?) / 1e6;
++            }
++            let uv = match uv { Some(uv) => uv, None => [r.mil()? / 1e6, r.mil()? / 1e6] };
++            out.shape.vertices.push(carwrite::Vertex { position: [v[0], v[1], v[2]], normal: [v[3], v[4], v[5]], tangent: [v[6], v[7], v[8], v[9]], uv: [Some(uv), None, None, None], colours: [None; 2], bone: None });
++            let n = r.u8()?;
++            out.bones.push(if n == 0xFF {
++                let mut list: Vec<(u32, f64)> = Vec::new();
++                for &(h, w) in theirs.context("no bones to follow")? {
++                    let to = *follows.get(&h).context("the game's model has a bone the recipe does not know")?;
++                    match list.iter_mut().find(|b| b.0 == to) { Some(b) => b.1 += w as f64, None => list.push((to, w as f64)) }
++                }
++                let sum: f64 = list.iter().map(|b| b.1).sum();
++                list.iter().map(|&(b, w)| (b, w / sum)).filter(|b| b.1 > 0.004).map(|(b, w)| (b, (w * 1e4).round() / 1e4)).collect()
++            } else {
++                (0..n).map(|_| Ok((bone(r.u16()?)?, r.u16()? as f64 / 1e4))).collect::<Result<Vec<_>>>()?
++            });
++            ensure!(!out.bones[out.bones.len() - 1].is_empty(), "a corner without a bone");
++        }
++        for _ in 0..nt {
++            let t = match from.map(|s| (s, r.u32())) {
++                Some((s, k)) => {
++                    let k = k?;
++                    if k == u32::MAX { [first + r.u32()?, first + r.u32()?, first + r.u32()?] } else {
++                        let t = s.triangles.get(k as usize).context("the game's model is another one than the recipe was made for")?;
++                        let mut o = [0; 3];
++                        for (o, c) in o.iter_mut().zip(t) { *o = *made.get(c).context("the game's model is another one than the recipe was made for")?; }
++                        o
++                    }
++                }
++                None => [first + r.u32()?, first + r.u32()?, first + r.u32()?],
++            };
++            ensure!(t.iter().all(|&n| n >= first && n < first + nv), "a triangle of a corner that is not there");
++            out.shape.triangles.push(t);
++        }
++    }
++    if !r.0.is_empty() { bail!("the recipe has more than it says") }
++    Ok(out)
++}
++
++/// The mesh as `ped own --mesh` takes it, to compare.
++pub(crate) fn as_json(m: &Mesh) -> serde_json::Value {
++    let v: Vec<_> = m.shape.vertices.iter().map(|v| { let u = v.uv[0].unwrap_or_default(); [&v.position[..], &v.normal[..], &u[..], &v.tangent[..]].concat() }).collect();
++    serde_json::json!({ "vertices": v, "triangles": m.shape.triangles, "bones": m.bones })
++}
+diff --git a/src/ydd.rs b/src/ydd.rs
+index dc1b7fe..b22f2c7 100644
+--- a/src/ydd.rs
++++ b/src/ydd.rs
+@@ -442,6 +442,95 @@ fn theirs(file: &[u8]) -> Result<Vec<Bone>> {
+     bones.context("it has no bones")
+ }
+ 
++/// What `ped own` is asked for.
++pub struct Own<'a> {
++    pub game: &'a Path,
++    pub donor: &'a str,
++    pub name: &'a str,
++    pub out: &'a Path,
++    pub mesh: Option<&'a Path>,
++    pub recipe: Option<&'a Path>,
++    pub check: Option<&'a Path>,
++    pub sources: Option<&'a Path>,
++    pub picture: Option<&'a Path>,
++    pub bumps: Option<&'a Path>,
++    pub shine: Option<&'a Path>,
++    pub skeleton: Option<&'a Path>,
++}
++
++fn numbers<const N: usize>(v: &serde_json::Value) -> Result<[f64; N]> {
++    let list = v.as_array().filter(|l| l.len() == N).with_context(|| format!("{v}: {N} numbers belong here"))?;
++    let mut out = [0.0; N];
++    for (o, n) in out.iter_mut().zip(list) {
++        *o = n.as_f64().filter(|n| n.is_finite()).with_context(|| format!("{n}: not a number"))?;
++    }
++    Ok(out)
++}
++
++/// The mesh of `ped own`. Each of its bones has to be one of `bones`.
++fn own_mesh(text: &[u8], bones: &[Bone]) -> Result<Mesh> {
++    let v: serde_json::Value = serde_json::from_slice(text)?;
++    let list = |name: &str| v[name].as_array().with_context(|| format!("no {name}"));
++    let there: std::collections::HashMap<&str, u32> = bones.iter().map(|b| (b.name.as_str(), b.hash)).collect();
++    let mut out = Mesh::default();
++    for p in list("vertices")? {
++        let [x, y, z, a, b, c, u, w, tx, ty, tz, tw] = numbers::<12>(p)?;
++        out.shape.vertices.push(carwrite::Vertex { position: [x, y, z], normal: [a, b, c], tangent: [tx, ty, tz, tw], uv: [Some([u, w]), None, None, None], colours: [None; 2], bone: None });
++    }
++    for of in list("bones")? {
++        let of = of.as_array().context("a vertex without a list of bones")?;
++        let of = of.iter().map(|b| {
++            let name = b[0].as_str().context("a bone without a name")?;
++            Ok((*there.get(name).with_context(|| format!("the donor has no bone {name}"))?, b[1].as_f64().context("a bone without a weight")?))
++        });
++        out.bones.push(of.collect::<Result<Vec<_>>>()?);
++    }
++    ensure!(out.bones.len() == out.shape.vertices.len() && out.bones.iter().all(|b| !b.is_empty()), "every vertex needs its bones");
++    for t in list("triangles")? {
++        let t = numbers::<3>(t)?.map(|n| n as u32);
++        ensure!(t.iter().all(|&n| (n as usize) < out.shape.vertices.len()), "a triangle of a vertex that is not there");
++        out.shape.triangles.push(t);
++    }
++    Ok(out)
++}
++
++/// `ped own`: a new ped with a body of one's own on the donor's bones.
++pub fn own_body(ctx: &crate::Ctx, a: &Own) -> Result<()> {
++    let load = |p: Option<&Path>| p.map(|p| std::fs::read(p).with_context(|| p.display().to_string())).transpose();
++    if let Some(to) = a.sources {
++        return crate::recipe::dump(ctx, a.game, to);
++    }
++    let text = load(a.mesh)?;
++    let recipe = load(a.recipe)?.map(|r| crate::recipe::mesh(ctx, a.game, &r)).transpose()?;
++    if let (Some(to), Some(m)) = (a.check, &recipe) {
++        return Ok(std::fs::write(to, serde_json::to_vec(&crate::recipe::as_json(m))?)?);
++    }
++    let notes = RefCell::new(Vec::new());
++    let make = |skeleton: &[u8], pieces: &[Vec<u8>]| -> Result<Vec<Vec<u8>>> {
++        let bones = theirs(skeleton)?;
++        if let Some(to) = a.skeleton {
++            let list: Vec<_> = bones.iter().map(|b| serde_json::json!({ "name": b.name, "parent": b.parent, "translation": b.translation, "rotation": b.rotation, "inverse_bind": b.inverse_bind })).collect();
++            std::fs::write(to, serde_json::to_vec(&list)?)?;
++            anyhow::bail!("only the bones were asked for: {} of them are in {}", list.len(), to.display());
++        }
++        let whole = match &recipe {
++            Some(m) => {
++                ensure!(m.bones.iter().flatten().all(|b| bones.iter().any(|t| t.hash == b.0)), "the donor lacks a bone of the recipe");
++                m.clone()
++            }
++            None => own_mesh(text.as_deref().context("--mesh or --recipe is missing")?, &bones)?,
++        };
++        let (mesh, rougher) = fitted(whole);
++        notes.borrow_mut().extend(rougher);
++        pieces.iter().zip(by_distance(mesh)).map(|(p, meshes)| Ok(fill(p, &meshes)?.file)).collect()
++    };
++    let stored = |p: Option<&Path>, format: u32| load(p)?.map(|png| texture::one_level(&texture::read_png(&png)?, format)).transpose();
++    let picture = load(a.picture)?.context("--picture is missing")?;
++    let made = crate::newped::Body::Made(&make);
++    crate::newped::copy(ctx, &crate::newped::Copy { game: a.game, donor: a.donor, name: a.name, out: a.out, body: Some(made), picture: Some(picture), bumps: stored(a.bumps, texture::BC5)?, shine: stored(a.shine, texture::BC1)?, notes: &notes })?;
++    crate::newped::finish(ctx, a.game, a.out, None)
++}
++
+ /// The parts of a ped by how much of a picture they are worth, as in `COMPONENTS`: the head, the clothes, the rest.
+ const ROOM: [usize; 12] = [0, 3, 4, 11, 2, 6, 1, 5, 8, 9, 10, 7];
+ 

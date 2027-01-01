@@ -325,6 +325,13 @@ is done. (A trip into the rain went 824 MB over the card's memory before, 52 MB 
 function to ask, not an answer). Two threads that each carry an answer of their own time to a slot may arrive in the wrong order: the older one stood
 there for good, and draws waited 50 ms for something that had come.
 
+**Bit by bit** (`fade.rs`; only with `LARP_PC_TEXTURE_FADE=1`; from LarpSandwich Native by MochaMishu, as read in Tequila v1.0.0). A slot showed a
+finer version of its texture from one picture to the next, and a drive has several of them in every picture. With this it begins at the level it was at and is
+at the new one 250 ms later, by the clock and not by pictures. For finer it shows the new texture from the first, and for coarser the old one until the end,
+which stays on the card so long (256 MiB of them at the most, 32 when the card is short; 512 slots). The view begins with the finest whole level that is to be
+seen, and only the part between two is the view's least level: programs that load a texel or gather four get nought below that one. The plain heap, which is
+copied from, always has the new texture; and what is about to be read by work that is done once has it at once (`Views::bring`).
+
 Textures of the game's that lie in its own memory at a plain address (about ten in a frame) are read from there by the same books: when the engine makes
 an object there, when it closes a lock it wrote through, when its film player has a picture ready, and now and then, for what nobody says.
 
@@ -467,6 +474,15 @@ stuttered for half a minute. So, as other games of the PC do it, everything is c
   number of runs. They are compiled right behind this PC's own `drawn.bin`, and read from disk behind it at every start. A first start prepares 99,787
   forms instead of 96,022: those that fade outside the world's own passes were left to play before.
   `ahead::tests::what_was_drawn_with_is_written_down_for_others` writes the list anew.
+* **What is not made ahead is at least read ahead** (`near.rs`). Of 6,302 pipelines ever drawn with 3,072 are made at the start; the first draw with one of the
+  others had it "from disk", and that takes as long as the disk: its programs lie in four places of `render.pack` and its blob in one of `pipelines.bin`.
+  On a hard disk a cold place takes 14 ms in the middle and up to 83. 147 pipelines took 10.9 s that way, and 0.5 s with all of it in memory
+  (`trial.rs`, 12-29); in a session of six minutes 858 draws waited 26 s in all. So once the start has made what it makes, a thread reads the programs and
+  blobs of the rest, what was drawn with last first, and keeps them in memory (`system/stay.rs`): 384 MiB at the most, and only while the PC has 1.5 GB left
+  (`LARP_PIPELINES_NEAR=<MiB>`; `0`: not). The programs of what is made at the start are read in one go as well, in order, before their turn.
+  * The large compute programs of that rest are made there and then, 512 at the most (an eighth of what may stay). With everything in memory a pipeline that
+    draws takes the driver 2.8 ms and a compute program 8.4, but one of those the driver has 128 KB and more for 17 and up to 100 (GeForce RTX 3060, driver
+    610.88, 1,051 of a player's 6,307); and where a place is new the engine wants up to ten of them one after the other, 233 ms in one frame of a drive (12-29).
 * **The compute programs come first** (2,682, about 40 % of the work): the engine wants them one after the other while it enters the world, up to five
   seconds each. "Play now" therefore waits until these are done. If nothing could be prepared, the game compiles them side by side as soon as it starts.
 * **`prepare.rs`: the step before play.** What is kept is of use to one driver only, so a first start and every new driver leave nothing. The start then has
@@ -539,9 +555,16 @@ The driver keeps something of its own besides, in files that belong to the path 
 (`ShaderCacheControl`) only where Windows is set up for developers; the start's line says which (`driver.rs`). (Only the driver's own is switched off
 there, never Windows' file for it. Until 12-24 both were, so in developer mode no finished code was kept and every pipeline took 35 ms in play.) It opens its file at the first pipeline it has
 to compile itself, and reads it whole. With one of 4 GB, which is what compiling everything once left, the game stood still for 2.3 seconds in the
-middle of play and had 3.6 GB less memory from then on; and it is of no use to us, as the table says. Hence:
+middle of play and had 3.6 GB less memory from then on; and it is of no use to us, as the table says.
 
-* the process that compiles says at its end which files these are, and the game deletes them before the driver has opened them there;
+**But where Windows' file is next to empty it has to stay on.** Driver 610.88 leaves 70 KB there for 116,000 pipelines.
+A PC was set up for developers between two drives, and from then on each start had that switched off: 148 pipelines took 68 to 73 ms each, in every run
+anew, the start's 3,072 took 250 s of its threads instead of 35, and 67 frames of a drive of four minutes stood for pipelines, up to 670 ms each, with the
+thread at work for 97 % of that (12-31). With it on the same 148 took 3.5 ms each, and all 6,329 ever drawn with 23 s on one thread, the longest 126 ms.
+So the driver's own stays on (`LARP_PC_DRIVER_CACHE=0`: off, where Windows lets us). Hence:
+
+* the process that compiles says at its end which files these are, and the game deletes them before the driver has opened them there, but only if Windows'
+  file is large enough to have the finished code (a thirty-second of `pipelines.bin`, a measure of Tequila v1.0.0's);
 * at every start the driver gets a small program to compile that it cannot know (`driver::wake`), so what it loads and opens, it does then.
 
 `LARP_PC_RENDER_KEEP=0` does without all of this.
@@ -549,7 +572,7 @@ middle of play and had 3.6 GB less memory from then on; and it is of no use to u
 **What a start costs can be tried** (`trial.rs`): with `LARP_PC_RENDER_TRY=<folder>` the process of `LARP_PC_RENDER_COMPILE` makes pipelines as a run does
 instead, and writes how long each took into `trial.csv` there, and what it could keep of them into `trial.kept`. `_MOST=<n>`: so many of those drawn with
 (1,000); `_PART=<from>-<to>`: of the step's whole order, on all threads; `_FROM=<trial.kept>`: with the blobs of another trial (an empty file: with none);
-`_LIBRARY=write` or a file: with a library of Direct3D's; `_WAITS=0`: ends without waiting for the driver's own threads. It says nothing true about a first
+`_NEAR=1`: reads all of them ahead first, as `near.rs` does; `_LIBRARY=write` or a file: with a library of Direct3D's; `_WAITS=0`: ends without waiting for the driver's own threads. It says nothing true about a first
 time in a program at a path that was there before.
 
 ### Outputs that nothing reads
@@ -695,6 +718,11 @@ wait goes to the card in one call (110 calls a frame before, about 5 now).
 * **Allocators.** The engine has an object "memory for lists" for each page of its arena (216 for each kind) and nobody there checks for an empty
   pool. Two noted on one page are one too many when many threads record, so `tokens.rs` gives the older one back. Ours are only there to be asked for: the
   allocators of our lists are the recorders'.
+
+* **Finished lists do not wait for the job behind them** (`engine/hand_over.rs`; only with `LARP_PC_HAND_OVER=1`; from LarpSandwich Native by MochaMishu, as
+  read in Tequila v1.0.0). The render thread puts the lists of some fifty jobs into a row, in the frame's order, and that row went to the card with 32 lists
+  in it. The card stood idle while lists it could have gone on with lay there, behind a job that was not recorded yet. Now eight are enough if the
+  next job is not done; not while the end of a frame runs beside the next one.
 
 What this brought: the frames of a still camera follow each other within 0.1 ms (2.3 to 2.8 ms before), and computing beside the graphics works
 (50 frames a second at the beach against 47 without, with five recording threads instead of eight).
@@ -1056,6 +1084,7 @@ Milliseconds for the draws of a frame by day, without their pixels (RTX 4080), a
 | `LARP_PIPELINE_RELEASE=0` | no pipeline state is taken away while the game runs, however many there are |
 | `LARP_WHAT_LIMITS_FPS=1` | the panel that says what limits the frames (F2) is there from the start |
 | `LARP_PC_RENDER_LEARN=0` | tells the driver every second that what it learnt about the programs is of no use any more, so that it compiles none again beside the game (`driver.rs`) |
+| `LARP_PC_DRIVER_CACHE=0` | the driver's own file of finished programs is switched off, where Windows is set up for developers |
 | `LARP_D3D_BG_WORK=0`, `1`, `fixed` | whether the driver may compile programs anew beside the game: not on NVIDIA's cards, by default. Windows forbids it only on a PC in developer mode (`driver.rs`) |
 | `LARP_RR_FORCE=1` | Ray Reconstruction stays on a card with less than 9.5 GiB for us while pictures are generated or memory is short (`rr.rs`) |
 | `LARP_AMD_GLASS_PREPASS=1`, `0` | on AMD's cards: the program for the depth of panes of glass is made on all, or on none; by default on RDNA 3 alone (`guard.rs`) |

@@ -1,4 +1,4 @@
-PANDİK 3.3.1 - GTA VI, Xbox Series 1.0.2.1 dosyalarıyla Windows'ta
+PANDİK 3.4 - GTA VI, Xbox Series 1.0.2.1 dosyalarıyla Windows'ta
 ==================================================================
 
 GEREKENLER
@@ -45,9 +45,13 @@ OYUNDA TUŞLAR
   Klavye ve fare açık gelir: WASD yürü, sol tık ateş, sağ tık nişan, Shift koş, Space zıpla, F araca bin, R şarjör, Q siper,
   Ctrl eğil, Tab silah çarkı, V kamera, Esc duraklat. Hepsi başlatıcının Kontroller sekmesinden değişir.
 
-MODLAR (pakette mod yoktur)
+MODLAR
+  Mods sayfası: PANDİK'in kendi modları. Şimdilik tek mod var: Kahraman E. Kapalı gelir, anahtarı çevirince açılır, oyunda N ile dönüşürsün.
+  Modeli ilk açışta senin oyunundan hazırlanır (yarım dakika ile birkaç dakika; 2,5 GB boş yer ister, 1 GB kaplar). Oyun klasörüne yazmaz.
+  Native'de oynandı, Port'ta denenmedi. Kaldırmak için kapat, sonra "Hazırlananı sil".
+  Mod dosyaları sayfası: kendi koyduğun modlar.
   .dll ve .asi modları yanlarındaki dosyalarla bin\mods klasörüne koy: Port da Native de oradan kendisi yükler.
-  Başlatıcının Modlar sayfasından tek tek ya da hepsini birden aç, kapat. Kapatılan mod bin\mods\disabled içine taşınır, silinmez.
+  Başlatıcının Mod dosyaları sayfasından tek tek ya da hepsini birden aç, kapat. Kapatılan mod bin\mods\disabled içine taşınır, silinmez.
   Native'de "Modları kontrol et" modları oyuna girmeden dener. Modlar Port için yazıldığından Native'de her biri çalışmayabilir.
   Oyun takılıyor ya da çöküyorsa önce modsuz dene: aynı sayfada "Modları yükle"yi kapat.
 

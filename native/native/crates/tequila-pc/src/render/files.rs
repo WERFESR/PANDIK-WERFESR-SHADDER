@@ -350,6 +350,8 @@ struct Change {
     /// Its texture was on the card already.
     found: bool,
     since: Option<Instant>,
+    /// When the title asked for it.
+    asked: Instant,
 }
 
 /// What a loaded texture has beside the others: it came whole with its resource and never changes.
@@ -400,6 +402,8 @@ struct Record {
     flying: u32,
     /// Goes up with everything that came, or came to nothing.
     came: u32,
+    /// When the last change was asked for and when all of its bytes were there, until the title goes by it ([`Files::swapped`]).
+    ready: Option<[Instant; 2]>,
     /// The slots that show it: the slot's turn, and the view's words (`None`: all of the texture).
     slots: Map<u32, (u32, Option<[u32; 10]>)>,
     look_at: usize,
@@ -428,6 +432,7 @@ impl Record {
             shown: None,
             flying: 0,
             came: 0,
+            ready: None,
             slots: Map::default(),
             look_at: 64,
             plain: BTreeMap::new(),
@@ -567,6 +572,13 @@ struct Counts {
     shown: AtomicU64,
     way: AtomicU64,
     way_most: AtomicU64,
+    /// Changes the title went over to, and microseconds until it did: since it had asked, and since all of the bytes were there. The most of either since
+    /// the last line.
+    swapped: AtomicU64,
+    swap_asked: AtomicU64,
+    swap_asked_most: AtomicU64,
+    swap_there: AtomicU64,
+    swap_there_most: AtomicU64,
     /// Uses of handles there are not (any more).
     stale: AtomicU64,
     trimmed: AtomicU64,
@@ -752,6 +764,7 @@ impl Files {
             name,
             found: found.is_some(),
             since: None,
+            asked: Instant::now(),
         });
     }
 
@@ -761,6 +774,7 @@ impl Files {
         let Some(r) = record(all, handle) else { return };
         while r.changes.front().is_some_and(|c| c.issued && c.open == 0) {
             let c = r.changes.pop_front().expect("just seen");
+            r.ready = Some([c.asked, Instant::now()]);
             self.complete(store, handle, r, c);
         }
     }
@@ -1374,11 +1388,20 @@ impl Files {
         };
         let odd: Vec<String> = lock(&self.odd).iter().map(|(k, n)| format!("{k} ({n})")).collect();
         let shown = n(&c.shown).max(1);
+        let most = |a: &AtomicU64| a.swap(0, Relaxed) as f64 / 1000.0;
+        let swapped = format!(
+            "; the title went over to {} of them {:.0} ms after it had asked, {:.0} at the most lately, and {:.0} ms after they were there, {:.0} at the most",
+            n(&c.swapped),
+            n(&c.swap_asked) as f64 / 1000.0 / n(&c.swapped).max(1) as f64,
+            most(&c.swap_asked_most),
+            n(&c.swap_there) as f64 / 1000.0 / n(&c.swapped).max(1) as f64,
+            most(&c.swap_there_most),
+        );
         format!(
             "files: {there} handles in {slots} slots ({} whole, {} that grow, {} loaded so far; {} given up), {} times finer, {} coarser, {open} changes open, {flying} on their way; \
              {} reads with {} MiB ({} failed), {} answered from the card ({} MiB not read); {} MiB laid out in {:.0} ms; {} shown, {:.2} ms after their first bytes, {:.0} at the most; \
              {} came to nothing, {} patched; {kept} kept with {} MiB, {} let go; the processor looked into {}, took {} beginnings; {} objects; {} stale; in the title's own memory {plain}: written {} times, and {} without a word; {} read, {} the same as before, {} \
-             forgotten; {}{}",
+             forgotten; {}{}{swapped}",
             n(&c.whole),
             n(&c.in_place),
             n(&c.loaded),
@@ -1502,6 +1525,19 @@ impl Files {
 
     pub(super) fn reads_pending(&self, handle: u64) -> bool {
         self.books().get(handle).is_some_and(|r| r.changes.iter().any(|c| c.open > 0))
+    }
+
+    /// From now on the title goes by what this handle got last. (It does so in the order in which everything was asked for: whatever comes before it and
+    /// is late holds it up.)
+    pub(super) fn swapped(&self, handle: u64) {
+        let Some([asked, there]) = self.books().get(handle).and_then(|r| r.ready.take()) else { return };
+        let c = &self.counts;
+        c.swapped.fetch_add(1, Relaxed);
+        for (since, all, most) in [(asked, &c.swap_asked, &c.swap_asked_most), (there, &c.swap_there, &c.swap_there_most)] {
+            let took = since.elapsed().as_micros() as u64;
+            all.fetch_add(took, Relaxed);
+            most.fetch_max(took, Relaxed);
+        }
     }
 
     pub(super) fn release(&self, handle: u64) {

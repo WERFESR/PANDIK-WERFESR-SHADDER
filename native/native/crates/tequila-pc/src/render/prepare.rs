@@ -383,6 +383,14 @@ pub(super) fn before_play(device: &ID3D12Device, places: &Places) -> Came {
     other.env(COMPILES, threads).envs(card::chosen().map(|which| (card::CHOSEN_BY, which)));
     other.env(SECONDS, seconds);
     let came = by_another(other, &mut look);
+    if let Ok((_, names)) = &came {
+        // (Only where Windows has the finished code: else the driver's is all there is of it, and every pipeline would be compiled once more in play.)
+        let kept = std::fs::metadata(folder.join(compiled::CODE)).map_or(0, |m| m.len());
+        let freed = if Place::among(names).is_some_and(|place| place.is_whole(kept)) { driver::forget(names) } else { 0 };
+        if freed > 0 {
+            tracing::info!("PC renderer: {} MiB that the driver had kept of the same are deleted", freed >> 20);
+        }
+    }
     let (Far { looked, missing, made, work, done, .. }, minutes) = (last, began.elapsed().as_secs_f64() / 60.0);
     let is = Came::of(&came, waiting::wish(), &last);
     match came {
@@ -593,10 +601,6 @@ fn by_another(mut other: Command, look: &mut dyn FnMut(Far) -> bool) -> Result<(
     };
     look(sheet.far());
     let names = sheet.names();
-    let freed = driver::forget(&names);
-    if freed > 0 {
-        tracing::info!("PC renderer: {} MiB that the driver had kept of the same are deleted", freed >> 20);
-    }
     match (sheet.whole.load(Acquire) != 0, ended.success() || stopped.is_some()) {
         (whole, true) => Ok((whole, names)),
         (_, false) => Err(format!("the process that compiles ended with {ended}")),

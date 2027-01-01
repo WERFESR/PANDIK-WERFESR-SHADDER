@@ -122,7 +122,9 @@ fn ask<R>(what: impl FnOnce(&Files) -> R, instead: impl FnOnce() -> R) -> R {
 
 /// A handle for these levels. Their bytes are to come ([`read_into`]), unless they are on the card still ([`wants_reads`]).
 pub(crate) fn hand_out(range: &Range) -> u64 {
-    ask(|f| f.hand_out(range), || HANDLE)
+    let handle = ask(|f| f.hand_out(range), || HANDLE);
+    super::views::fade::handed(handle, range);
+    handle
 }
 
 /// From now on the levels from `first` on belong to `handle`.
@@ -154,8 +156,14 @@ pub(crate) fn reads_pending(handle: u64) -> bool {
     ask(|f| f.reads_pending(handle), || false)
 }
 
+/// The engine goes by what was asked for last from now on.
+pub(crate) fn swapped(handle: u64) {
+    ask(|f| f.swapped(handle), || ());
+}
+
 /// The engine gives the handle up.
 pub(crate) fn release(handle: u64) {
+    super::views::fade::released(handle);
     ask(|f| f.release(handle), || ());
 }
 

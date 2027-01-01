@@ -23,6 +23,11 @@ use crate::texevents::Hosted;
 
 /// Upload bytes that leave in a frame of the console's length.
 const BUDGET: u64 = 48 << 20;
+/// The same with `LARP_WORLD_READS=1` on a card of 10 GB, and on one of 12 or more (which say 9.8 and 11.7 GiB): with so much memory many more textures get
+/// finer at once. (Not without: it was hardly ever needed, and what is needed comes in one frame then, which takes longer.)
+const BUDGET_ON_LARGER: [(u64, u64); 2] = [(11 << 30, 128 << 20), (19 << 29, 96 << 20)];
+/// And never more, however long a frame takes: the bytes wait in the PC's memory.
+const BUDGET_MOST: u64 = 192 << 20;
 /// That frame, in seconds; one that takes longer sends more, up to so many times as much.
 const CONSOLE: f32 = 1.0 / 30.0;
 const MOST: f32 = 3.0;
@@ -61,13 +66,37 @@ pub fn textures_came() -> u64 {
 
 /// What waits for the submission about to start, in order.
 pub(crate) fn take() -> Vec<Op> {
-    let budget = if crate::fast_textures() { BUDGET } else { 0 };
+    let budget = if crate::fast_textures() { usual() } else { 0 };
     let go = lock().drain(budget, crate::frame::current(), Instant::now());
     let came = go.iter().filter(|op| matches!(op, Op::Shows { .. })).count();
     if came != 0 {
         CAME.fetch_add(came as u64, Ordering::Relaxed);
     }
     go
+}
+
+/// The budget on this card, now: with little left of its memory, or of the PC's, that of the smallest.
+fn usual() -> u64 {
+    static LARGER: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*LARGER.get_or_init(|| std::env::var("LARP_WORLD_READS").is_ok_and(|v| ["1", "on", "true", "yes"].iter().any(|w| v.trim().eq_ignore_ascii_case(w)))) {
+        return BUDGET;
+    }
+    static MEMORY: AtomicU64 = AtomicU64::new(0);
+    if MEMORY.load(Ordering::Relaxed) == 0 {
+        MEMORY.store(crate::host::host().map_or(0, |host| host.adapter_memory()), Ordering::Relaxed);
+    }
+    let short = crate::cardmem::pressure_level() != 0 || crate::memory_left().is_some_and(|left| left < 768 << 20);
+    budget_of(MEMORY.load(Ordering::Relaxed), short)
+}
+
+fn budget_of(memory: u64, short: bool) -> u64 {
+    let larger = BUDGET_ON_LARGER.iter().find(|(from, _)| !short && memory >= *from);
+    larger.map_or(BUDGET, |&(_, bytes)| bytes)
+}
+
+/// What a frame that takes so many seconds may send.
+fn stretched(budget: u64, took: f32) -> u64 {
+    ((budget as f32 * (took / CONSOLE).clamp(1.0, MOST)) as u64).min(BUDGET_MOST)
 }
 
 impl Waiting {
@@ -106,7 +135,7 @@ impl Waiting {
         let turned = self.turn(frame, now);
         // (As many bytes a second however long frames take, and never less than a quarter of what waits: it cannot pile up.)
         let waits: u64 = self.held.iter().map(|(op, _)| bytes_of(op)).sum();
-        let budget = ((budget as f32 * (self.took / CONSOLE).clamp(1.0, MOST)) as u64).max(waits / 4);
+        let budget = stretched(budget, self.took).max(waits / 4);
         let bytes: u64 = fresh.iter().map(bytes_of).sum();
         if self.held.is_empty() && self.spent + bytes <= budget {
             self.required.clear();
@@ -252,6 +281,15 @@ mod tests {
         let sent = w.drain(0, 1, Instant::now());
         assert!(matches!(sent.as_slice(), [Op::Shows { handle: 7, .. }, Op::Shows { handle: 8, .. }]));
         assert!(w.held.is_empty() && w.since.is_none(), "nothing is counted");
+    }
+
+    #[test]
+    fn a_larger_card_takes_more_in_a_frame_while_there_is_memory() {
+        let usual = |gib: f32, short| budget_of((gib * (1u64 << 30) as f32) as u64, short) / MB;
+        assert_eq!([usual(0.0, false), usual(7.8, false), usual(9.8, false), usual(11.7, false), usual(23.5, false)], [48, 48, 96, 128, 128]);
+        assert_eq!([usual(9.8, true), usual(23.5, true)], [48, 48]);
+        // Longer frames take more, but never without end.
+        assert_eq!([(48, 0.0), (48, 0.05), (48, 0.5), (128, 0.02), (128, 0.5)].map(|(mb, took)| stretched(mb * MB, took) / MB), [48, 72, 144, 128, 192]);
     }
 
     #[test]

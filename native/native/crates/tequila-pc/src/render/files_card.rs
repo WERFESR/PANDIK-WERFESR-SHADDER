@@ -53,12 +53,23 @@ const AT_ONCE: u64 = 64 << 20;
 /// Bytes of rows the card gets in one frame for textures that are shown already and become finer: what Classic lets go (`PACE_BUDGET_MB` in
 /// `larp_gpu::mips`). However many of them the engine asks for in a frame (`max_tex_upgrades_per_frame`), they do not all come in one.
 const FINER_A_FRAME: u64 = 48 << 20;
+/// The same with `LARP_WORLD_READS=1` on a card of 10 GB, and on one of 12 or more (which say 9.8 and 11.7 GiB): with so much memory many more textures get
+/// finer at once. (Not without: it was hardly ever needed, and what is needed comes in one frame then, which takes longer.)
+const FINER_ON_LARGER: [(u64, u64); 2] = [(11 << 30, 128 << 20), (19 << 29, 96 << 20)];
+/// And never more, however long a frame takes: the rows wait in the PC's memory.
+const FINER_MOST: u64 = 192 << 20;
 /// A frame that takes longer than this gets as much more, up to three times as many: as many bytes come in a second at 20 frames as at 30.
 const FRAME_USUAL: Duration = Duration::from_millis(33);
 
-/// The bytes there are for finer levels in the frame that began `took` after the one before.
-fn finer_a_frame(took: Duration) -> u64 {
-    (FINER_A_FRAME as f32 * (took.as_secs_f32() / FRAME_USUAL.as_secs_f32()).clamp(1.0, 3.0)) as u64
+/// The bytes there are for finer levels in the frame that began `took` after the one before, where a usual one has `usual`.
+fn finer_a_frame(took: Duration, usual: u64) -> u64 {
+    ((usual as f32 * (took.as_secs_f32() / FRAME_USUAL.as_secs_f32()).clamp(1.0, 3.0)) as u64).min(FINER_MOST)
+}
+
+/// What a usual frame has on a card of `memory` bytes. With little left of it, or of the PC's, that is what it has on the smallest.
+fn finer_usual(memory: u64, short: bool) -> u64 {
+    let larger = FINER_ON_LARGER.iter().find(|(from, _)| !short && memory >= *from);
+    larger.map_or(FINER_A_FRAME, |&(_, bytes)| bytes)
 }
 /// When none begins for so long, as while the game loads, the next frame is taken to have begun.
 const FRAME_MOST: Duration = Duration::from_millis(250);
@@ -796,7 +807,10 @@ impl Card {
         if jobs.is_empty() {
             return Vec::new();
         }
-        pace.turn(self.frames.load(Relaxed), Instant::now());
+        if pace.turn(self.frames.load(Relaxed), Instant::now()) {
+            let short = super::card_memory_short() || super::limit::ordinary_left().is_some_and(|left| left < SHORT);
+            pace.usual = if crate::system::world_first() { finer_usual(super::card_memory(), short) } else { FINER_A_FRAME };
+        }
         pace.took = Duration::from_micros(self.took.load(Relaxed).into());
         pace.hurried.clone_from(&lock(&self.hurried));
         let goes = pace.picks(jobs.iter().map(|j| (j.handle, j.kept.is_some(), j.uploads.iter().map(|u| u.bytes).sum::<u64>())));
@@ -1011,8 +1025,9 @@ impl Drop for Hurry<'_> {
 #[derive(Default)]
 struct Pace {
     frame: u64,
-    /// How long the frames take.
+    /// How long the frames take, and how many bytes one has that takes no longer than usual (0: as on the smallest card).
     took: Duration,
+    usual: u64,
     since: Option<Instant>,
     spent: u64,
     /// Handles nothing is held of ([`Card::hurry`]).
@@ -1020,11 +1035,13 @@ struct Pace {
 }
 
 impl Pace {
-    /// Everything may be spent again once another frame began, or none did for a while.
-    fn turn(&mut self, frame: u64, now: Instant) {
-        if self.frame != frame || self.since.is_none_or(|t| now.duration_since(t) >= FRAME_MOST) {
+    /// Everything may be spent again once another frame began, or none did for a while: whether that is so.
+    fn turn(&mut self, frame: u64, now: Instant) -> bool {
+        let new = self.frame != frame || self.since.is_none_or(|t| now.duration_since(t) >= FRAME_MOST);
+        if new {
             (self.frame, self.since, self.spent) = (frame, Some(now), 0);
         }
+        new
     }
 
     /// Which of the waiting jobs go in one list; of each its handle, whether it makes a texture finer that is shown already, and its bytes. One that
@@ -1032,11 +1049,12 @@ impl Pace {
     /// with them what was asked for later for the same handles. What somebody waits for is not held ([`Card::hurry`]).
     fn picks(&mut self, jobs: impl Iterator<Item = (u64, bool, u64)>) -> Vec<bool> {
         let (mut waiting, mut list) = (Vec::new(), 0);
+        let most = finer_a_frame(self.took, self.usual.max(FINER_A_FRAME));
         jobs.map(|(handle, finer, bytes)| {
             if list >= AT_ONCE || waiting.contains(&handle) {
                 return false;
             }
-            if finer && bytes > 0 && self.spent > 0 && self.spent + bytes > finer_a_frame(self.took) && !self.hurried.contains(&handle) {
+            if finer && bytes > 0 && self.spent > 0 && self.spent + bytes > most && !self.hurried.contains(&handle) {
                 waiting.push(handle);
                 return false;
             }
@@ -1265,8 +1283,13 @@ mod tests {
 
     #[test]
     fn as_many_bytes_come_in_a_second_in_long_frames() {
-        let ms = |n| finer_a_frame(Duration::from_millis(n)) >> 20;
+        let ms = |n| finer_a_frame(Duration::from_millis(n), FINER_A_FRAME) >> 20;
         assert_eq!([ms(0), ms(16), ms(33), ms(66), ms(500)], [48, 48, 48, 96, 144]);
+        // More on a larger card, as long as there is memory, and never without end.
+        let usual = |gib: f32, short| finer_usual((gib * (1u64 << 30) as f32) as u64, short) >> 20;
+        assert_eq!([usual(0.0, false), usual(7.8, false), usual(9.8, false), usual(11.7, false), usual(23.5, false)], [48, 48, 96, 128, 128]);
+        assert_eq!([usual(9.8, true), usual(23.5, true)], [48, 48]);
+        assert_eq!([33, 40, 500].map(|n| finer_a_frame(Duration::from_millis(n), 128 << 20) >> 20), [128, 155, 192]);
         let mut pace = Pace { took: Duration::from_millis(66), ..Pace::default() };
         pace.turn(1, Instant::now());
         assert_eq!(pace.picks((0..8).map(|n| (n, true, 16 << 20))), [true, true, true, true, false, false, false, false]);

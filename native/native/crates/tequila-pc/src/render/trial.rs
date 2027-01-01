@@ -35,6 +35,9 @@ const PART: &str = "LARP_PC_RENDER_TRY_PART";
 const WAITS: &str = "LARP_PC_RENDER_TRY_WAITS";
 /// `write`: puts all of them into a library of Direct3D's as well; else the file of one to take them from.
 const LIBRARY: &str = "LARP_PC_RENDER_TRY_LIBRARY";
+/// `1`: reads all they are made of first ([`super::near`]); `2`: and leaves the large compute programs out, which a start
+/// makes. (Here no thread does.)
+const NEAR: &str = "LARP_PC_RENDER_TRY_NEAR";
 const LIST: &str = "trial.csv";
 /// Each: its name (16 bytes), its length (8) and what the driver has of it.
 const KEPT: &str = "trial.kept";
@@ -92,6 +95,15 @@ fn run(pipelines: &Pipelines, drawn: &[Wanted], threads: Option<usize>, folder: 
         tracing::info!("PC renderer: a trial: a library of {} MiB opened in {:.1} ms", bytes.len() >> 20, opened.elapsed().as_secs_f64() * 1000.0);
     }
     let first = memory();
+    if let Some(large) = std::env::var(NEAR).ok().and_then(|v| match v.trim() {
+        "1" => Some(0),
+        "2" => Some(pipelines.most() / 8),
+        _ => None,
+    }) {
+        let (began, these) = (Instant::now(), these.iter().map(|of| (*of).clone()).collect::<Vec<_>>());
+        let brought = these.chunks(super::near::TOGETHER).fold(super::near::Brought::default(), |all, some| all.and(pipelines.bring(some, 1 << 30, large - all.large)));
+        tracing::info!("PC renderer: a trial: {brought:?} read before in {:.1} s; {} MiB of its own, mapped {}", began.elapsed().as_secs_f64(), memory().0, memory().1);
+    }
     let (before, began) = (driver::behind(), Instant::now());
     let behind = || driver::behind().saturating_sub(before);
     let (made, next) = (Mutex::new(Vec::new()), AtomicUsize::new(0));

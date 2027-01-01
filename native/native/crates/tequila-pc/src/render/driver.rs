@@ -6,9 +6,15 @@
 //! that is there takes the driver a thousandth of a second or two; one that is not up to 700, although we have kept what it gave us, and threads of its own
 //! compile on behind for a quarter of a second ([`behind`]). So that file is as good as a part of the game, and stays.
 //!
-//! The driver's own is of no use to us: without it everything goes as fast. It opens it at the first pipeline it has to compile, and reads it whole. With
-//! the one of all of the game's pipelines the game stood still for two seconds, and had 3.6 GB less memory from then on. So whoever has had them compiled
-//! deletes it ([`forget`]), and what there is of it the driver has to open while the game starts, for a program nobody needs ([`wake`]).
+//! But not every driver gives Windows anything: 610.88 leaves some 70 KB in that file for 116,000 pipelines, and yet has them in
+//! three thousandths of a second, as long as its own file is not switched off. A PC that was set up for developers in the night between two drives had it switched off by us ([`without_its_own`]):
+//! 148 pipelines took 68 ms each instead of 3.5, in every run anew, and frames of the drive stood for up to 670 ms (12-31). So it stays on, unless
+//! somebody says otherwise ([`own_goes`]).
+//!
+//! Where Windows does have the finished code ([`Place::is_whole`]) the driver's own is of no use to us. It opens it at the first pipeline it has to
+//! compile, and reads it whole. With the one of all of the game's pipelines the game stood still for two seconds, and had 3.6 GB less memory from then on.
+//! So whoever has had them compiled deletes it then, and only then ([`forget`]), and what there is of it the driver has to open while the game starts,
+//! for a program nobody needs ([`wake`]).
 use std::collections::BTreeSet;
 use std::ffi::c_void;
 use std::os::windows::fs::MetadataExt;
@@ -33,12 +39,22 @@ const WAKE: &[u8] = include_bytes!("../../shaders/wake.dxil");
 /// Where such files are, below the user's `AppData\Local`.
 const FOLDERS: [&str; 5] = [r"NVIDIA\DXCache\", r"D3DSCache\", r"AMD\DxCache\", r"AMD\DxcCache\", r"Intel\ShaderCache\"];
 
+/// `LARP_PC_DRIVER_CACHE=0`: the driver's own file is switched off, where Windows lets us.
+fn own_goes(asked: Option<&str>) -> bool {
+    asked.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"))
+}
+
+/// Sees to the driver's own file as the player wants it. What came of it, for the log.
+pub(super) fn its_own(device: &ID3D12Device) -> &'static str {
+    if own_goes(std::env::var("LARP_PC_DRIVER_CACHE").ok().as_deref()) { without_its_own(device) } else { "stays on" }
+}
+
 /// Windows lets a program switch the driver's own file off where the PC is set up for developers. What came of it, for the log.
 ///
 /// Never the other kind with it (`IMPLICIT_D3D_CACHE_FOR_DRIVER`): that is Windows' file, with the finished code ([`Place`]). On a PC in developer mode it
 /// was switched off here as well. Everything was compiled before play, nothing of it was kept, and each pipeline took 35 ms in play instead of one or two:
 /// 72 draws waited in the first two minutes of a play test, for 40 to 540 ms each (12-24).
-pub(super) fn without_its_own(device: &ID3D12Device) -> &'static str {
+fn without_its_own(device: &ID3D12Device) -> &'static str {
     let kinds = D3D12_SHADER_CACHE_KIND_FLAG_IMPLICIT_DRIVER_MANAGED;
     // SAFETY: a plain call.
     match device.cast::<ID3D12Device9>().and_then(|d| unsafe { d.ShaderCacheControl(kinds, D3D12_SHADER_CACHE_CONTROL_FLAG_DISABLE) }) {
@@ -225,6 +241,12 @@ impl Place {
         Some(Place { name: folder.to_owned(), made: file.creation_time(), bytes: file.len() })
     }
 
+    /// Whether it can have the finished code of what is kept, `kept` bytes of first halves. A whole one had an eleventh of that (342 MiB beside 3,788,
+    /// driver 621.47); less than a third of it is not one. (That measure is Tequila v1.0.0's.)
+    pub(super) fn is_whole(&self, kept: u64) -> bool {
+        self.bytes >= (kept / 32).max(1 << 20)
+    }
+
     /// It is there still, with all that was in it.
     pub(super) fn is_there(&self) -> bool {
         local().is_some_and(|local| self.is_in(&local))
@@ -386,6 +408,19 @@ mod tests {
             assert!(local.join(name).exists(), "{name}");
         }
         let _ = std::fs::remove_dir_all(&local);
+    }
+
+    #[test]
+    fn the_drivers_own_file_stays_unless_the_player_says_otherwise() {
+        assert_eq!([None, Some("1"), Some(""), Some("auto"), Some("0"), Some(" Off ")].map(own_goes), [false, false, false, false, true, true]);
+    }
+
+    #[test]
+    fn a_file_of_windows_that_is_next_to_empty_has_not_the_finished_code() {
+        const MIB: u64 = 1 << 20;
+        let whole = |bytes: u64, kept: u64| Place { name: "5b2c".into(), made: 1, bytes }.is_whole(kept);
+        // (Driver 621.47, whole and cut short; driver 610.88; a folder that begins.)
+        assert!(whole(342 * MIB, 3788 * MIB) && !whole(60 * MIB, 3715 * MIB) && !whole(73_728, 3502 * MIB) && !whole(73_728, 0) && whole(2 * MIB, 20 * MIB));
     }
 
     #[test]

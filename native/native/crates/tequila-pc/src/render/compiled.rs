@@ -58,11 +58,22 @@ pub(crate) struct Compiled {
     to_write: Option<SyncSender<(Name, Vec<u8>)>>,
     writer: Option<JoinHandle<()>>,
     counts: Arc<Counts>,
+    /// What was read before anybody asked for it ([`Compiled::bring`]).
+    near: Mutex<HashMap<Name, Near>>,
+}
+
+/// A blob in memory: the bytes of all that were read with it, where it begins in them, and where it stands in the file.
+struct Near {
+    all: Arc<[u8]>,
+    from: usize,
+    place: Place,
 }
 
 #[derive(Default)]
 struct Counts {
     found: AtomicU64,
+    /// Of those, the ones that were in memory.
+    near: AtomicU64,
     refused: AtomicU64,
     damaged: AtomicU64,
     written: AtomicU64,
@@ -223,7 +234,7 @@ impl Compiled {
             };
             std::thread::Builder::new().name("pipelines kept".into()).spawn(write).map_err(|e| format!("a thread for pipelines: {e}"))?
         };
-        Ok(Compiled { code, known, coming, to_write: Some(to_write), writer: Some(writer), counts })
+        Ok(Compiled { code, known, coming, to_write: Some(to_write), writer: Some(writer), counts, near: Mutex::default() })
     }
 
     /// Something is kept under a name, or will be soon.
@@ -231,9 +242,21 @@ impl Compiled {
         lock(&self.coming).contains(&name) || lock(&self.known).contains_key(&name)
     }
 
+    /// How long what is kept under a name is. Nought: nothing is.
+    pub(super) fn bytes(&self, name: Name) -> u64 {
+        lock(&self.known).get(&name).map_or(0, |place| place.len)
+    }
+
     /// What was made under a name.
     pub(super) fn get(&self, name: Name) -> Option<Vec<u8>> {
         let place = *lock(&self.known).get(&name)?;
+        // (One that was made anew since stands somewhere else.)
+        let near = lock(&self.near).get(&name).filter(|near| near.place == place).map(|near| near.all[near.from..][..place.len as usize].to_vec());
+        if near.is_some() {
+            self.counts.found.fetch_add(1, Relaxed);
+            self.counts.near.fetch_add(1, Relaxed);
+            return near;
+        }
         let mut blob = vec![0; place.len as usize];
         if read_all(&self.code, &mut blob, place.at).is_err() || sum(&blob) != place.sum {
             self.counts.damaged.fetch_add(1, Relaxed);
@@ -241,6 +264,42 @@ impl Compiled {
         }
         self.counts.found.fetch_add(1, Relaxed);
         Some(blob)
+    }
+
+    /// Reads what is kept under these names into memory, the first of them first as long as they fit into `room` bytes, and has it stay there. How many
+    /// were read, how many bytes that is, and whether Windows leaves them there.
+    pub(super) fn bring(&self, names: &[Name], room: usize) -> (usize, usize, bool) {
+        let mut some: Vec<(Name, Place)> = {
+            let (known, near) = (lock(&self.known), lock(&self.near));
+            let mut met = HashSet::new();
+            names.iter().filter(|name| met.insert(**name) && !near.contains_key(name)).filter_map(|name| Some((*name, *known.get(name)?))).collect()
+        };
+        let mut bytes = 0;
+        some.retain(|(_, place)| {
+            let fits = bytes + place.len as usize <= room;
+            bytes += if fits { place.len as usize } else { 0 };
+            fits
+        });
+        // (In the file's order, for the disk's sake.)
+        some.sort_unstable_by_key(|(_, place)| place.at);
+        let (mut all, mut from) = (vec![0u8; bytes], 0);
+        let mut read = Vec::with_capacity(some.len());
+        for (name, place) in some {
+            let len = place.len as usize;
+            let blob = &mut all[from..from + len];
+            // (One that is not whole is left to whoever wants it, who says so.)
+            if read_all(&self.code, blob, place.at).is_ok() && sum(blob) == place.sum {
+                read.push((name, from, place));
+                from += len;
+            }
+        }
+        all.truncate(from);
+        let all: Arc<[u8]> = all.into();
+        // SAFETY: bytes of ours; what holds them goes with them.
+        let stays = unsafe { crate::system::hold(all.as_ptr(), all.len()) };
+        let count = read.len();
+        lock(&self.near).extend(read.into_iter().map(|(name, from, place)| (name, Near { all: all.clone(), from, place })));
+        (count, from, stays)
     }
 
     /// The driver did not take what was kept: it is made anew, and that is kept in its place.
@@ -273,9 +332,10 @@ impl Compiled {
         let c = &self.counts;
         let n = |v: &AtomicU64| v.load(Relaxed);
         format!(
-            "{} kept on disk; {} found there ({} refused by the driver, {} damaged), {} written ({} MiB), {} not",
+            "{} kept on disk; {} found there ({} of them in memory already, {} refused by the driver, {} damaged), {} written ({} MiB), {} not",
             self.len(),
             n(&c.found),
+            n(&c.near),
             n(&c.refused),
             n(&c.damaged),
             n(&c.written),
@@ -358,6 +418,23 @@ pub(super) mod tests {
         let place = lock(&kept.known)[&7];
         write_all(&kept.code, &[1, 2, 3], place.at + 500).unwrap();
         assert!(kept.get(7).is_none() && kept.get(8).is_some() && kept.counts.damaged.load(Relaxed) == 1);
+        drop(kept);
+        // What was read before is had without the file, as long as it is the one that is kept.
+        let kept = open(1);
+        assert_eq!([8, 10, 200].map(|name| kept.bytes(name)), [8000, 10_000, 0]);
+        assert_eq!(kept.bring(&[9, 200, 8, 9, 10], 18_000), (2, 17_000, true));
+        write_all(&kept.code, &[1, 2, 3], lock(&kept.known)[&9].at).unwrap();
+        assert_eq!((kept.get(9), kept.get(8)), (Some(blob(9, 9000)), Some(blob(8, 8000))));
+        assert_eq!((kept.counts.near.load(Relaxed), kept.counts.found.load(Relaxed)), (2, 2));
+        // The next one does not read them again; the seventh and the ninth are damaged in the file.
+        assert_eq!(kept.bring(&[7, 8, 9, 10], 1 << 20), (1, 10_000, true));
+        kept.put(8, blob(77, 50));
+        while lock(&kept.known)[&8].len != 50 {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(kept.get(8), Some(blob(77, 50)));
+        assert_eq!(kept.bring(&[], 5), (0, 0, true));
+        println!("{}", kept.line());
         drop(kept);
         // Another driver: nothing of it is of use.
         assert_eq!(open(2).len(), 0);

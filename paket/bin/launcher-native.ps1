@@ -511,7 +511,9 @@ function Complete-Analysis {
 function Set-NtFirstRun {
     $script:NtNew = $false
     # (Analiz birkaç saniye sürer: bu arada kendisi bir şey seçtiyse, kaydettiyse ya da oyunu açtıysa karışılmaz.)
-    if ((Get-Changes).Count -gt 0 -or (Test-Path -LiteralPath $script:OptPath) -or (Test-Path -LiteralPath $script:NtSettings) -or (Get-GameRunning)) { return $false }
+    # (İlk ayar dosyasını launcher az önce kendisi yazdı: hâlâ oysa oyuncunun ayarı yok demektir.)
+    $his = (Test-Path -LiteralPath $script:OptPath) -and [IO.File]::ReadAllText($script:OptPath) -cne $script:NtFirstOpt
+    if ((Get-Changes).Count -gt 0 -or $his -or (Test-Path -LiteralPath $script:NtSettings) -or (Get-GameRunning)) { return $false }
     $p = $script:Presets | Where-Object { $_.Id -eq 'auto' } | Select-Object -First 1
     if (-not $p) { return $false }
     foreach ($c in (Resolve-Preset $p $script:Schema $script:St.F10Cur $script:St.OptCur).Changes) { if ($c.Kind -eq 'f10') { $script:St.F10Cur[$c.Key] = $c.New } else { $script:St.OptCur[$c.Key] = $c.New } }
@@ -747,7 +749,7 @@ function Stop-StartScreen([string]$Why = '') {
     if ($null -ne $mod) {
         Set-Status 'Oyun modlarla açılamadı.' 'err'
         $one = @(Get-ModList (Get-ModDir) | Where-Object { $_.On -and $mod -and $_.Name -ieq $mod })
-        $say = $(if ($one.Count) { "$mod yüklenirken oyun kapandı." } else { 'Modlar yüklendikten hemen sonra oyun kapandı; hangisinin yaptığı belli değil. Modsuz açılırsa modları Modlar sayfasından birer birer dene.' })
+        $say = $(if ($one.Count) { "$mod yüklenirken oyun kapandı." } else { 'Modlar yüklendikten hemen sonra oyun kapandı; hangisinin yaptığı belli değil. Modsuz açılırsa modları Mod dosyaları sayfasından birer birer dene.' })
         $b = @($(if ($one.Count) { "$mod kapat ve yeniden aç" }), 'Bu sefer modsuz aç', 'Vazgeç' | Where-Object { $_ })
         $r = $b[(Show-Dialog 'Oyun modlarla açılamadı' $say @() $b)]
         if ($one.Count -and $r -eq $b[0]) { Set-ModOn (Get-ModDir) $one[0] $false; Update-ModView; Start-Game '' } elseif ($r -eq 'Bu sefer modsuz aç') { Start-Game 'nomods' }
@@ -827,7 +829,7 @@ function Build-MainWindow {
         try { Start-Process explorer.exe ('/select,"' + $r.Path + '"') } catch { } } })
     $ui.BtnLogRefresh.Add_Click({ param($snd, $ea) Invoke-Guard { Update-LogView } })
     $ui.Tabs.Add_SelectionChanged({ param($snd, $ea) if ($ea.OriginalSource -ne $snd) { return }
-        Invoke-Guard { if ($snd.SelectedIndex -eq 3) { Update-LogView } elseif ($snd.SelectedIndex -eq 2) { Update-NtFiles } elseif ($snd.SelectedIndex -eq 4) { Update-TrophyView } elseif ($snd.SelectedIndex -eq 5) { Update-ModView } } })
+        Invoke-Guard { if ($snd.SelectedIndex -eq 3) { Update-LogView } elseif ($snd.SelectedIndex -eq 2) { Update-NtFiles } elseif ($snd.SelectedIndex -eq 4) { Update-TrophyView } elseif ($snd.SelectedIndex -in 5, 6) { Update-ModView } } })
 
     $w.Add_PreviewKeyDown({ param($snd, $ea)
         if ($ea.Key -eq 'S' -and ([Windows.Input.Keyboard]::Modifiers -band [Windows.Input.ModifierKeys]::Control)) { $ea.Handled = $true; Invoke-Guard { [void](Save-All); Sync-Options } } })
@@ -859,10 +861,10 @@ function Invoke-NtRender([string]$OutDir) {
     $pages = @(@(0, -1, 'oyna'), @(0, -1, 'oyna-uzun'))
     $n = $u.SetTabs.Items.Count
     for ($i = 0; $i -lt $n; $i++) { $pages += , @(1, $i, ('ayarlar-' + (@(Get-Sheets | ForEach-Object { $_.Id }) + 'kontroller', 'baslatma')[$i])) }
-    $pages += @(@(2, -1, 'dosyalar'), @(3, -1, 'gunluk'), @(4, -1, 'basarimlar'), @(5, -1, 'modlar'))
+    $pages += @(@(2, -1, 'dosyalar'), @(3, -1, 'gunluk'), @(4, -1, 'basarimlar'), @(5, -1, 'mods'), @(6, -1, 'mod-dosyalari'))
     foreach ($pg in $pages) {
         $u.Tabs.SelectedIndex = $pg[0]; if ($pg[1] -ge 0) { $u.SetTabs.SelectedIndex = $pg[1] }
-        if ($pg[0] -eq 3) { Update-LogView } elseif ($pg[0] -eq 4) { Update-TrophyView } elseif ($pg[0] -eq 5) { Update-ModView }
+        if ($pg[0] -eq 3) { Update-LogView } elseif ($pg[0] -eq 4) { Update-TrophyView } elseif ($pg[0] -in 5, 6) { Update-ModView }
         Save-Png $root (Join-Path $OutDir "native-$($pg[2]).png") 1240 $(if ($pg[2] -like '*uzun') { 1500 } else { 820 })
     }
     $u.Tabs.SelectedIndex = 1; $u.SetTabs.SelectedIndex = $n - 1
@@ -916,11 +918,13 @@ function Invoke-NtSelfTest {
         foreach ($w in 'auto', 'picture', 'smooth', 'response') {
             $p = $pcs[$n][$w]; $r = Resolve-Preset $p $script:Schema (Copy-Map $script:St.F10Orig) (Copy-Map $script:St.OptOrig)
             T "bu PC: $n $w atlanan yok ($(@($r.Skipped | ForEach-Object { $_.Key + '=' + $_.Value }) -join ', '))" ($r.Skipped.Count -eq 0 -and $p.Plan.Fps -ge 5 -and [bool]$p.Line)
-            T "bu PC: $n $w denenmemiş ayarı açmaz" (@('ramProtect', 'texturesAround', 'lightProbes', 'fgShadowMotion', 'modsKeepJobs', 'cache_dir' | Where-Object { $p.Opt.Contains($_) }).Count -eq 0)
+            T "bu PC: $n $w denenmemiş ayarı açmaz" (@('ramProtect', 'modelsAround', 'lightProbes', 'textureLine', 'textureRecord', 'fgShadowMotion', 'modsKeepJobs', 'cache_dir' | Where-Object { $p.Opt.Contains($_) }).Count -eq 0)
         }
         T "bu PC: $n en akıcı en az otomatik kadar hızlı" ($pcs[$n].smooth.Plan.Pick.Ms -le $pcs[$n].auto.Plan.Pick.Ms + 0.01 -and $pcs[$n].picture.F10['frame_generation'] -eq 'off' -and $pcs[$n].response.F10['frame_generation'] -eq 'off')
     }
     $m = $pcs.mid; $k = $m.facts
+    $four = { param($o) (@($script:NtSmart | ForEach-Object { if ($o.Contains($_)) { [string]$o[$_] } else { '-' } }) -join '') }
+    T 'bu PC: dünya ve dokular yetişsin (10 GB kart, 16 GB RAM)' ((& $four $m.auto.Opt) -eq '1111' -and (& $four $pcs.top.auto.Opt) -eq '1111' -and (& $four $pcs.ti.auto.Opt) -eq '1-11' -and (& $four $pcs.old.auto.Opt) -eq '1-01')
     T "bu PC: ölçülen oturumlar tahmini düzeltir ($($k.By))" ($k.Sessions -eq 2 -and [math]::Abs($k.By - 1) -lt 0.12)
     T "bu PC: 3060 ($($m.auto.Line) / $($m.picture.Line) / $($m.smooth.Line) / $($m.response.Line))" ($m.auto.F10['resolution'] -eq '2560x1440' -and $m.auto.F10['upscaler_mode'] -eq 'quality' -and $m.auto.F10['frame_generation'] -eq '2x' -and $m.picture.F10['upscaler_mode'] -eq 'native' -and [math]::Abs($m.picture.Plan.Fps - 19) -le 2 -and $m.auto.Opt['console'] -eq 'series-x' -and $m.response.F10['reflex'] -eq 'boost')
     T 'bu PC: 22 GB boş yere 9 GB pay' ($m.auto.Opt['dstorageCacheGb'] -eq '9' -and -not $pcs.ti.auto.Opt.Contains('dstorageCacheGb'))
@@ -951,9 +955,13 @@ function Invoke-NtSelfTest {
     $tg = [ordered]@{}; foreach ($k in $o.Keys) { $tg[$k] = $o[$k] }; $tg['titleGuards'] = '0'; $tg['waterGlass'] = '1'; $te = Get-NativeEnvironment $tg 'X:\oyun' $cpu
     T 'çökme korumaları ve su altı camı' ($te['LARP_TITLE_GUARDS'] -eq '0' -and $te['LARP_WATER_GLASS'] -eq '1' -and -not $e.Contains('LARP_TITLE_GUARDS') -and -not $e.Contains('LARP_WATER_GLASS'))
     # (Geç gelen dokular ve parçalar: hiçbiri istenmeden motora gitmez.)
-    $tx = [ordered]@{}; foreach ($k in $o.Keys) { $tx[$k] = $o[$k] }; foreach ($k in 'textureKeep', 'texturesAround', 'finerTextures', 'driveTextures', 'worldLoader', 'aniso16', 'lightProbes', 'fgShadowMotion') { $tx[$k] = '1' }; $xe = Get-NativeEnvironment $tx 'X:\oyun' $cpu
-    $late = [ordered]@{ LARP_TEXTURE_KEEP = '15'; LARP_TEXTURES_AROUND = '120'; LARP_FINER_TEXTURES = '1'; LARP_FAST_DRIVE_TEXTURES = '1'; LARP_READ_HELPERS = '2'; LARP_WORLD_LOADER = 'late'; LARP_NEAR_DETAIL = '1'; LARP_ANISO_ALL = '1'; LARP_LIGHT_PROBES = '1'; LARP_FG_SHADOW_MOTION = '1' }
+    $tx = [ordered]@{}; foreach ($k in $o.Keys) { $tx[$k] = $o[$k] }; foreach ($k in 'textureKeep', 'texturesAround', 'finerTextures', 'driveTextures', 'worldLoader', 'modelsAround', 'softArrival', 'smoothLoading', 'aniso16', 'lightProbes', 'fgShadowMotion', 'textureLine', 'textureRecord') { $tx[$k] = '1' }; $xe = Get-NativeEnvironment $tx 'X:\oyun' $cpu
+    $late = [ordered]@{ LARP_TEXTURE_KEEP = '15'; LARP_TEXTURES_AROUND = '200'; LARP_FINER_TEXTURES = '1'; LARP_FAST_DRIVE_TEXTURES = '1'; LARP_READ_HELPERS = '2'; LARP_WORLD_LOADER = 'late'; LARP_NEAR_DETAIL = '1'; LARP_MODELS_AROUND = '1'; LARP_FADE_IN = '1'; LARP_TREE_CHANGE = '1'; LARP_PC_TEXTURE_FADE = '1'; LARP_PC_STREAM_POOL = '1'; LARP_PC_HAND_OVER = '1'; LARP_ANISO_ALL = '1'; LARP_LIGHT_PROBES = '1'; LARP_FG_SHADOW_MOTION = '1'; LARP_TEXTURE_LINE = '1'; LARP_TEXTURE_RECORD = (Join-Path $script:NtLogs 'doku-kayit.jsonl') }
     T 'geç gelen dokular ve gölge ayarları' (@($late.Keys | Where-Object { [string]$xe[$_] -cne $late[$_] -or $e.Contains($_) }).Count -eq 0)
+    $pn = [ordered]@{}; foreach ($k in $o.Keys) { $pn[$k] = $o[$k] }; $pn['pipelinesNear'] = '0'; $pe = Get-NativeEnvironment $pn 'X:\oyun' $cpu
+    T 'gölgelendiriciler önceden okunur, kapatılabilir' ([string]$o['pipelinesNear'] -eq '1' -and -not $e.Contains('LARP_PIPELINES_NEAR') -and $pe['LARP_PIPELINES_NEAR'] -eq '0')
+    $qr = [ordered]@{}; foreach ($k in $o.Keys) { $qr[$k] = $o[$k] }; $qr['quickReads'] = '0'; $qe = Get-NativeEnvironment $qr 'X:\oyun' $cpu
+    T 'disk beklenmeden okunur, kapatılabilir' ([string]$o['quickReads'] -eq '1' -and -not $e.Contains('LARP_READ_RUNS') -and -not $e.Contains('LARP_STORE_PATIENCE') -and $qe['LARP_READ_RUNS'] -eq '0' -and $qe['LARP_STORE_PATIENCE'] -eq '0')
     # (Modlar: Port'un klasörü ve çalışma klasörü; kapalıyken hiçbiri.)
     $mo = [ordered]@{}; foreach ($k in $o.Keys) { $mo[$k] = $o[$k] }; $mo['mods'] = '0'; $mo['modsKeepJobs'] = '1'; $me = Get-NativeEnvironment $mo 'X:\oyun' $cpu
     $hasMods = Test-Path -LiteralPath (Join-Path $script:Root 'bin\mods')
@@ -1013,6 +1021,9 @@ function Invoke-NtSelfTest {
     $t = Join-Path ([IO.Path]::GetTempPath()) ('pandik-native-ilk-' + $PID + '.ini')
     try {
         $is = { param($gb) New-NativeOptions $script:NtOptDefaultPath $t $gb; [string](Read-NativeOptions $t)['console'] }
+        $of = { param($gb, $ram) New-NativeOptions $script:NtOptDefaultPath $t $gb $ram; $x = Read-NativeOptions $t; (@($script:NtSmart | ForEach-Object { [string]$x[$_] }) -join '') }
+        T 'ilk ayar: 10 GB kart ve 16 GB RAM ile dokular yetişir' ((& $of 11.7 15.9) -eq '1111' -and (& $of 9.8 31.8) -eq '1111' -and (& $of 8 32) -eq '0000' -and (& $of 11.7 7.9) -eq '0000' -and (& $of 0 0) -eq '0000')
+        $mem = Get-NativeMemory; T "ilk ayar: bu PC'nin belleği okunur ($([math]::Round($mem.Card, 1)) ve $([math]::Round($mem.Ram, 1)) GB)" ($mem.Card -ge 0 -and $mem.Ram -gt 1)
         T 'ilk ayar: kart belleğine göre konsol' ((& $is 8) -eq 'series-s' -and (& $is 11.7) -eq 'series-x' -and (& $is 0) -eq 'series-x')
     } finally { Remove-Item -LiteralPath $t -Force -ErrorAction SilentlyContinue }
     # Türkçe yama, Discord numarası, oturumlar: küçük bir paket klasöründe.
@@ -1077,6 +1088,13 @@ function Invoke-NtSelfTest {
     T 'ilk açılış: dosyası olana karışmaz' (-not (Set-NtFirstRun) -or -not (Test-Path -LiteralPath $keep[0]))
     Undo-All; $script:OptPath = 'X:\yok.ini'; $script:NtSettings = 'X:\yok2.ini'; $script:St.OptOrig = Copy-Map $script:OptDefaults; $script:St.OptCur = Copy-Map $script:OptDefaults
     T 'ilk açılış: önerilen seçilir' ((Set-NtFirstRun) -and [string]$script:St.F10Cur['resolution'] -eq '3840x2160' -and [string]$script:St.OptCur['textureKeep'] -eq '1' -and $script:NtNew -eq $false)
+    # (Dosyayı launcher'ın kendisi yazdıysa da seçilir; oyuncu değiştirdiyse seçilmez.)
+    $t = Join-Path ([IO.Path]::GetTempPath()) ('pandik-native-yeni-' + $PID + '.ini'); $keepFirst = $script:NtFirstOpt
+    try {
+        Undo-All; $script:OptPath = $t; New-NativeOptions $script:NtOptDefaultPath $t 11.7 15.9; $script:NtFirstOpt = [IO.File]::ReadAllText($t)
+        $a = Set-NtFirstRun; Undo-All; [IO.File]::AppendAllText($t, "vsync = 1`r`n"); $b = Set-NtFirstRun
+        T 'ilk açılış: kendi yazdığı dosya engel olmaz, oyuncununki olur' ($a -and -not $b)
+    } finally { $script:OptPath = 'X:\yok.ini'; $script:NtFirstOpt = $keepFirst; Remove-Item -LiteralPath $t -Force -ErrorAction SilentlyContinue }
     Undo-All; $script:St.OptCur['vsync'] = $(if ([string]$script:St.OptOrig['vsync'] -eq '1') { '0' } else { '1' }); T 'ilk açılış: oyuncu bir şey seçtiyse karışmaz' (-not (Set-NtFirstRun))
     $script:OptPath, $script:NtSettings, $script:Presets, $script:St.OptOrig, $script:St.OptCur = $keep; Undo-All
     foreach ($s in 'nothing', 'driver', 'unchecked', 'not_ready', 'small', 'ready') {
@@ -1093,19 +1111,13 @@ function Invoke-NtSelfTest {
 #  Başlat
 # =====================================================================================================
 $script:Schema = Import-Schema
-# İlk açılışın ayar dosyası: 10 GB'tan küçük kartta konsol Series S olur, Series X'in belleği oraya sığmaz.
-function New-NativeOptions([string]$From, [string]$To, [double]$CardGb) {
-    $t = [IO.File]::ReadAllText($From, [Text.Encoding]::UTF8)
-    if ($CardGb -gt 0 -and $CardGb -lt 9.5) { $t = [regex]::Replace($t, '(?m)^console\s*=.*?(?=\r?$)', 'console = series-s') }
-    [IO.File]::WriteAllText($To, $t, (New-Object Text.UTF8Encoding($false)))
-}
 if (-not $script:Schema) {
     [void][Windows.MessageBox]::Show("bin\native-sema.json yok ya da okunamadı.`nPaketi eksiksiz çıkardığından emin ol.", 'PANDİK Native', 'OK', 'Error')
     exit 1
 }
 Initialize-KeyCanon; Set-CtlMode
 $script:NtNew = -not (Test-Path -LiteralPath $script:OptPath) -and -not (Test-Path -LiteralPath $script:NtSettings)
-if (-not (Test-Path -LiteralPath $script:OptPath) -and (Test-Path -LiteralPath $script:OptDefaultPath)) { try { New-NativeOptions $script:OptDefaultPath $script:OptPath (Get-CardGb) } catch { Write-Log "options-native.ini olusturulamadi: $($_.Exception.Message)" } }
+if (-not (Test-Path -LiteralPath $script:OptPath) -and (Test-Path -LiteralPath $script:OptDefaultPath)) { try { $m = Get-NativeMemory; New-NativeOptions $script:OptDefaultPath $script:OptPath $m.Card $m.Ram; $script:NtFirstOpt = [IO.File]::ReadAllText($script:OptPath) } catch { Write-Log "options-native.ini olusturulamadi: $($_.Exception.Message)" } }
 Initialize-State
 if ($NtAsked.Test) { exit (Invoke-NtSelfTest) }
 if ($NtAsked.Png) { Invoke-NtRender $NtAsked.Png; exit 0 }

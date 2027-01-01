@@ -73,7 +73,7 @@ The program's log lies beside that of `tequila.exe` (`LARP_LOG_FILE`) as `<its n
    (The process that only compiles pipelines goes no further than this: PC_RENDER.md, "Pipelines before play".)
 4. Nobody else plays with the same saves (`system/alone.rs`): two would write over each other's. A file in the player's folder is held open that nobody can
    open meanwhile. If another game has it, that one's window comes to the front and this one ends; if it is just about to end, it is waited for.
-5. Mods (`src/mods.rs`), first half: a `winmm.dll` proxy beside `tequila.exe` is loaded, the mods folders are looked through (`LARP_MODS_DIR`, then `mods` beside `tequila.exe`, then the one beside this program), and what of ours clashes with most mods is left out if there is one. The mods themselves are loaded last, right before the game begins: our changes find the program as they know it, and a mod's go on top, as in the port. `LARP_MODS_FIRST=1`: before our changes. A mod that asks Windows for the game as `larp-image-<build>.dll` is given this program (`src/mods/compat.rs`). `LARP_MODS_HOME`: the working folder with mods. `LARP_MODS_CHECK=1`: loads them, writes down which places of the program they changed, and ends without playing (`src/mods/check.rs`). `LARP_NO_MODS=1`: no folder is read.
+5. Mods (`src/mods.rs`), first half: a `winmm.dll` proxy beside `tequila.exe` is loaded, the mods folders are looked through (`LARP_MODS_DIR`, then `mods` beside `tequila.exe`, then the one beside this program), and what of ours clashes with most mods is left out if there is one. The mods themselves are loaded last, right before the game begins: our changes find the program as they know it, and a mod's go on top, as in the port. `LARP_MODS_FIRST=1`: before our changes. A mod that asks Windows for the game as `larp-image-<build>.dll` is given this program (`src/mods/compat.rs`), and one that asks where its program lies is told the port's `GTA6.exe` in the folder above `LARP_MODS_DIR`, so that the folders mods keep there are the same for both; what earlier versions of this one left in `mods` beside `tequila.exe` is copied there once, never over a file. All of that goes for `.asi` files wherever a loader of theirs puts them. Homestead sees the few places it checks as they were before our and other mods' changes. A mod that hands a native a buffer that is not on a full 16 bytes no longer loses the call (`larp-loader/src/aligned_moves.rs`: the one instruction that insists on it is changed to its sister that does not; `LARP_ALIGNED_MOVES=0`). `LARP_MODS_HOME`: the working folder with mods. `LARP_MODS_CHECK=1`: loads them, writes down which places of the program they changed, and ends without playing (`src/mods/check.rs`). `LARP_NO_MODS=1`: no folder is read.
 6. The settings, for the next steps ask for them.
 7. While the first thread makes the device, `pc-recording` aims the engine's instructions at larger arrays. The first thread joins it before anything copies instructions. If the worker cannot start, the first thread does both jobs in order.
 8. The size the game draws in, the sound, the changes in the engine, the settings' hook and the renderer.
@@ -248,6 +248,9 @@ pieces cannot be opened as one. So no block of the shared heap may cross from on
 pages of the card's elsewhere.
 Memory that came from somewhere else is still opened by its address, no more of it than somebody asks for; the log counts those, and there are none.
 
+With `LARP_PC_STREAM_POOL=1` that pool asks Windows for memory, and gives it back, outside its lock, once for all neighbours of a list (from Tequila v1.0.0). Before,
+every thread that brings the world in waited there for the one that did.
+
 **The pool of what is streamed** is 6.09 GiB by the engine's will, as on the console. On a card with 14 GiB or more it begins with 8 GiB, from 19.5 GiB on
 with 12, so that a way back does not read the same textures again; while a new scene is refused memory it grows by 32 MiB a frame as long as the card and the
 PC have room, and it shrinks again when it is quiet or the card is full (`pool_size.rs`, from Tequila's `pager.rs`, with its switches
@@ -283,6 +286,9 @@ less than 2 GiB has been free for 20 s, at most every two minutes and never whil
 
 **Kept from the disk**: with `LARP_WORKING_SET_MIN_MB=auto` or a number (`system/stay.rs`) Windows leaves the game a part of the PC's memory when that is short,
 and takes the pages of programs that do nothing first. `LARP_ABOVE_NORMAL=1` puts the game before the programs beside it on the processor.
+Windows holds no more for a process (`VirtualLock`) than it leaves it anyway, and each call that raises that throws all else of the process out of its
+working set. So it is raised once, before there is a game: by 896 MiB, or a sixteenth of the PC's memory. `stay::hold` only takes from that room.
+(It used to raise it for each piece, about a thousand times in the middle of a drive: 12-31, the game had 0.7 GB of 7.9 left and a million page faults a second.)
 
 ## Files
 
@@ -305,15 +311,37 @@ never asked for.
 - **Past Windows' cache** (`direct.rs`; only with `LARP_DSTORAGE_DIRECT=1`): the game's files on a drive without moving parts are read straight into
   memory of ours, as the console reads them, so that what is streamed does not push the game's own memory out of a PC with 16 GB. Files on a hard disk are
   read as before, and so is all of it where the drive refuses.
-- **Helpers** (`reads.rs`, `shield.rs`; only with `LARP_READ_HELPERS=<n>`, 4 at the most): so many more readers, asleep until more reads wait than there
-  are threads. With them a read counts as late after 12 ms, or 5 for the two urgent lanes, and the first two readers go a step above the engine's
+- **The world first** (`reads.rs`; only with `LARP_WORLD_READS=1`): the engine opens three kinds of streams. Sixteen in a ring and one more are of the most
+  urgent kind: the ring brings finer texture levels. All the rest comes through streams of the least urgent kind: models, the parts of cars, roads, and
+  what one stands on. The console's drive is never full, so there that does no harm. Here it was full on every drive through the city, and the world got a
+  seventeenth of it while textures got finer. With this the world gets two thirds as long as both wait, the texture rules below give way while it waits,
+  and on twelve processors or fewer all readers go one step up for what is late, for 60 ms in any 100. (In the session of 12-29 the log counted no
+  read at all of the least urgent kind: everything came through the urgent ones, and this changed nothing. The launcher does not ask for it any more.)
+- **Together** (`reads.rs`, `Lanes::run`): the engine asks for a texture's finer level, or a model, in pieces of some 36 KB that lie one behind the other in
+  the file. A SATA drive gives 4,400 of those a second however many threads ask, 160 MB, where they lie apart, and in a fast drive it was at its end with 130
+  to 180. So a thread takes the pieces behind its own as well, reads up to 512 KB at once and unpacks one after the other: the same drive gives 300 to 340.
+  (Pieces of one run that several threads read at the same time come with 250 to 330: there it gains little, and nowhere did it lose.)
+  What the store may have, and what lies elsewhere, does not join in. If such a read fails, or a piece is damaged, each is read alone.
+  `LARP_READ_RUNS=0`: always each alone.
+- **Helpers** (`reads.rs`, `shield.rs`; only with `LARP_READ_HELPERS=<n>`, 16 at the most, or `auto`: twelve reads at once with the threads, two helpers
+  for a game on a hard disk): so many more readers, asleep until more reads wait than there are threads. They wait for the drive; no more than two of them
+  beside the threads unpack at once. With them a read counts as late after 12 ms, or 5 for the two urgent lanes, and the first two readers go a step above the engine's
   threads for it on any processor.
 - **What comes late into view** (`larp-loader/src/texture_keep.rs`, `world_loader.rs`, fed by `engine/texture_room.rs`; each off unless asked for):
   `LARP_TEXTURE_KEEP=<seconds>` keeps a texture's fine levels that long after it was last in view, where the engine lets them go after half a second;
   `LARP_FINER_TEXTURES=1` loads textures for the size of the screen, not of the smaller picture; `LARP_FAST_DRIVE_TEXTURES=1` lets them get finer above
-  28 m/s; `LARP_WORLD_LOADER=late` lifts the thread that brings the world in while it is late; `LARP_NEAR_DETAIL=1` keeps small things nearby from
-  dropping out for a picture. The first three give way as soon as the engine's pool,
-  the card or the PC's memory narrows.
+  28 m/s, where the engine gives up what is fine already (all steps, two while the reads are more than 0.6 s behind); `LARP_TEXTURES_AROUND=<metres>` has them for what stands around the camera before it is in view, and from 15 m/s on for 220 to 260 metres
+  along its way, as fine as where it will be in two seconds (`texture_keep/around.rs`; `LARP_TEXTURES_AHEAD=0`: around only), and `LARP_MODELS_AROUND=1` with it asks for the
+  models too of what has none yet there, 48 at once and 512 at the most (`around/models.rs`); `LARP_WORLD_LOADER=late`
+  lifts the thread that brings the world in while it is late (`auto`: sooner with twelve processors or fewer); `LARP_NEAR_DETAIL=1` keeps small things nearby from
+  dropping out for a picture. `LARP_FADE_IN=1` lets houses, walls and props that finish loading in view come in within 300 ms, however many pictures that is, and
+  `LARP_TREE_CHANGE=1` keeps the picture that stands for a tree far away behind the tree until that is all there (`arrival.rs`, `arrival/trees.rs`): neither
+  loads anything sooner. Textures lie on the card alone here, so what is free of the PC's memory says nothing about them: only below half a gigabyte do they
+  begin to give way for it, for what the reads need on their way (`for_textures`). Models lie in the PC's memory: more of them from 512 MiB free on, none
+  below 256. They all give way one after the other as the engine's pool or the card narrows: what was in view a moment ago first (with less than 2.5 GB of the card's left on one of 12 GB, all of it at 1.8; and
+  never longer than until it is 120 m behind the car), then what is not in view yet (1.7 to 1.2 GB, and while the reads are behind for seconds on end, 0.3 to
+  0.9 s), what is in view last (all steps down to 1.3 GB, two down to 0.8, and what is fine already stays). The log's "textures kept" line says how often, and "files" how long the engine took
+  to go over to a texture after it had asked.
 - **Ahead**: while one read goes on Windows is told of the one behind it, up to 1 MiB of it (`ahead.rs`; `LARP_DSTORAGE_PREFETCH=0`).
 - **Kept in memory**: what was packed with zlib and is no texture, once unpacked: 768 MiB on a PC with 48 GiB or more, 256 with 24, 192 with 15, else none
   (`warm.rs`; `LARP_INFLATE_CACHE_MB`, up to 2048, 0 is none). It goes when memory is short.
@@ -335,6 +363,12 @@ was writing. At most 256 GB, as in the classic version (`LARP_DSTORAGE_CACHE_GB`
 2048 or more; the classic version leaves 4). With less than that free it does not grow, nor does it shrink; one of under 1 GiB takes nothing new then. When it
 is full, or the disk is, the stretch of 256 MiB that nobody has read from for longest is written over; with
 32 GB or less, or on a PC with 24 GiB of memory or less, a large texture is then only kept if a run unpacks it twice (`LARP_DSTORAGE_TWO_HIT`).
+
+The folder may lie on another drive than the game, and that one may stand still for seconds, as a small SSD does that is nearly full. All threads that read
+then sat in it, the game's own drive did nothing, and textures came 4 s late (12-29: 24 s of a session of five minutes). So a read of it is given up
+after 25 ms, more for a large texture (`pulse.rs`; `LARP_STORE_PATIENCE=<milliseconds>`, `0`: it is waited for): the texture is read from the game's file and
+unpacked. Windows still writes what was given up into a place of its own. The drive is left alone until that has ended and two to eight seconds are
+over; then one read looks whether it is back. At most eight threads read from it at once. Nothing of this for a drive with moving parts.
 
 ## The window
 

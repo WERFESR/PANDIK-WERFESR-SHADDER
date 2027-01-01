@@ -26,6 +26,9 @@
 //! decoded bytes; a result that does not fit is not stored (counted). The
 //! store stops taking entries at `LARP_DSTORAGE_CACHE_GB` of data
 //! (256 by default).
+//!
+//! It may lie on another disk than the game, and that one may stand still. With
+//! `LARP_STORE_PATIENCE` it is left alone then (`super::pulse`).
 
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
@@ -36,6 +39,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering::{Acquire, Relaxed, Release}};
 use std::sync::{Condvar, Mutex, OnceLock, RwLock};
 
+use super::pulse::{self, Pulse};
 use super::{BCPACK, MEMORY_SOURCE, Request, ZLIB};
 
 /// `LARP_DSTORAGE_CACHE_CHECK=1`, diagnostics builds: a hit is decoded
@@ -135,6 +139,8 @@ struct Store {
     index: RwLock<IndexMap>,
     queue: Mutex<VecDeque<Entry>>,
     wake: Condvar,
+    /// Whether its disk answers in time; made with the first read.
+    pulse: OnceLock<Pulse>,
 }
 
 impl Store {
@@ -145,7 +151,17 @@ impl Store {
             index: RwLock::new(IndexMap::default()),
             queue: Mutex::new(VecDeque::new()),
             wake: Condvar::new(),
+            pulse: OnceLock::new(),
         }
+    }
+
+    /// `seeks`: whether the disk has moving parts, as far as it says so.
+    fn pulse(&self, seeks: impl FnOnce() -> Option<bool>) -> &Pulse {
+        self.pulse.get_or_init(|| {
+            // (Tests are not about how busy the PC is.)
+            let patience = if cfg!(test) { Some(std::time::Duration::from_secs(20)) } else { pulse::patience(std::env::var("LARP_STORE_PATIENCE").ok().as_deref()) };
+            Pulse::new(&self.data, super::direct::on(), patience.filter(|_| seeks() != Some(true)))
+        })
     }
 }
 
@@ -672,6 +688,8 @@ impl Drop for Stored {
 /// data file, or the record did not check (dropped from the index).
 enum Unread {
     NoReader,
+    /// Its disk is slow or busy ([`Pulse`]): not asked for.
+    Later,
     Bad,
 }
 
@@ -707,7 +725,7 @@ impl Wanted<'_> {
                 HIT_BYTES.fetch_add(u64::from(loc.len), Relaxed);
                 Some(stored)
             }
-            Err(Unread::NoReader) => {
+            Err(Unread::NoReader | Unread::Later) => {
                 UNREADY.fetch_add(1, Relaxed);
                 None
             }
@@ -736,18 +754,23 @@ impl Wanted<'_> {
             if record.len() < need {
                 record.resize(need, 0);
             }
-            if super::direct::on() && reader.read_direct(&store.data, &mut record[..need], loc.offset) {
-                return (record, Some(true));
+            let pulse = store.pulse(|| reader.file_for(&store.data).and_then(larp_gpu::file_seeks));
+            let read = pulse.read(loc.offset, &mut record[..need]).map(|there| {
+                if there || super::direct::on() && reader.read_direct(&store.data, &mut record[..need], loc.offset) {
+                    return Some(true);
+                }
+                let file = reader.file_for(&store.data)?;
+                Some(read_all_at(file, &mut record[..need], loc.offset).is_ok())
+            });
+            match read {
+                Some(read) => (record, read.map(Ok)),
+                None => {
+                    reader.return_scratch(record);
+                    (Vec::new(), Some(Err(Unread::Later)))
+                }
             }
-            let Some(file) = reader.file_for(&store.data) else {
-                return (record, None);
-            };
-            let ok = read_all_at(file, &mut record[..need], loc.offset).is_ok();
-            (record, Some(ok))
         });
-        let Some(read) = read else {
-            return Err(Unread::NoReader);
-        };
+        let read = read.ok_or(Unread::NoReader)??;
         let start = RECORD_HEAD + loc.path_len as usize;
         let slice = &record[..need];
         let ok = read
@@ -766,6 +789,11 @@ impl Wanted<'_> {
 
     /// A copy of `bytes` for the writer, if its queue has room for them.
     pub(crate) fn keep(&self, bytes: &[u8]) -> Option<Kept> {
+        // (It is there, and was only not asked for: `Unread::Later`.)
+        let later = |store: &&Store| store.pulse.get().is_some_and(Pulse::is_on);
+        if STORE.get().filter(later).is_some_and(|store| store.index.read().unwrap_or_else(|e| e.into_inner()).contains_key(&self.key)) {
+            return None;
+        }
         if !WRITING.load(Acquire) || STATE.load(Acquire) == FAILED {
             return None;
         }
@@ -824,6 +852,11 @@ impl Wanted<'_> {
             );
         }
     }
+}
+
+/// How often its disk was left alone since the last line; nothing if it never was.
+pub(super) fn left_alone() -> String {
+    STORE.get().and_then(|store| store.pulse.get()).map(Pulse::line).unwrap_or_default()
 }
 
 /// The store's line of the diagnostics report.
@@ -1016,6 +1049,28 @@ mod tests {
         assert!(!reader.read_direct(&store.data, &mut [0; 8], files.data_end));
         assert!(reader.direct.is_none() && !reader.read_direct(&store.data, &mut [0; 8], 0));
         assert!(reader.file_for(&store.data).is_some());
+    }
+
+    /// While its disk is left alone a record is not served, and stays in the index for afterwards.
+    #[test]
+    fn a_store_whose_disk_stands_still_is_not_asked() {
+        let dir = TempDir::new("pulse");
+        let store = Store::new(&dir.0, 64 << 20);
+        let mut files = load(&store, &dir.0).expect("load store");
+        let file = fake_file("G:\\data\\pulse.rpf");
+        let entry = make_entry(&file, 0x100, vec![7; 1000]);
+        append_entry(&store, &mut files, &entry, &mut Vec::new()).expect("write");
+        if !store.pulse(|| None).is_on() {
+            return;
+        }
+        let wanted = Wanted { key: entry.key, file: &file };
+        let there = || wanted.get_from(&store).is_some_and(|stored| stored.bytes() == [7; 1000]);
+        assert!(there());
+        store.pulse(|| None).rests(std::time::Duration::from_secs(3600));
+        assert!(!there() && store.index.read().unwrap().contains_key(&wanted.key));
+        store.pulse(|| None).rests(std::time::Duration::ZERO);
+        assert!(there());
+        assert_eq!(store.pulse(|| None).line(), " (1 of them not asked for, as their disk was slow or busy; left alone 0 times)");
     }
 
     #[test]

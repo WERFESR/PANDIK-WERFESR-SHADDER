@@ -249,12 +249,22 @@ pub fn room_for_textures() -> Option<i64> {
     if pressure_level() != 0 || f.over_budget() {
         return Some(0);
     }
-    Some(room_beside(f.budget, f.used, free_on_demand()))
+    Some(room_beside((f.budget / 7).clamp(1 << 30, 2 << 30), f.budget, f.used, free_on_demand()))
 }
 
-fn room_beside(budget: u64, used: u64, free: u64) -> i64 {
+/// The same for the textures of what is in view, which leave less to everybody else. While memory is short there is enough for what they have, and
+/// not for anything finer.
+pub fn room_for_seen_textures() -> Option<i64> {
+    const BESIDE: u64 = 768 << 20;
+    const SHORT: i64 = 256 << 20;
+    let f = figures().filter(|f| f.budget != 0)?;
+    let room = room_beside(BESIDE, f.budget, f.used, free_on_demand());
+    Some(if pressure_level() != 0 || f.over_budget() { room.min(SHORT) } else { room })
+}
+
+fn room_beside(reserve: u64, budget: u64, used: u64, free: u64) -> i64 {
     let all = |bytes: u64| i64::try_from(bytes).unwrap_or(i64::MAX);
-    all(budget) - all((budget / 7).clamp(1 << 30, 2 << 30)) - all(used.saturating_sub(free))
+    all(budget) - all(reserve) - all(used.saturating_sub(free))
 }
 
 /// The texture detail the player asked for (`larp_game` `settings.rs`
@@ -776,10 +786,13 @@ mod tests {
     fn textures_nobody_shows_are_room() {
         const GIB: u64 = 1 << 30;
         // A budget of 10.5: 1.5 is everybody else's. 8.5 in use, of which 1 goes when asked.
-        assert_eq!(room_beside(21 * GIB / 2, 17 * GIB / 2, GIB), 3 * GIB as i64 / 2);
-        assert!(room_beside(21 * GIB / 2, 10 * GIB, 0) < 0);
+        let kept = |budget: u64, used, free| room_beside((budget / 7).clamp(GIB, 2 * GIB), budget, used, free);
+        assert_eq!(kept(21 * GIB / 2, 17 * GIB / 2, GIB), 3 * GIB as i64 / 2);
+        assert!(kept(21 * GIB / 2, 10 * GIB, 0) < 0);
         // (Never less than 1 nor more than 2 for the others, and no end beyond numbers.)
-        assert_eq!([room_beside(6 * GIB, 0, GIB), room_beside(24 * GIB, 0, 0)], [5 * GIB as i64, 22 * GIB as i64]);
+        assert_eq!([kept(6 * GIB, 0, GIB), kept(24 * GIB, 0, 0)], [5 * GIB as i64, 22 * GIB as i64]);
+        // For what is in view there is more.
+        assert_eq!(room_beside(768 << 20, 21 * GIB / 2, 17 * GIB / 2, GIB), 9 * GIB as i64 / 4);
     }
 
     #[test]

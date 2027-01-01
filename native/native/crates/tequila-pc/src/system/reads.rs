@@ -5,9 +5,19 @@
 //! else ([`Lanes`]).
 //!
 //! A bend in the road brings hundreds of reads at once, and three threads on a processor of twelve are most of the time waiting for the disk, one read
-//! each: the last of those hundreds waits a second and more. `LARP_READ_HELPERS` (0 to 4, unset 0) gives them so many more threads for just that: they
+//! each: the last of those hundreds waits a second and more. `LARP_READ_HELPERS` (0 to 16, unset 0) gives them so many more threads for just that: they
 //! sleep until more reads wait than there are threads, and a disk that is asked for more at once gives more. (The idea is SHADDER v12.0's burst
-//! workers, `crates/larp-hle/src/modules/dstorage.rs`, GPL-3.0-or-later.)
+//! workers, `crates/larp-hle/src/modules/dstorage.rs`, GPL-3.0-or-later.) `auto`: twelve reads at once from a disk without moving parts, two helpers for
+//! one with them. A SATA disk gave 4,500 reads a second for five at once, which is where a drive through the city stood, and 6,000 to 8,400 for twelve.
+//! They wait for the disk, not for the processor: no more of them unpack at once than did before ([`Gate`]).
+//!
+//! `LARP_WORLD_READS=1`: the world goes first ([`Lanes`]).
+//!
+//! More at once does not help a disk that is full, larger reads do. The engine asks for a texture's finer level, or a model, in pieces of some 36 KB
+//! that lie one behind the other in the file: the console's hardware wanted them so. A SATA disk gives 4,400 of those a second whoever asks, 160 MB,
+//! where they lie apart, and in a fast drive it was at its end with 130 to 180 (2026-12-29). In reads of up to half a megabyte the same disk gives 300 to
+//! 340. (Pieces of one run that several threads read at the same time come with 250 to 330.) So a thread takes the pieces behind its own as well
+//! ([`Lanes::run`]), reads them together and unpacks one after the other. `LARP_READ_RUNS=0`: each alone.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering::Relaxed, Ordering::SeqCst};
@@ -140,7 +150,9 @@ impl Underway {
     }
 }
 
-/// How urgent a read is: what plays next, what the player is about to see, the rest.
+/// How urgent a read is: what plays next, what the player is about to see, the rest. That is what the numbers say. What the engine does with them is
+/// another thing: its finer texture levels are all urgent (sixteen streams in a ring), and everything else it streams, the models of the road, of
+/// buildings and of cars with all their parts, and what one stands on, is the rest. Nothing is the kind between.
 pub(super) const URGENT: usize = 0;
 pub(super) const SOON: usize = 1;
 pub(super) const SOMETIME: usize = 2;
@@ -152,26 +164,43 @@ pub(super) const SOMETIME: usize = 2;
 /// asks only for the oldest of those. So when it asks for something else, it waits for that, and what it asked for first goes before the oldest,
 /// [`Lanes::BEFORE`] times in a row at the most. (From Tequila's `crates/larp-hle/src/modules/dstorage.rs`, GPL-3.0-or-later, which has it from VODKA
 /// v0.9.1. `LARP_DSTORAGE_BARRIER_PRIO=0`: only in the order.)
+///
+/// The console's drive is never full, so there it does not matter that a texture's finer level pays a sixteenth of what a car's door pays. Here it does:
+/// on a drive through the city the disk is asked for more than it gives, and the road, the houses and the parts of cars wait while textures get finer.
+/// With `LARP_WORLD_READS=1` it is the other way round: with both waiting the world gets two thirds. And a kind that was alone for a while owes nothing
+/// for that: without it, what the world had read while no texture waited was held against it as soon as one did, sixteen bytes for each.
 struct Lanes {
     waiting: [VecDeque<Underway>; 3],
     paid: [u64; 3],
+    price: [u64; 3],
     /// How often in a row something went before the oldest; nothing: it never does.
     before: Option<u32>,
+    /// With the world first: what the kind had paid whose read began last.
+    now: Option<u64>,
 }
 
 impl Default for Lanes {
     fn default() -> Lanes {
-        Lanes { waiting: Default::default(), paid: [0; 3], before: Some(0) }
+        Lanes { waiting: Default::default(), paid: [0; 3], price: Self::PRICE, before: Some(0), now: None }
     }
 }
 
 impl Lanes {
     const PRICE: [u64; 3] = [1, 4, 16];
+    const WORLD_FIRST: [u64; 3] = [2, 2, 1];
     const BEFORE: u32 = 3;
+
+    fn world_first(self) -> Lanes {
+        Lanes { price: Self::WORLD_FIRST, now: Some(0), ..self }
+    }
 
     fn add(&mut self, lane: usize, reads: impl Iterator<Item = Underway>) {
         // (One that had nothing to do cannot save up for later.)
         if self.waiting[lane].is_empty()
+            && let Some(now) = self.now
+        {
+            self.paid[lane] = self.paid[lane].max(now);
+        } else if self.waiting[lane].is_empty()
             && let Some(least) = (0..3).filter(|&other| !self.waiting[other].is_empty()).map(|other| self.paid[other]).min()
         {
             self.paid[lane] = self.paid[lane].max(least);
@@ -191,15 +220,32 @@ impl Lanes {
         asked.min().map(|(_, i)| i)
     }
 
-    fn next(&mut self) -> Option<Underway> {
-        let lane = (0..3).filter(|&lane| !self.waiting[lane].is_empty()).min_by_key(|&lane| self.paid[lane])?;
+    /// The next one, and those behind it that lie behind it in the file too, as long as all of them have `most` bytes there or fewer.
+    fn run(&mut self, most: u64) -> Vec<Underway> {
+        let Some(lane) = (0..3).filter(|&lane| !self.waiting[lane].is_empty()).min_by_key(|&lane| self.paid[lane]) else { return Vec::new() };
         let first = if lane == URGENT { self.awaited() } else { None };
         if lane == URGENT {
             self.before = self.before.map(|n| if first.is_some() { n + 1 } else { 0 });
         }
-        let next = self.waiting[lane].remove(first.unwrap_or(0))?;
-        self.paid[lane] += next.cost() * Self::PRICE[lane];
-        Some(next)
+        let at = first.unwrap_or(0);
+        self.now = self.now.map(|_| self.paid[lane]);
+        let mut run: Vec<Underway> = Vec::new();
+        while let Some(next) = self.waiting[lane].get(at) {
+            if let (Some(first), Some(last)) = (run.first(), run.last())
+                && !(follows(&last.read, &next.read) && span(&first.read, &next.read) <= most)
+            {
+                break;
+            }
+            let Some(next) = self.waiting[lane].remove(at) else { break };
+            self.paid[lane] += next.cost() * self.price[lane];
+            run.push(next);
+        }
+        run
+    }
+
+    #[cfg(test)]
+    fn next(&mut self) -> Option<Underway> {
+        self.run(0).pop()
     }
 
     /// How many there are.
@@ -210,6 +256,63 @@ impl Lanes {
     /// What comes behind this one, as far as anyone knows by now.
     fn behind(&self, lane: usize) -> Option<Read> {
         self.waiting[lane].front().map(|next| next.read)
+    }
+}
+
+/// Whether `next` lies right behind `last` in the same file. (Between two pieces there are up to 255 bytes that belong to neither. What the store may have
+/// is not among them: it would be read for nothing.)
+fn follows(last: &Read, next: &Read) -> bool {
+    const BETWEEN: u64 = 4096;
+    let (Source::File(file, at), Source::File(other, then)) = (last.from, next.from) else { return false };
+    let plain = |read: &Read| !matches!(read.packing, Packing::Blocks(_)) && read.stored != 0 && read.bytes != 0 && read.to != 0;
+    let end = at + u64::from(last.stored);
+    std::ptr::eq(file, other) && plain(last) && plain(next) && (end..=end + BETWEEN).contains(&then)
+}
+
+/// How many bytes there are in the file from where `first` begins to where `last` ends.
+fn span(first: &Read, last: &Read) -> u64 {
+    match (first.from, last.from) {
+        (Source::File(_, from), Source::File(_, at)) => (at + u64::from(last.stored)).saturating_sub(from),
+        _ => u64::MAX,
+    }
+}
+
+/// The most that is read together ([`Lanes::run`]); nought: each piece alone.
+fn together(asked: Option<&str>) -> u64 {
+    const MOST: u64 = 512 << 10;
+    let off = asked.is_some_and(|v| ["0", "off", "false", "no"].iter().any(|w| v.trim().eq_ignore_ascii_case(w)));
+    if off { 0 } else { MOST }
+}
+
+/// Lets so many threads unpack at once. More of them than that wait for the disk with helpers; without this they would all unpack when it gives them
+/// what they wait for, and take the processor from the frame.
+struct Gate {
+    free: Mutex<usize>,
+    more: Condvar,
+}
+
+/// One of those, until this goes.
+struct Through<'a>(&'a Gate);
+
+impl Gate {
+    fn new(most: usize) -> Gate {
+        Gate { free: Mutex::new(most.max(1)), more: Condvar::new() }
+    }
+
+    fn enter(&self) -> Through<'_> {
+        let mut free = lock(&self.free);
+        while *free == 0 {
+            free = self.more.wait(free).unwrap_or_else(|e| e.into_inner());
+        }
+        *free -= 1;
+        Through(self)
+    }
+}
+
+impl Drop for Through<'_> {
+    fn drop(&mut self) {
+        *lock(&self.0.free) += 1;
+        self.0.more.notify_one();
     }
 }
 
@@ -255,11 +358,15 @@ struct Counts {
     kept: AtomicU64,
     reading: AtomicU64,
     unpacking: AtomicU64,
-    /// The longest a read has waited for its turn, in microseconds.
-    waited: AtomicU64,
+    /// The longest a read has waited for its turn, in microseconds, of each kind.
+    waited: [AtomicU64; 3],
+    /// Reads of the world, and their bytes in the file.
+    world: [AtomicU64; 2],
     failed: AtomicU64,
     /// Reads done by helpers.
     helped: AtomicU64,
+    /// How often several were read together, and how many those were.
+    runs: [AtomicU64; 2],
 }
 
 /// The threads and what they have to do.
@@ -268,8 +375,12 @@ struct Reads {
     more: Condvar,
     /// For the helpers: many wait. How many threads there are without them, and how many of them.
     many: Condvar,
+    /// The most bytes that are read together.
+    most: u64,
     threads: AtomicUsize,
     helpers: AtomicUsize,
+    /// Nothing: as many unpack as read.
+    gate: OnceLock<Gate>,
     places: Mutex<Places>,
     numbers: AtomicU64,
     store: Option<Store>,
@@ -289,15 +400,37 @@ fn lock<T>(what: &Mutex<T>) -> MutexGuard<'_, T> {
 struct Room {
     packed: Vec<u8>,
     other: Vec<u8>,
+    run: Run,
     unpacker: Option<larp_deflate::Decompressor>,
+    /// It is a helper's: there are many, and most of the time they sleep.
+    helps: bool,
+    /// It is one of our threads', and nobody waits for it alone ([`Gate`]).
+    ours: bool,
+}
+
+/// Bytes of a file that were read together for several reads.
+#[derive(Default)]
+struct Run {
+    /// Which file's, and from where on. Nothing: there are none.
+    of: Option<(&'static File, u64)>,
+    bytes: Vec<u8>,
+}
+
+impl Run {
+    /// The bytes of a read as the file has them, if they are among these.
+    fn of_read(&self, read: &Read) -> Option<&[u8]> {
+        let Source::File(file, at) = read.from else { return None };
+        let (_, from) = self.of.filter(|(of, _)| std::ptr::eq(*of, file))?;
+        self.bytes.get(usize::try_from(at.checked_sub(from)?).ok()?..)?.get(..read.stored as usize)
+    }
 }
 
 impl Room {
     /// What only one read in many has needed goes again.
     fn tidy(&mut self) {
-        const KEPT: usize = 16 << 20;
+        const KEPT: [usize; 2] = [16 << 20, 1 << 20];
         for buffer in [&mut self.packed, &mut self.other] {
-            if buffer.capacity() > KEPT {
+            if buffer.capacity() > KEPT[usize::from(self.helps)] {
                 *buffer = Vec::new();
             }
         }
@@ -338,15 +471,24 @@ fn ordered(asked: Option<&str>) -> Option<u32> {
     (!off).then_some(0)
 }
 
+/// Whether the world goes first ([`Lanes`]).
+pub(crate) fn world_first() -> bool {
+    static FIRST: OnceLock<bool> = OnceLock::new();
+    *FIRST.get_or_init(|| std::env::var("LARP_WORLD_READS").is_ok_and(|v| ["1", "on", "true", "yes"].iter().any(|w| v.trim().eq_ignore_ascii_case(w))))
+}
+
 impl Reads {
     fn new(store: Option<Store>) -> Reads {
         let tables = Tables::builtin().inspect_err(|why| tracing::error!("files: no packed texture can be read: {why:?}")).ok();
+        let lanes = Lanes { before: ordered(std::env::var("LARP_DSTORAGE_BARRIER_PRIO").ok().as_deref()), ..Default::default() };
         Reads {
-            lanes: Mutex::new(Lanes { before: ordered(std::env::var("LARP_DSTORAGE_BARRIER_PRIO").ok().as_deref()), ..Default::default() }),
+            lanes: Mutex::new(if world_first() { lanes.world_first() } else { lanes }),
             more: Condvar::new(),
             many: Condvar::new(),
+            most: together(std::env::var("LARP_READ_RUNS").ok().as_deref()),
             threads: AtomicUsize::new(1),
             helpers: AtomicUsize::new(0),
+            gate: OnceLock::new(),
             places: Mutex::default(),
             numbers: AtomicU64::new(1),
             store,
@@ -372,11 +514,12 @@ impl Reads {
         let many = {
             let mut lanes = lock(&self.lanes);
             lanes.add(lane, reads.into_iter());
-            lanes.wait() > self.threads.load(Relaxed)
+            lanes.wait().saturating_sub(self.threads.load(Relaxed))
         };
         if n == 1 { self.more.notify_one() } else { self.more.notify_all() }
-        if many && self.helpers.load(Relaxed) != 0 {
-            self.many.notify_all();
+        // (As many as there is something to do for.)
+        for _ in 0..many.min(self.helpers.load(Relaxed)) {
+            self.many.notify_one();
         }
     }
 
@@ -387,31 +530,72 @@ impl Reads {
         if reader == 0 {
             tracing::info!("files: the threads that read for a waiting frame are {}", if shielded { "lifted" } else { "lifted only for what is late" });
         }
-        let mut room = Room::default();
+        let small = world_first() && crate::engine::placement::frame_threads() <= SMALL;
+        let mut room = Room { helps: helper && self.gate.get().is_some(), ours: true, ..Room::default() };
         loop {
-            let (next, behind) = {
+            let (run, behind) = {
                 let mut lanes = lock(&self.lanes);
                 loop {
                     let mine = !helper || lanes.wait() > self.threads.load(Relaxed);
-                    if let Some(next) = if mine { lanes.next() } else { None } {
-                        let behind = lanes.behind(next.lane);
-                        break (next, behind);
+                    let run = if mine { lanes.run(self.most) } else { Vec::new() };
+                    if let Some(first) = run.first() {
+                        let behind = lanes.behind(first.lane);
+                        break (run, behind);
                     }
                     lanes = if helper { &self.many } else { &self.more }.wait(lanes).unwrap_or_else(|e| e.into_inner());
                 }
             };
             crate::engine::placement::behind(true);
+            let next = &run[0];
             let waited = next.since.elapsed();
-            self.counts.waited.fetch_max(waited.as_micros() as u64, Relaxed);
-            let texture = matches!(next.landing, Landing::Texture(..));
-            let raised = shield::raise(shield::lift(shielded, large, self.helpers.load(Relaxed) != 0, reader, next.lane != SOMETIME, texture, waited));
-            super::quiet::next(next.lane != SOMETIME, texture);
-            self.finish(next, &mut room, behind);
-            drop(raised);
-            if helper {
-                self.counts.helped.fetch_add(1, Relaxed);
+            self.counts.waited[next.lane].fetch_max(waited.as_micros() as u64, Relaxed);
+            if next.lane == SOMETIME {
+                self.counts.world[0].fetch_add(run.len() as u64, Relaxed);
+                self.counts.world[1].fetch_add(run.iter().map(|next| u64::from(next.read.stored)).sum(), Relaxed);
             }
+            let texture = matches!(next.landing, Landing::Texture(..));
+            let lift = match shield::lift(shielded, large, self.helpers.load(Relaxed) != 0, reader, next.lane != SOMETIME, texture, waited) {
+                shield::Lift::No if small && !helper => shield::spare(waited),
+                lift => lift,
+            };
+            let raised = shield::raise(lift);
+            super::quiet::next(next.lane != SOMETIME, texture);
+            if helper {
+                self.counts.helped.fetch_add(run.len() as u64, Relaxed);
+            }
+            self.together(&run, &mut room.run);
+            let mut behind = behind;
+            for next in run {
+                self.finish(next, &mut room, behind.take());
+            }
+            room.run.of = None;
+            drop(raised);
         }
+    }
+
+    /// Reads the bytes of all of these at once, if they are several that are not there yet. (If that does not work each is read alone, which says why.)
+    fn together(&self, reads: &[Underway], run: &mut Run) {
+        run.of = None;
+        if reads.len() < 2 {
+            return;
+        }
+        let there = |read: &Read| self.streamed(read).is_some_and(|key| self.warm.has(&key));
+        let wanted = |one: &&Underway| !matches!(one.landing, Landing::Across) && !there(&one.read);
+        let (Some(first), Some(last)) = (reads.iter().find(wanted), reads.iter().rfind(wanted)) else { return };
+        let (Source::File(file, at), bytes) = (first.read.from, span(&first.read, &last.read)) else { return };
+        if std::ptr::eq(first, last) || bytes > self.most {
+            return;
+        }
+        let Some(out) = part(&mut run.bytes, bytes as usize, || self.warm.let_go()) else { return };
+        let began = Instant::now();
+        if file.read(at, out).is_err() {
+            return;
+        }
+        run.bytes.truncate(bytes as usize);
+        run.of = Some((file, at));
+        self.counts.reading.fetch_add(began.elapsed().as_micros() as u64, Relaxed);
+        self.counts.runs[0].fetch_add(1, Relaxed);
+        self.counts.runs[1].fetch_add(reads.len() as u64, Relaxed);
     }
 
     /// Does a read, and says so. Meanwhile the disk can look for what comes behind it.
@@ -469,7 +653,10 @@ impl Reads {
                     self.counts.bytes.fetch_add(n as u64, Relaxed);
                     return true;
                 }
-                Err(Wrong::Damaged(wrong)) => why = wrong,
+                Err(Wrong::Damaged(wrong)) => {
+                    why = wrong;
+                    room.run.of = None;
+                }
                 Err(Wrong::Gone(wrong)) => {
                     why = wrong;
                     break;
@@ -498,14 +685,17 @@ impl Reads {
         let stored = read.stored as usize;
         if read.packing == Packing::None {
             let out = out.get_mut(..stored).ok_or("it is longer than its place")?;
-            self.have(read, out)?;
+            match room.run.of_read(read) {
+                Some(bytes) => out.copy_from_slice(bytes),
+                None => self.have(read, out)?,
+            }
             return Ok(stored);
         }
         let stream = self.streamed(read);
         if let Some(n) = stream.as_ref().and_then(|key| self.warm.get(key, out)) {
             return Ok(n);
         }
-        let Room { packed, other, unpacker } = room;
+        let Room { packed, other, unpacker, ours, run, .. } = room;
         let key = match (read.packing, read.from, &self.store) {
             (Packing::Blocks(format), Source::File(file, at), Some(store)) => {
                 let key = Key::new(file, at, read.stored, read.bytes, format);
@@ -520,10 +710,11 @@ impl Reads {
             }
             _ => None,
         };
-        let packed = match read.from {
+        let packed = match (read.from, run.of_read(read)) {
             // SAFETY: the engine's memory, which has as many bytes until the read has landed.
-            Source::Memory(at) => unsafe { std::slice::from_raw_parts(at as *const u8, stored) },
-            Source::File(..) => {
+            (Source::Memory(at), _) => unsafe { std::slice::from_raw_parts(at as *const u8, stored) },
+            (_, Some(bytes)) => bytes,
+            (Source::File(..), None) => {
                 let free = || {
                     *other = Vec::new();
                     self.warm.let_go();
@@ -536,6 +727,7 @@ impl Reads {
                 &*packed
             }
         };
+        let _through = self.gate.get().filter(|_| *ours).map(Gate::enter);
         let began = Instant::now();
         let n = match read.packing {
             Packing::Blocks(format) => {
@@ -637,8 +829,10 @@ pub(super) fn line() -> String {
     let (counts, mb) = (&reads.counts, |bytes: u64| bytes as f64 / (1 << 20) as f64);
     let waiting = lock(&reads.lanes).wait();
     let helped = if reads.helpers.load(Relaxed) == 0 { String::new() } else { format!(", {} by helpers", take(&counts.helped)) };
+    let waited = [URGENT, SOON, SOMETIME].map(|lane| take(&counts.waited[lane]) / 1000);
     format!(
-        "files: {} reads{helped}, {:.1} MiB to {:.1} MiB, {} textures as they were kept, {}; {} ms reading, {} ms unpacking, {} ms the longest wait, {waiting} waiting, {} tried again, {} failed; {}{}",
+        "files: {} reads{helped}, {:.1} MiB to {:.1} MiB, {} textures as they were kept, {}; {} ms reading, {} ms unpacking, {} ms the longest wait, {waiting} waiting, {} tried again, {} failed; \
+         {} of the reads and {:.1} MiB were the world's, which waited {} ms at the most, and textures {}; {} of the reads were {} for the disk; {}{}",
         take(&counts.reads),
         mb(take(&counts.stored)),
         mb(take(&counts.bytes)),
@@ -646,9 +840,15 @@ pub(super) fn line() -> String {
         reads.warm.line(),
         take(&counts.reading) / 1000,
         take(&counts.unpacking) / 1000,
-        take(&counts.waited) / 1000,
+        waited.into_iter().max().unwrap_or_default(),
         super::files::AGAIN.load(Relaxed),
         take(&counts.failed),
+        take(&counts.world[0]),
+        mb(take(&counts.world[1])),
+        waited[SOMETIME],
+        waited[URGENT],
+        take(&counts.runs[1]),
+        take(&counts.runs[0]),
         reads.store.as_ref().map_or_else(|| "nothing is kept".into(), Store::line),
         super::direct::line(),
     )
@@ -675,15 +875,31 @@ pub(super) fn install(threads: usize, store: Option<Store>) -> Result<(), String
     Ok(())
 }
 
-/// How many helpers the player asks for.
-fn helpers(asked: Option<&str>) -> usize {
-    asked.and_then(|n| n.trim().parse::<usize>().ok()).map_or(0, |n| n.min(4))
+/// A processor with so many threads or fewer has none to spare for reads: six cores.
+const SMALL: usize = 12;
+/// So many reads at once are asked of a disk without moving parts, and so many helpers there are for one with them, if nobody says a number.
+const AT_ONCE: usize = 12;
+const FOR_A_HARD_DISK: usize = 2;
+const MOST_HELPERS: usize = 16;
+/// So many threads may unpack at once beside the ones that always read: as many as there were helpers before there were more.
+const UNPACK_TOO: usize = 2;
+
+/// How many helpers the player asks for, beside so many threads. `moves`: whether the game is on a disk with moving parts, where more at once is slower.
+fn helpers(asked: Option<&str>, threads: usize, moves: impl FnOnce() -> bool) -> usize {
+    match asked.map(str::trim) {
+        Some(auto) if auto.eq_ignore_ascii_case("auto") => if moves() { FOR_A_HARD_DISK } else { AT_ONCE.saturating_sub(threads) },
+        asked => asked.and_then(|n| n.parse::<usize>().ok()).map_or(0, |n| n.min(MOST_HELPERS)),
+    }
 }
 
-/// Starts so many helpers, once the threads are there ([`install`]).
-pub(super) fn help(asked: Option<&str>) -> Result<(), String> {
-    let (n, reads) = (helpers(asked), reads());
+/// Starts so many helpers, once the threads are there ([`install`]). The game is in `folder`.
+pub(super) fn help(asked: Option<&str>, folder: &std::path::Path) -> Result<(), String> {
+    let reads = reads();
     let threads = reads.threads.load(Relaxed);
+    let n = helpers(asked, threads, || super::direct::moves(folder));
+    if n > UNPACK_TOO {
+        let _ = reads.gate.set(Gate::new(threads + UNPACK_TOO));
+    }
     for i in threads..threads + n {
         std::thread::Builder::new()
             .name(format!("pc-reads-{i}"))
@@ -694,7 +910,16 @@ pub(super) fn help(asked: Option<&str>) -> Result<(), String> {
     if n != 0 {
         tracing::info!("files: {n} more threads read while more than {threads} reads wait (LARP_READ_HELPERS)");
     }
+    if world_first() {
+        tracing::info!("files: the world's models and what one stands on are read before textures get finer (LARP_WORLD_READS)");
+    }
     Ok(())
+}
+
+/// How long the oldest read of the world has waited for its turn.
+pub(super) fn world_waits() -> std::time::Duration {
+    let Some(reads) = READS.get() else { return std::time::Duration::ZERO };
+    lock(&reads.lanes).waiting[SOMETIME].front().map(|read| read.since.elapsed()).unwrap_or_default()
 }
 
 /// How long the oldest of the reads has waited that somebody will see.

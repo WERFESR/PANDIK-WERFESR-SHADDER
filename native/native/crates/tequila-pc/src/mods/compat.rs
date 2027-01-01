@@ -11,16 +11,43 @@
 //! the size is larger here, by the sections this program adds at its end, and such a mod takes the program for another game and stays off. So the
 //! headers in memory say the console version's size ([`console_size`]). Windows has read them by then and keeps the true size elsewhere.
 //!
+//! And many keep their pictures, sounds, lists and what the player reached in folders they find from the program's: `mods\Name` one above it, if the
+//! program lies in a folder `bin` as the port's does, or else beside it. This program lies elsewhere, so they found nothing there, wrote themselves empty
+//! folders and ran on what is left without any of it. So a mod that asks where the program lies is told where the port's lies ([`programs_name`]): the
+//! folder over the mods folder that `LARP_MODS_DIR` names. What a mod wrote beside this program before that is taken along ([`bring_over`]).
+//!
+//! A plugin host may load a copy of a plugin from a folder of its own (ViceHook does, so that a plugin's file can be replaced while the game runs), so
+//! every `.asi` is a mod, wherever it lies.
+//!
+//! One mod looks whether the game's lock is the game's own before it does anything with the phone ([`ONLY_CALLED`]).
+//!
 //! `LARP_MODS_NAMES=0` leaves it all as it is.
+use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError};
 
-use windows_sys::Win32::Foundation::HMODULE;
+use windows_sys::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, HANDLE, HMODULE, SetLastError};
+use windows_sys::Win32::Globalization::{CP_ACP, WideCharToMultiByte};
+use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
 use windows_sys::Win32::System::LibraryLoader::{
     GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GetModuleFileNameA, GetModuleFileNameW, GetModuleHandleA, GetModuleHandleExA, GetModuleHandleExW, GetModuleHandleW, GetProcAddress,
 };
 use windows_sys::Win32::System::Memory::{PAGE_READWRITE, VirtualProtect};
+use windows_sys::Win32::System::Threading::GetCurrentProcess;
+
+/// Functions of the game's that a mod (its file's name) calls and never changes, and by whose first bytes it decides whether it knows the game. Another mod
+/// may have put a jump there by then, which goes on to the function: which of the two comes first is a matter of milliseconds, and with it whether the first
+/// one works. (Homestead's app on the phone, and TAMED, which watches who holds the lock: seen in the player's logs of 2026-12-28 and 29.) So that mod reads
+/// them as they were before any mod.
+const ONLY_CALLED: &[(&str, &[usize])] = &[("homestead.dll", &[0x4B40, 0x4D9_DAB0])];
+/// So many bytes of each are kept.
+const KEPT: usize = 64;
+
+/// [`ONLY_CALLED`] as they were: where each lies in memory, and its first bytes.
+static AS_THEY_WERE: OnceLock<Vec<(usize, [u8; KEPT])>> = OnceLock::new();
+/// The program's name as mods are told it, with the zero at its end. None: they are told the truth.
+static PROGRAM: OnceLock<Option<Vec<u16>>> = OnceLock::new();
 
 /// The mods folders, in small letters and with a separator at the end.
 static FOLDERS: OnceLock<Vec<String>> = OnceLock::new();
@@ -126,31 +153,97 @@ unsafe extern "system" fn handle_ex_a(flags: u32, name: *const u8, to: *mut HMOD
     unsafe { narrow(name).and_then(|name| ours(&name)).map_or(found, |game| { *to = game; 1 }) }
 }
 
-unsafe extern "system" fn file_name_w(module: HMODULE, to: *mut u16, room: u32) -> u32 {
-    if module.is_null() || module as usize == GAME.load(Ordering::Relaxed) {
-        note("one asked where the program lies (it lies in another folder than the port's)".into());
+/// The program's name for mods, without the zero, if the question is for the program (and not for the mod's own file, or another library's).
+fn programs(module: HMODULE) -> Option<&'static [u16]> {
+    if !module.is_null() {
+        return None;
     }
-    // SAFETY: the caller's own arguments.
-    unsafe { GetModuleFileNameW(module, to, room) }
+    let name = PROGRAM.get()?.as_deref()?;
+    if NOTES.load(Ordering::Relaxed) {
+        note(format!("one asked where the program lies: it was told {}", String::from_utf16_lossy(&name[..name.len() - 1])));
+    }
+    Some(&name[..name.len() - 1])
+}
+
+/// Hands out `name` as Windows does: with a zero, or cut off where the room ends, and with its word that the room was too small.
+unsafe fn hand<T: Copy + Default>(name: &[T], to: *mut T, room: u32) -> u32 {
+    if to.is_null() || room == 0 {
+        // SAFETY: a thread's own number.
+        unsafe { SetLastError(ERROR_INSUFFICIENT_BUFFER) };
+        return 0;
+    }
+    let fits = name.len().min(room as usize - 1);
+    // SAFETY: the caller has room for so many; one is kept for the zero.
+    unsafe {
+        to.copy_from_nonoverlapping(name.as_ptr(), fits);
+        to.add(fits).write(T::default());
+        if fits < name.len() {
+            SetLastError(ERROR_INSUFFICIENT_BUFFER);
+            return room;
+        }
+    }
+    fits as u32
+}
+
+unsafe extern "system" fn file_name_w(module: HMODULE, to: *mut u16, room: u32) -> u32 {
+    match programs(module) {
+        // SAFETY: the caller's own room.
+        Some(name) => unsafe { hand(name, to, room) },
+        // SAFETY: the caller's own arguments.
+        None => unsafe { GetModuleFileNameW(module, to, room) },
+    }
 }
 
 unsafe extern "system" fn file_name_a(module: HMODULE, to: *mut u8, room: u32) -> u32 {
-    if module.is_null() || module as usize == GAME.load(Ordering::Relaxed) {
-        note("one asked where the program lies (it lies in another folder than the port's)".into());
+    let Some(name) = programs(module) else {
+        // SAFETY: the caller's own arguments.
+        return unsafe { GetModuleFileNameA(module, to, room) };
+    };
+    let mut bytes = vec![0u8; name.len() * 4 + 1];
+    // SAFETY: a text and room for it, of the lengths given; and the caller's own room.
+    unsafe {
+        let len = WideCharToMultiByte(CP_ACP, 0, name.as_ptr(), name.len() as i32, bytes.as_mut_ptr(), bytes.len() as i32, std::ptr::null(), std::ptr::null_mut());
+        hand(&bytes[..usize::try_from(len).unwrap_or(0)], to, room)
     }
-    // SAFETY: the caller's own arguments.
-    unsafe { GetModuleFileNameA(module, to, room) }
 }
 
-/// Ours in the place of `name`.
-fn instead(name: &[u8], notes: bool) -> Option<usize> {
+/// `read`: what a mod just read of memory from `from` on. Where that is of a function that was changed since, it is given what stood there before.
+fn as_it_was(kept: &[(usize, [u8; KEPT])], from: usize, read: &mut [u8]) {
+    for (at, was) in kept {
+        let (begin, end) = (from.max(*at), (from + read.len()).min(at + KEPT));
+        if begin < end {
+            read[begin - from..end - from].copy_from_slice(&was[begin - at..end - at]);
+        }
+    }
+}
+
+unsafe extern "system" fn read_memory(process: HANDLE, from: *const std::ffi::c_void, to: *mut std::ffi::c_void, bytes: usize, done: *mut usize) -> i32 {
+    // SAFETY: the caller's own arguments.
+    let read = unsafe { ReadProcessMemory(process, from, to, bytes, done) };
+    // SAFETY: a number that stands for this process.
+    if read != 0 && process == unsafe { GetCurrentProcess() } && let Some(kept) = AS_THEY_WERE.get() {
+        // SAFETY: Windows has just written so many bytes there.
+        as_it_was(kept, from as usize, unsafe { std::slice::from_raw_parts_mut(to.cast(), bytes) });
+    }
+    read
+}
+
+/// Whether the mod in the file `path` is one of [`ONLY_CALLED`].
+fn only_calls(path: &str) -> bool {
+    let name = path.rsplit(['\\', '/']).next().unwrap_or(path);
+    ONLY_CALLED.iter().any(|(of, _)| name.eq_ignore_ascii_case(of))
+}
+
+/// Ours in the place of `name`. `reads`: the reads of memory too.
+fn instead(name: &[u8], reads: bool) -> Option<usize> {
     Some(match name {
         b"GetModuleHandleW" => handle_w as *const () as usize,
         b"GetModuleHandleA" => handle_a as *const () as usize,
         b"GetModuleHandleExW" => handle_ex_w as *const () as usize,
         b"GetModuleHandleExA" => handle_ex_a as *const () as usize,
-        b"GetModuleFileNameW" if notes => file_name_w as *const () as usize,
-        b"GetModuleFileNameA" if notes => file_name_a as *const () as usize,
+        b"GetModuleFileNameW" => file_name_w as *const () as usize,
+        b"GetModuleFileNameA" => file_name_a as *const () as usize,
+        b"ReadProcessMemory" if reads => read_memory as *const () as usize,
         _ => return None,
     })
 }
@@ -195,10 +288,10 @@ fn places(image: &[u8], want: impl Fn(&[u8]) -> Option<usize>) -> Vec<(usize, us
     found
 }
 
-/// Fills in ours in a library at `base`, of so many bytes.
-unsafe fn fill(base: usize, size: usize, notes: bool) -> usize {
+/// Fills in ours in a library at `base`, of so many bytes. `reads`: see [`instead`].
+unsafe fn fill(base: usize, size: usize, reads: bool) -> usize {
     // SAFETY: a library Windows has just mapped, with its headers and tables readable; none of its code has run.
-    let places = places(unsafe { std::slice::from_raw_parts(base as *const u8, size) }, |name| instead(name, notes));
+    let places = places(unsafe { std::slice::from_raw_parts(base as *const u8, size) }, |name| instead(name, reads));
     let mut filled = 0;
     for &(at, ours) in &places {
         let place = (base + at) as *mut usize;
@@ -270,7 +363,7 @@ struct Loaded {
 fn is_a_mod(path: &str, folders: &[String]) -> bool {
     let path = path.to_ascii_lowercase().replace('/', "\\");
     let path = path.strip_prefix(r"\\?\").unwrap_or(&path);
-    folders.iter().any(|folder| path.starts_with(folder.as_str()))
+    path.ends_with(".asi") || folders.iter().any(|folder| path.starts_with(folder.as_str()))
 }
 
 unsafe extern "system" fn told(why: u32, of: *const Loaded, _: *mut std::ffi::c_void) {
@@ -288,9 +381,74 @@ unsafe extern "system" fn told(why: u32, of: *const Loaded, _: *mut std::ffi::c_
         let path = String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(full.at, usize::from(full.bytes) / 2) });
         if FOLDERS.get().is_some_and(|folders| is_a_mod(&path, folders)) {
             // SAFETY: the library this is told of, before its first own instruction.
-            unsafe { fill(of.base, of.size as usize, NOTES.load(Ordering::Relaxed)) };
+            unsafe { fill(of.base, of.size as usize, only_calls(&path)) };
         }
     });
+}
+
+/// The program's name that mods are told, by the mods folder `named` (`LARP_MODS_DIR`, which the launcher sets to the port's): the port's program in the folder
+/// over it, or if that is not there this one's file name there. None if nothing is named, or if this program (`own`) lies there anyway.
+fn programs_name(named: Option<&Path>, own: Option<&Path>, there: impl Fn(&Path) -> bool) -> Option<PathBuf> {
+    let (over, own) = (named?.parent()?, own?);
+    if !over.is_absolute() || Some(over) == own.parent() {
+        return None;
+    }
+    let ports = over.join("GTA6.exe");
+    Some(if there(&ports) { ports } else { over.join(own.file_name()?) })
+}
+
+/// Copies the folders in `from` that `to` has not, with all in them. How many it were. (A player's own things: nothing is moved, nothing written over.)
+fn bring_over(from: &Path, to: &Path) -> std::io::Result<usize> {
+    fn copy(from: &Path, to: &Path) -> std::io::Result<()> {
+        std::fs::create_dir_all(to)?;
+        for entry in std::fs::read_dir(from)? {
+            let entry = entry?;
+            let (kind, to) = (entry.file_type()?, to.join(entry.file_name()));
+            if kind.is_dir() {
+                copy(&entry.path(), &to)?;
+            } else if kind.is_file() {
+                std::fs::copy(entry.path(), to)?;
+            }
+        }
+        Ok(())
+    }
+    let mut brought = 0;
+    let Ok(entries) = std::fs::read_dir(from) else { return Ok(0) };
+    for entry in entries {
+        let entry = entry?;
+        let there = to.join(entry.file_name());
+        // (`disabled` is the mod manager's: what lies in it are no mod's things.)
+        if entry.file_type()?.is_dir() && !entry.file_name().eq_ignore_ascii_case(larp_modman::DISABLED_DIR) && !there.exists() {
+            copy(&entry.path(), &there)?;
+            brought += 1;
+        }
+    }
+    Ok(brought)
+}
+
+/// Where a mod looks for its folder when the program lies at `program`, as the mods do it: beside the program, or one above a folder `bin`.
+fn mods_things(program: &Path) -> Option<PathBuf> {
+    let beside = program.parent()?;
+    let over = beside.file_name().filter(|name| name.eq_ignore_ascii_case("bin")).and_then(|_| beside.parent());
+    Some(over.unwrap_or(beside).join("mods"))
+}
+
+/// Finds out what mods are told of where the program lies, and takes along what they wrote where it lay before.
+fn tell_the_ports_place() {
+    let named = std::env::var_os("LARP_MODS_DIR").filter(|dir| !dir.is_empty()).map(PathBuf::from).filter(|dir| dir.is_dir());
+    let own = std::env::current_exe().ok();
+    let told = programs_name(named.as_deref(), own.as_deref(), Path::is_file);
+    if let Some(told) = &told {
+        tracing::info!("mods: they are told that the program lies at {}, where the port's does", told.display());
+        if let (Some(from), Some(to)) = (own.as_deref().and_then(mods_things), mods_things(told)) && from != to {
+            match bring_over(&from, &to) {
+                Ok(0) => {}
+                Ok(brought) => tracing::info!("mods: {brought} folders of theirs copied from {} to {}", from.display(), to.display()),
+                Err(why) => tracing::warn!("mods: their folders could not all be copied from {} to {}: {why}", from.display(), to.display()),
+            }
+        }
+    }
+    let _ = PROGRAM.set(told.map(|told| told.as_os_str().encode_wide().chain([0]).collect()));
 }
 
 /// From now on every library out of `folders` finds the game's program (at `game`) by its other names too. `notes`: say also who asks where it lies.
@@ -299,6 +457,10 @@ pub(super) fn begin(folders: &[PathBuf], game: usize, notes: bool) {
         return;
     }
     say_the_consoles_size(game);
+    tell_the_ports_place();
+    // SAFETY: the game's own instructions, which stay readable; no mod is loaded yet.
+    let first = |rva: &usize| (game + rva, unsafe { *((game + rva) as *const [u8; KEPT]) });
+    let _ = AS_THEY_WERE.set(ONLY_CALLED.iter().flat_map(|(_, functions)| functions.iter().map(first)).collect());
     NOTES.store(notes, Ordering::Relaxed);
     let _ = FOLDERS.set(folders.iter().map(|folder| said(folder)).collect());
     type Register = unsafe extern "system" fn(u32, unsafe extern "system" fn(u32, *const Loaded, *mut std::ffi::c_void), *mut std::ffi::c_void, *mut *mut std::ffi::c_void) -> i32;
@@ -344,6 +506,95 @@ mod tests {
         let folders = [said(Path::new(r"D:\gta 6\paket\bin\mods")), said(Path::new(r"D:\x\mods\"))];
         assert!(is_a_mod(r"d:\GTA 6\paket\bin\Mods\ViceHook.dll", &folders) && is_a_mod(r"\\?\D:\x\mods\sub\a.asi", &folders));
         assert!(!is_a_mod(r"D:\x\mods2\a.dll", &folders) && !is_a_mod(r"C:\Windows\System32\kernel32.dll", &folders));
+        // The copy a plugin host makes.
+        assert!(is_a_mod(r"C:\Users\x\AppData\Local\Temp\ViceHook\4076-1\TAMED.asi", &folders));
+        assert!(only_calls(r"D:\gta 6\paket\bin\mods\Homestead.dll") && !only_calls(r"D:\gta 6\paket\bin\mods\TAMED.asi") && !only_calls(""));
+    }
+
+    #[test]
+    fn mods_are_told_where_the_ports_program_lies() {
+        let own = Path::new(r"D:\p\bin-native\native\tequila.exe");
+        let named = Some(Path::new(r"D:\p\bin\mods"));
+        assert_eq!(programs_name(named, Some(own), |_| true), Some(PathBuf::from(r"D:\p\bin\GTA6.exe")));
+        assert_eq!(programs_name(named, Some(own), |_| false), Some(PathBuf::from(r"D:\p\bin\tequila.exe")));
+        // Nothing named, a folder that is no whole path, and the program's own: the truth.
+        assert_eq!(programs_name(None, Some(own), |_| true), None);
+        assert_eq!(programs_name(Some(Path::new("mods")), Some(own), |_| true), None);
+        assert_eq!(programs_name(Some(Path::new(r"D:\p\bin-native\native\mods")), Some(own), |_| true), None);
+        // Where the mods look then, by their own rule.
+        assert_eq!(mods_things(Path::new(r"D:\p\bin\GTA6.exe")), Some(PathBuf::from(r"D:\p\mods")));
+        assert_eq!(mods_things(own), Some(PathBuf::from(r"D:\p\bin-native\native\mods")));
+    }
+
+    #[test]
+    fn a_name_is_handed_out_as_windows_does() {
+        let name: Vec<u16> = "D:\\p\\bin\\GTA6.exe".encode_utf16().collect();
+        let len = name.len();
+        let ask = |room: u32| {
+            let mut to = vec![7u16; 64];
+            // SAFETY: room for more than is asked for.
+            let (said, why) = unsafe {
+                SetLastError(0);
+                (hand(&name, to.as_mut_ptr(), room), windows_sys::Win32::Foundation::GetLastError())
+            };
+            (said, why, to)
+        };
+        let (said, why, to) = ask(64);
+        assert_eq!((said as usize, why, &to[..len], to[len], to[len + 1]), (len, 0, &name[..], 0, 7));
+        // Just enough, one too few, and none at all.
+        assert_eq!((ask(len as u32 + 1).0 as usize, ask(len as u32 + 1).1), (len, 0));
+        let (said, why, to) = ask(len as u32);
+        assert_eq!((said as usize, why, &to[..len - 1], to[len - 1]), (len, ERROR_INSUFFICIENT_BUFFER, &name[..len - 1], 0));
+        assert_eq!((ask(0).0, ask(0).1), (0, ERROR_INSUFFICIENT_BUFFER));
+    }
+
+    #[test]
+    fn what_a_mod_wrote_elsewhere_is_copied_and_nothing_is_written_over() {
+        let root = std::env::temp_dir().join(format!("tequila-mods-{}", std::process::id()));
+        let (from, to) = (root.join("from"), root.join("to"));
+        for dir in ["TAMED/ui", "FightClub", "disabled"] {
+            std::fs::create_dir_all(from.join(dir)).unwrap();
+        }
+        std::fs::create_dir_all(to.join("FightClub")).unwrap();
+        std::fs::write(from.join("TAMED/ui/a.txt"), "a").unwrap();
+        std::fs::write(from.join("FightClub/record.ini"), "new").unwrap();
+        std::fs::write(to.join("FightClub/record.ini"), "old").unwrap();
+        std::fs::write(from.join("a.dll"), "x").unwrap();
+        assert_eq!(bring_over(&from, &to).unwrap(), 1);
+        assert_eq!(std::fs::read_to_string(to.join("TAMED/ui/a.txt")).unwrap(), "a");
+        assert_eq!(std::fs::read_to_string(to.join("FightClub/record.ini")).unwrap(), "old");
+        assert!(!to.join("disabled").exists() && !to.join("a.dll").exists() && from.join("TAMED/ui/a.txt").is_file());
+        // The second time there is nothing to do, nor where there is no such folder.
+        assert_eq!((bring_over(&from, &to).unwrap(), bring_over(&root.join("none"), &to).unwrap()), (0, 0));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_function_that_was_changed_is_read_as_it_was() {
+        let kept = [(1000, [1u8; KEPT]), (5000, [2u8; KEPT])];
+        let read = |from: usize, bytes: usize| {
+            let mut read = vec![9u8; bytes];
+            as_it_was(&kept, from, &mut read);
+            read
+        };
+        assert_eq!(read(1000, 52), [1; 52]);
+        assert_eq!(read(990, 20), [[9u8; 10], [1; 10]].concat());
+        assert_eq!(read(1060, 8), [1, 1, 1, 1, 9, 9, 9, 9]);
+        assert_eq!(read(5010, 4), [2; 4]);
+        assert_eq!((read(2000, 4), read(1064, 2), read(998, 2)), (vec![9; 4], vec![9; 2], vec![9; 2]));
+    }
+
+    /// The whole way: a changed function of this process, asked for as that mod asks.
+    #[test]
+    fn a_mods_read_of_this_process_goes_through_windows() {
+        let there = [5u8; 32];
+        let mut to = [0u8; 32];
+        let mut done = 0;
+        // SAFETY: two places of our own.
+        let read = unsafe { read_memory(GetCurrentProcess(), there.as_ptr().cast(), to.as_mut_ptr().cast(), 32, &mut done) };
+        assert_eq!((read != 0, done, to), (true, 32, there));
+        // SAFETY: Windows refuses what is not there.
+        assert_eq!(unsafe { read_memory(GetCurrentProcess(), 8 as *const _, to.as_mut_ptr().cast(), 32, &mut done) }, 0);
     }
 
     /// This test's own program is one Windows has mapped: what it imports is found in it, and a broken one is not read past its end.

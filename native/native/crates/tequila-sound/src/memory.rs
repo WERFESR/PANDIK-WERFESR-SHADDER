@@ -44,8 +44,15 @@ impl Waves {
             return;
         }
         let at = self.at as *const c_void;
+        // (The process has room for them from its start on: `room` throws all else out of memory for a moment, so it is only for who has not.)
         // SAFETY: a block of ours that is there until `take_back`.
-        let done = unsafe { if self.stay { room(self.bytes).and_then(|()| VirtualLock(at, self.bytes)) } else { VirtualUnlock(at, self.bytes) } };
+        let done = unsafe {
+            if self.stay {
+                VirtualLock(at, self.bytes).or_else(|_| room(self.bytes).and_then(|()| VirtualLock(at, self.bytes)))
+            } else {
+                VirtualUnlock(at, self.bytes)
+            }
+        };
         match done {
             Ok(()) => {
                 self.held = self.stay;

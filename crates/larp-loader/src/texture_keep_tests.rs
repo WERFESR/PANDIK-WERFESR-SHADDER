@@ -4,7 +4,7 @@ use super::*;
 
 /// Room for everything.
 fn roomy() -> Now {
-    Now { pool: 3000 * MIB, saves: false, records: 9000, full: [0.4, 0.3], look: 150.0, room: Room { card: Some(1400 << 20), memory: Some(5 << 30), waits: 0, drawn: 0.5 } }
+    Now { pool: 3000 * MIB, saves: false, records: 9000, full: [0.4, 0.3], look: 150.0, behind: [0.0; 2], took: 0.05, room: Room { card: Some(1400 << 20), seen: Some(2200 << 20), memory: Some(5 << 30), waits: 0, world: 0, drawn: 0.5 } }
 }
 
 #[test]
@@ -70,18 +70,109 @@ fn a_record_is_over_when_the_title_says_or_later() {
 
 #[test]
 fn a_fast_drive_takes_less_away_with_room_and_nothing_else_changes() {
-    assert_eq!([(1.0, 0), (1.0, 249), (0.5, 100), (1.0, 250), (0.49, 0), (0.25, 900), (0.2, 0), (0.0, 0)].map(|(share, waits)| Drive::of(share, waits)), {
-        use Drive::*;
-        [All, All, All, Second, Second, Second, Title, Title]
-    });
     let never = || -> u8 { panic!("the title's rule is not asked") };
     assert_eq!([1, 2, 3, 5].map(|wanted| step(Drive::All, wanted, 0, never)), [1, 2, 3, 5]);
     assert_eq!([1, 2, 3, 5].map(|wanted| step(Drive::Second, wanted, 0, never)), [1, 2, 2, 2]);
     // What is finer already is not made coarser by it.
     assert_eq!(step(Drive::Second, 5, 3, never), 3);
-    assert_eq!(step(Drive::Title, 5, 3, || titles_step(5, false, false)), 2);
+    assert_eq!((step(Drive::Title, 3, 2, || titles_step(3, true, false)), step(Drive::Title, 3, 0, || titles_step(3, true, false))), (2, 0));
+    assert_eq!(step(Drive::Title, 3, 0, || titles_step(3, false, false)), 2);
     // (wanted, small, less): the title's four ways out.
     assert_eq!([(5, true, false), (5, true, true), (5, false, true), (5, false, false), (1, false, false)].map(|(w, s, l)| titles_step(w, s, l)), [0, 0, 1, 2, 1]);
+}
+
+#[test]
+fn what_is_in_view_stays_fine_until_there_is_next_to_nothing_left() {
+    use Drive::{All, Second, Title};
+    let with = |was: Drive, change: fn(&mut Now)| {
+        let mut now = roomy();
+        change(&mut now);
+        was.next(&now)
+    };
+    // (What keeps it, and what it takes to get it back.)
+    for (all, change) in [
+        ([All, Second, Second], (|n| n.room.seen = Some(600 << 20)) as fn(&mut Now)),
+        ([All, Second, Second], |n| n.pool = 450 * MIB),
+        ([All, Second, Second], |n| n.room.memory = Some(600 << 20)),
+        ([All, Second, Second], |n| n.full = [0.2, 0.83]),
+        ([All, Second, Second], |n| n.behind = [500.0, 0.0]),
+        ([Second, Second, Second], |n| n.room.seen = Some(400 << 20)),
+        ([Second, Second, Title], |n| n.room.seen = Some(100 << 20)),
+        ([Title, Title, Title], |n| n.room.seen = Some(-(1 << 20))),
+        ([Title, Title, Title], |n| n.saves = true),
+        // However far behind the reads are: the second step.
+        ([Second, Second, Second], |n| n.behind = [9000.0, 0.0]),
+        ([Second, Second, Second], |n| n.behind = [0.0, 700.0]),
+        // Nothing of this is its business.
+        ([All, All, All], |n| (n.room.card, n.look, n.records, n.room.waits) = (Some(0), 9000.0, 70_000, 5000)),
+        ([All, All, All], |n| (n.room.card, n.room.seen, n.room.memory) = (None, None, None)),
+    ] {
+        assert_eq!([All, Second, Title].map(|was| with(was, change)), all);
+    }
+    // What is not in view yet gives way before.
+    let ahead = |was: Drive, seen: Drive, change: fn(&mut Now)| {
+        let mut now = roomy();
+        change(&mut now);
+        was.next_ahead(seen, &now)
+    };
+    assert_eq!([All, Second].map(|was| ahead(was, All, |_| ())), [All, All]);
+    assert_eq!([All, Second].map(|was| ahead(was, All, |n| n.behind[0] = 200.0)), [All, Second]);
+    assert_eq!(ahead(All, All, |n| n.behind[0] = 400.0), Second);
+    assert_eq!(ahead(All, All, |n| n.room.seen = Some(700 << 20)), Second);
+    assert_eq!([ahead(All, Second, |_| ()), ahead(All, Title, |_| ()), ahead(All, Title, |n| n.behind[0] = 400.0)], [Second, Title, Title]);
+}
+
+/// A drive at 176 km/h, by its log (2026-12-30), in MiB: the card's memory in use and to be had, what of it nobody showed, and the longest wait. What was
+/// in view had all its steps at first, two in between, and in the end the title's in four frames of five.
+#[test]
+fn a_drive_that_went_grey_stays_fine() {
+    let mut drive = Drive::All;
+    for (used, budget, free, waits) in [(9302i64, 10_652, 871, 170), (9681, 10_784, 764, 195), (9566, 10_758, 938, 109), (9685, 10_758, 992, 560), (9557, 10_805, 714, 661)] {
+        let left = |reserve: i64| Some((budget - reserve - (used - free)) << 20);
+        let mut now = roomy();
+        now.pool = 2200 * MIB;
+        now.room = Room { card: left(budget / 7), seen: left(768), memory: Some(1650 << 20), waits, ..now.room };
+        // Two seconds in which every read waits as long as the longest did.
+        let mut behind = Behind::default();
+        for _ in 0..34 {
+            now.behind = behind.follow([waits, 0], 0.06);
+        }
+        drive = drive.next(&now);
+        assert_eq!(drive, Drive::All, "{used} of {budget}");
+    }
+}
+
+#[test]
+fn a_disk_that_holds_its_breath_is_not_behind() {
+    let mut behind = Behind::default();
+    let mut most = 0.0f32;
+    // 17 frames a second: 60 ms, 120, ... 600, and all is there. Once in three seconds.
+    for _ in 0..5 {
+        for waits in (1..=10).map(|n| n * 60).chain([20; 40]) {
+            most = most.max(behind.follow([waits, 0], 0.06)[0]);
+        }
+    }
+    assert!((100.0..220.0).contains(&most), "{most}");
+    // One that is asked for more than it gives is, within a few seconds, and is not any more as soon.
+    let seconds = |behind: &mut Behind, waits: u32, until: fn(f32) -> bool| (0..1000).take_while(|_| !until(behind.follow([waits, 0], 0.06)[0])).count() as f32 * 0.06;
+    assert!((0.5..3.0).contains(&seconds(&mut behind, 1000, |ms| ms > 600.0)));
+    assert!((0.5..3.0).contains(&seconds(&mut behind, 30, |ms| ms < 300.0)));
+    // The same at 60 frames a second, and nothing in no time at all.
+    let mut fast = Behind::default();
+    (0..60).for_each(|_| _ = fast.follow([1000, 0], 1.0 / 60.0));
+    let mut slow = Behind::default();
+    (0..10).for_each(|_| _ = slow.follow([1000, 0], 0.1));
+    assert!((fast.0[0] - slow.0[0]).abs() < 1.0);
+    let was = slow;
+    slow.follow([0, 9], 0.0);
+    assert_eq!(slow, was);
+}
+
+#[test]
+fn what_lies_behind_a_fast_car_goes_sooner() {
+    // At 170 km/h, at 100, at 50, and where nothing drives.
+    assert_eq!([47.2, 27.8, 13.9, 0.0].map(|speed| (passed(speed) + HALF_SECOND) / 100), [25, 43, 86, 605]);
+    assert_eq!((passed(500.0), passed(f32::NAN), passed(-3.0)), (0, MOST, MOST));
 }
 
 #[test]
@@ -109,10 +200,10 @@ fn they_get_as_fine_as_the_screen_shows_them_while_there_is_ample_room() {
 
 #[test]
 fn the_line_says_what_held_them_back() {
-    let mut told = Told { frames: 200, more: 200 * 14_500, records: 12_345, full: [0.61, 0.2], look: 210.0, longest: 640.0, fast: [0, 20, 80], ..Told::NEW };
+    let mut told = Told { frames: 200, more: 200 * 14_500, records: 12_345, full: [0.61, 0.2], look: 210.0, longest: 640.0, fast: [0, 20, 80], fast_ahead: 60, behind: [200.0 * 45.0, 310.0], ..Told::NEW };
     let line = said(&told);
     assert!(line.starts_with("textures kept: 15.0 s after they were last in view, over 200 frames; nothing held them back; 12345 records at the most, looked through in 210 us a frame, 640 at the most"), "{line}");
-    assert!(line.ends_with("61 and 20 % full at the most; frames of a fast drive: 80 with every step, 20 with two, 0 as the title has it; made for a picture 1.00 times as wide as drawn, of 1.00"), "{line}");
+    assert!(line.ends_with("61 and 20 % full at the most; frames of a fast drive: 80 with every step, 20 with two, 0 as the title has it, and 60 with every step for what was not in view yet; the reads 45 ms behind, 310 at the most; made for a picture 1.00 times as wide as drawn, of 1.00"), "{line}");
     (told.held[Why::Card as usize], told.held[Why::Pool as usize]) = (7, 3);
     assert!(said(&told).contains("held back in so many frames by the title's pool 3, the card's memory 7;"));
     assert_eq!(WHYS.len(), told.held.len());

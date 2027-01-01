@@ -35,7 +35,10 @@ use larp_formats::bcpack::{self, Tables};
 use larp_gpu::mips::Destination;
 
 mod direct;
+mod gate;
 mod inflate_cache;
+mod pulse;
+mod runs;
 mod stats;
 mod store;
 
@@ -430,6 +433,10 @@ struct Scheduler {
 /// Priority weights per class (low, normal, high and real-time), as the
 /// console's: about 10x per level, counted against request sizes.
 const COST: [u64; 4] = [1000, 100, 10, 1];
+/// The same with the world first ([`world_first`]): with both waiting it gets two thirds, and finer texture levels the rest.
+const WORLD_FIRST: [u64; 4] = [10, 1, 2, 2];
+/// The class of everything the title streams that is not a finer texture level.
+const WORLD: usize = 1;
 /// The console's default staging buffer.
 const STAGING: u64 = 32 << 20;
 /// Maximum smaller requests that may bypass a blocked minimum-virtual-time
@@ -474,6 +481,8 @@ struct Lanes {
     ahead: u8,
     /// So many waiting reads call the helpers ([`helpers`]); `None`: there are none.
     help_from: Option<usize>,
+    /// What a byte of each class costs.
+    cost: [u64; 4],
 }
 
 /// A queue's requests in the scheduler.
@@ -573,12 +582,39 @@ fn helpers(base: usize, workers: usize, ecores: usize) -> usize {
     if ecores >= 4 { 0 } else { base.saturating_sub(workers).min(2) }
 }
 
-/// `LARP_READ_HELPERS=<n>`, 4 at the most: so many helpers whatever [`helpers`] says, called sooner, and level with the title's threads while
+/// `LARP_READ_HELPERS=<n>`, 16 at the most: so many helpers whatever [`helpers`] says, called sooner, and level with the title's threads while
 /// they read; three workers beside them where [`streaming_workers`] has two for nine to twelve threads; and the first two workers a step above
 /// the title's threads for a read that is late ([`late`]). Unset or 0: as before. The balance is SHADDER v12.0's (`streaming_workers`,
 /// `burst_workers_for`, `ReadBoost`), GPL-3.0-or-later.
-fn asked_helpers(value: Option<&str>) -> usize {
-    value.and_then(|n| n.trim().parse::<usize>().ok()).map_or(0, |n| n.min(4))
+///
+/// `auto`: so many that twelve reads are asked of the disk at once, two where it has moving parts (`moves`). They wait for the disk, not for the
+/// processor: no more of them unpack at once than did before ([`gate`]).
+fn asked_helpers(value: Option<&str>, workers: usize, moves: impl FnOnce() -> bool) -> usize {
+    const AT_ONCE: usize = 12;
+    match value.map(str::trim) {
+        Some(auto) if auto.eq_ignore_ascii_case("auto") => if moves() { 2 } else { AT_ONCE.saturating_sub(workers).max(1) },
+        value => value.and_then(|n| n.parse::<usize>().ok()).map_or(0, |n| n.min(16)),
+    }
+}
+
+/// So many threads may unpack at once beside the workers: as many as there were helpers before there were more.
+const UNPACK_TOO: usize = 2;
+/// Nothing: as many unpack as read.
+static GATE: OnceLock<gate::Gate> = OnceLock::new();
+
+/// Whether the game is on a disk with moving parts, as far as that says so.
+fn game_seeks() -> bool {
+    let exe = crate::runtime::main_image().and_then(crate::runtime::image_path);
+    exe.and_then(|exe| std::fs::File::open(exe).ok()).is_some_and(|file| larp_gpu::file_seeks(&file) == Some(true))
+}
+
+/// `LARP_WORLD_READS=1`: the world goes first. The title reads its finer texture levels through real-time queues and everything else it streams, the
+/// models of the road, of buildings and of cars with all their parts, and what one stands on, through normal ones, which cost a hundred times as much
+/// here ([`COST`]). The console's drive is never full, so there it does not matter; a PC's is, on a drive through the city, and the world waits while
+/// textures get finer.
+pub(crate) fn world_first() -> bool {
+    static FIRST: OnceLock<bool> = OnceLock::new();
+    *FIRST.get_or_init(|| std::env::var("LARP_WORLD_READS").is_ok_and(|v| ["1", "on", "true", "yes"].iter().any(|w| v.trim().eq_ignore_ascii_case(w))))
 }
 
 /// Whether [`asked_helpers`] asked for any.
@@ -595,10 +631,35 @@ fn late(class: usize, waited: std::time::Duration) -> bool {
 
 /// How long the oldest read of the two urgent classes has waited for a worker.
 pub fn waits() -> std::time::Duration {
+    waiting(|class| class + 1 >= REALTIME)
+}
+
+/// The same of what the world is made of. (Only where that goes first: else it is known to wait, and nothing is to be made of it.)
+pub fn world_waits() -> std::time::Duration {
+    if world_first() { waiting(|class| class == WORLD) } else { std::time::Duration::ZERO }
+}
+
+fn waiting(of: impl Fn(usize) -> bool) -> std::time::Duration {
     let Some(scheduler) = scheduler() else { return std::time::Duration::ZERO };
     let lanes = scheduler.lock();
-    let urgent = lanes.lanes.values().filter(|lane| lane.class + 1 >= REALTIME);
-    urgent.filter_map(|lane| lane.reads.front()).map(|(_, request, ..)| request.since.elapsed()).max().unwrap_or_default()
+    let those = lanes.lanes.values().filter(|lane| of(lane.class));
+    those.filter_map(|lane| lane.reads.front()).map(|(_, request, ..)| request.since.elapsed()).max().unwrap_or_default()
+}
+
+/// The longest a read of the world has waited for a worker since the last line, and one of a finer texture level, in milliseconds.
+static WAITED: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
+
+/// How it went since the last line, for the log.
+pub fn line() -> Option<String> {
+    let [world, textures] = WAITED.each_ref().map(|ms| ms.swap(0, Ordering::Relaxed));
+    let store = store::left_alone();
+    let [runs, together] = runs::counts();
+    (world + textures + runs != 0 || !store.is_empty()).then(|| {
+        format!(
+            "dstorage: a read of the world waited {world} ms at the most, one of a finer texture {textures} ms; {together} of the reads were {runs} for the \
+             disk; textures as they were kept{store}"
+        )
+    })
 }
 
 /// The scheduler, with its workers started on first use; `None` if not
@@ -623,6 +684,7 @@ fn scheduler() -> Option<&'static Scheduler> {
                     in_order: larp_gpu::fast_textures(),
                     ahead: 0,
                     help_from: None,
+                    cost: if world_first() { WORLD_FIRST } else { COST },
                 }),
                 work: Condvar::new(),
                 more: Condvar::new(),
@@ -638,8 +700,12 @@ fn scheduler() -> Option<&'static Scheduler> {
             .or_else(|_| std::env::var("DARNER_DSTORAGE_WORKERS"))
             .ok()
             .and_then(|n| n.trim().parse::<usize>().ok());
-        let wanted = asked_helpers(std::env::var("LARP_READ_HELPERS").ok().as_deref());
+        let helped = asked.map_or_else(|| workers_beside_helpers(base, parallelism, ecores), |n| n.clamp(1, 64));
+        let wanted = asked_helpers(std::env::var("LARP_READ_HELPERS").ok().as_deref(), helped, game_seeks);
         let own = if wanted == 0 { streaming_workers } else { workers_beside_helpers };
+        if wanted > UNPACK_TOO {
+            _ = GATE.set(gate::Gate::new(helped + UNPACK_TOO));
+        }
         let workers = asked.map_or_else(|| own(base, parallelism, ecores), |n| n.clamp(1, 64));
         QUICK.store(wanted != 0, Ordering::Relaxed);
         let start = |name: String, reader: usize, helper: bool| std::thread::Builder::new().name(name).spawn(move || work(scheduler, reader, helper)).is_ok();
@@ -654,7 +720,7 @@ fn scheduler() -> Option<&'static Scheduler> {
         if more != 0 {
             scheduler.lock().help_from = Some(if wanted == 0 { (started * 2).max(4) } else { started + 1 });
         }
-        tracing::info!(workers = started, helpers = more, in_order = larp_gpu::fast_textures(), "dstorage: workers");
+        tracing::info!(workers = started, helpers = more, in_order = larp_gpu::fast_textures(), world_first = world_first(), "dstorage: workers");
         #[cfg(feature = "diagnostics")]
         larp_gpu::on_report(stats::report);
     });
@@ -666,12 +732,10 @@ impl Scheduler {
         self.lanes.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Wakes who can start a read; `help`: [`Lanes::wants_help`].
-    fn wake(&self, help: bool) {
+    /// Wakes who can start a read; `help`: [`Lanes::help`].
+    fn wake(&self, help: usize) {
         self.work.notify_all();
-        if help {
-            self.more.notify_all();
-        }
+        (0..help).for_each(|_| self.more.notify_one());
     }
 }
 
@@ -733,6 +797,7 @@ fn with_the_title<R>(f: impl FnOnce() -> R) -> R {
 fn work(scheduler: &'static Scheduler, reader: usize, helper: bool) {
     use windows_sys::Win32::System::Threading::{THREAD_PRIORITY_ABOVE_NORMAL, THREAD_PRIORITY_BELOW_NORMAL, THREAD_PRIORITY_NORMAL};
     let quick = QUICK.load(Ordering::Relaxed);
+    let small = world_first() && std::thread::available_parallelism().is_ok_and(|n| n.get() <= 12);
     // (A helper is out of the frame's way while it reads and unpacks, and at the others' priority where it holds a lock they need.)
     let priority = |p| {
         if helper && !quick {
@@ -753,58 +818,77 @@ fn work(scheduler: &'static Scheduler, reader: usize, helper: bool) {
     }
     let mut lanes = scheduler.lock();
     loop {
-        let Some(mut job) = (!helper || lanes.wants_help()).then(|| lanes.start()).flatten() else {
+        let jobs = if !helper || lanes.wants_help() { lanes.start_run(runs::most()) } else { Vec::new() };
+        if jobs.is_empty() {
             let ready = if helper { &scheduler.more } else { &scheduler.work };
             lanes = ready.wait(lanes).unwrap_or_else(|e| e.into_inner());
             continue;
-        };
+        }
         drop(lanes);
-        stats::started(job.queued);
-        priority(THREAD_PRIORITY_BELOW_NORMAL);
-        let lifted = quick && !helper && reader < 2 && late(job.class, job.request.since.elapsed());
-        if lifted {
-            set_priority(THREAD_PRIORITY_ABOVE_NORMAL);
-        }
-        let result = execute(&job.request, job.into.as_ref());
-        if lifted {
-            set_priority(THREAD_PRIORITY_NORMAL);
-        }
-        priority(THREAD_PRIORITY_NORMAL);
-        // Release source staging budget before synchronous mip landing so another
-        // queued read can enter staging without waiting on GPU upload scheduling.
-        if matches!(job.into, Some(Destination::Buffer(_))) && job.staging > 0 {
-            let mut lanes = scheduler.lock();
-            lanes.release_staging(&mut job);
-            if std::mem::take(&mut lanes.starved) {
-                scheduler.wake(lanes.wants_help());
+        let mut together = (jobs.len() > 1).then(|| jobs.iter().map(|job| runs::Piece::of(&job.request)).collect::<Vec<_>>());
+        for mut job in jobs {
+            stats::started(job.queued);
+            if job.class == WORLD || job.class == REALTIME {
+                WAITED[usize::from(job.class == REALTIME)].fetch_max(job.request.since.elapsed().as_millis() as u64, Ordering::Relaxed);
             }
+            priority(THREAD_PRIORITY_BELOW_NORMAL);
+            // (On six cores or fewer, with the world first, all three workers.)
+            let lifted = quick && !helper && reader < if small { 3 } else { 2 } && late(job.class, job.request.since.elapsed());
+            if lifted {
+                set_priority(THREAD_PRIORITY_ABOVE_NORMAL);
+            }
+            if let Some(pieces) = together.take() {
+                stats::timed(Phase::Read, || runs::read(&pieces));
+            }
+            let result = execute(&job.request, job.into.as_ref());
+            if lifted {
+                set_priority(THREAD_PRIORITY_NORMAL);
+            }
+            priority(THREAD_PRIORITY_NORMAL);
+            // Release source staging budget before synchronous mip landing so another
+            // queued read can enter staging without waiting on GPU upload scheduling.
+            if matches!(job.into, Some(Destination::Buffer(_))) && job.staging > 0 {
+                let mut lanes = scheduler.lock();
+                lanes.release_staging(&mut job);
+                if std::mem::take(&mut lanes.starved) {
+                    scheduler.wake(lanes.help());
+                }
+            }
+            // A read into a mip handle's transient buffer: its bytes are in
+            // (or failed), and the buffer it completes is detiled and its copy
+            // queued here, before the status entry after it is written
+            // (`Lanes::finish`): a view the title writes after the status never
+            // names a level whose copy is not queued. Its hold on the buffer's
+            // memory goes with it.
+            if let Some(into) = job.into.take() {
+                larp_gpu::mips::landed(into, result.is_ok());
+            }
+            stats::finished(&job.request, *result.as_ref().unwrap_or(&Served::Failed));
+            // Release the file handle before taking the scheduler lock and before
+            // `Lanes::finish` publishes status completion (larp #5461).
+            job.request.release_file();
+            let mut lanes = scheduler.lock();
+            lanes.finish(&job, result.map(drop));
+            if std::mem::take(&mut lanes.starved) {
+                scheduler.wake(lanes.help());
+            }
+            scheduler.finished.notify_all();
         }
-        // A read into a mip handle's transient buffer: its bytes are in
-        // (or failed), and the buffer it completes is detiled and its copy
-        // queued here, before the status entry after it is written
-        // (`Lanes::finish`): a view the title writes after the status never
-        // names a level whose copy is not queued. Its hold on the buffer's
-        // memory goes with it.
-        if let Some(into) = job.into.take() {
-            larp_gpu::mips::landed(into, result.is_ok());
-        }
-        stats::finished(&job.request, *result.as_ref().unwrap_or(&Served::Failed));
-        // Release the file handle before taking the scheduler lock and before
-        // `Lanes::finish` publishes status completion (larp #5461).
-        job.request.release_file();
+        runs::forget();
         lanes = scheduler.lock();
-        lanes.finish(&job, result.map(drop));
-        if std::mem::take(&mut lanes.starved) {
-            scheduler.wake(lanes.wants_help());
-        }
-        scheduler.finished.notify_all();
     }
 }
 
 impl Lanes {
     /// Whether so many reads wait that the helpers are to start some as well.
     fn wants_help(&self) -> bool {
-        self.help_from.is_some_and(|from| self.lanes.values().map(|l| l.reads.len()).sum::<usize>() >= from)
+        self.help() != 0
+    }
+
+    /// How many helpers there is something to do for. (There are never more than 16.)
+    fn help(&self) -> usize {
+        let waiting = || self.lanes.values().map(|l| l.reads.len()).sum::<usize>();
+        self.help_from.map_or(0, |from| (waiting() + 1).saturating_sub(from).min(16))
     }
 
     /// The real-time queue but `oldest` whose next read the title waits for since longest: only the front of a queue can go, and only a status
@@ -904,6 +988,29 @@ impl Lanes {
             }
             bypass_id
         };
+        self.take(id)
+    }
+
+    /// The next read, and those behind it in its queue that lie behind it in the file too, up to `most` bytes from the first one's beginning to the
+    /// last one's end ([`runs`]). Each counts as it would alone.
+    fn start_run(&mut self, most: u64) -> Vec<Job> {
+        let mut jobs = Vec::from_iter(self.start());
+        while most != 0
+            && let (Some(first), Some(last)) = (jobs.first(), jobs.last())
+            && let Some((_, next, ..)) = self.lanes.get(&last.lane).and_then(|lane| lane.reads.front())
+            && self.blocked.is_none()
+            && self.staged.saturating_add(staging_bytes(next)) <= self.staging
+            && runs::follows(&last.request, next)
+            && runs::span(&first.request, next) <= most
+            && let Some(job) = self.take(last.lane)
+        {
+            jobs.push(job);
+        }
+        jobs
+    }
+
+    /// Starts the first read of a queue.
+    fn take(&mut self, id: u64) -> Option<Job> {
         let lane = self.lanes.get_mut(&id)?;
         let class = lane.class;
         let (seq, request, queued, into) = lane.reads.pop_front()?;
@@ -912,7 +1019,7 @@ impl Lanes {
         self.staged += staging;
         let size = u64::from(request.destination_size.max(request.source_size)).max(1);
         self.now = self.clock[class];
-        self.clock[class] += size * COST[class];
+        self.clock[class] += size * self.cost[class];
         self.lane_now[class] = lane.clock;
         lane.clock += size;
         Some(Job {
@@ -1330,7 +1437,7 @@ fn queue(this: QueueRef, command: Command) {
         // ever make room. They go now.
         if !lane.unsubmitted.is_empty() {
             lanes.submit(id);
-            scheduler.wake(lanes.wants_help());
+            scheduler.wake(lanes.help());
             continue;
         }
         lanes = scheduler
@@ -1357,7 +1464,7 @@ extern "system" fn submit(this: QueueRef) {
     let pending = lanes.lanes.get(&id).map_or(0, |l| l.unsubmitted.len());
     tracing::trace!(commands = pending, "dstorage: submit");
     lanes.submit(id);
-    let help = lanes.wants_help();
+    let help = lanes.help();
     // Workers recheck the lane predicate under this lock. Release it first
     // so a woken worker can start a read without contending with Submit.
     drop(lanes);
@@ -1494,6 +1601,8 @@ fn execute(request: &Request, into: Option<&Destination>) -> Result<Served, HRES
         return Ok(Served::Stored);
     }
     let source = unpacked_source(request, bc)?;
+    // (Before any lock that the last stage takes: [`gate`].)
+    let _through = GATE.get().map(gate::Gate::enter);
     let mut kept = None;
     stats::timed(Phase::Write, || {
         into_destination(request, into, size, |out| {
@@ -1746,23 +1855,33 @@ fn read_from(request: &Request, out: &mut [u8]) -> Result<(), HRESULT> {
         out.copy_from_slice(unsafe { std::slice::from_raw_parts(request.source.cast(), out.len()) });
         return Ok(());
     }
+    if runs::fill(request, out) {
+        return Ok(());
+    }
     // SAFETY: a file object we created; the title keeps it open.
     let entry = &unsafe { &*request.source.cast::<Instance<File>>() }.state;
-    let mut owned = entry.reader();
-    if let Some(reader) = owned.take_if(|r| r.direct) {
-        if direct::read(&reader.file, out, request.offset) {
-            entry.readers.lock().unwrap_or_else(|e| e.into_inner()).push(reader);
-            return Ok(());
+    entry.read(out, request.offset).map_err(|(done, hr)| fail_with_read(request, hr, "reading the source", Some(done)))
+}
+
+impl File {
+    /// Fills `out` from the file's byte `offset` on. An error comes with how many bytes there are.
+    fn read(&self, out: &mut [u8], offset: u64) -> Result<(), (usize, HRESULT)> {
+        let mut owned = self.reader();
+        if let Some(reader) = owned.take_if(|r| r.direct) {
+            if direct::read(&reader.file, out, offset) {
+                self.readers.lock().unwrap_or_else(|e| e.into_inner()).push(reader);
+                return Ok(());
+            }
+            // This handle goes, and the file is read through the cache from now on.
+            self.no_direct.store(true, Ordering::Relaxed);
         }
-        // This handle goes, and the file is read through the cache from now on.
-        entry.no_direct.store(true, Ordering::Relaxed);
+        let file = owned.as_ref().map_or(&self.file, |r| &r.file);
+        let result = read_exact_at(file, out, offset);
+        if let Some(reader) = owned {
+            self.readers.lock().unwrap_or_else(|e| e.into_inner()).push(reader);
+        }
+        result
     }
-    let file = owned.as_ref().map_or(&entry.file, |r| &r.file);
-    let result = read_exact_at(file, out, request.offset);
-    if let Some(reader) = owned {
-        entry.readers.lock().unwrap_or_else(|e| e.into_inner()).push(reader);
-    }
-    result.map_err(|(done, hr)| fail_with_read(request, hr, "reading the source", Some(done)))
 }
 
 /// The range has already been checked against the file length. Report the
@@ -1913,6 +2032,7 @@ mod queue_tests {
         assert!(!lanes.wants_help());
         push_read(&mut lanes, 2, 64);
         assert!(lanes.wants_help());
+        assert_eq!((lanes.help(), Lanes { help_from: Some(1), ..test_lanes(1) }.help()), (1, 0));
         lanes.start().unwrap();
         assert!(!lanes.wants_help(), "what runs waits no more");
         assert!(!Lanes { help_from: None, ..lanes }.wants_help());
@@ -1920,7 +2040,8 @@ mod queue_tests {
 
     #[test]
     fn asked_for_helpers_come_with_a_third_worker_on_six_cores() {
-        assert_eq!([None, Some(""), Some("0"), Some(" 2 "), Some("9"), Some("x")].map(asked_helpers), [0, 0, 0, 2, 4, 0]);
+        assert_eq!([None, Some(""), Some("0"), Some(" 2 "), Some("9"), Some("x")].map(|asked| asked_helpers(asked, 3, || false)), [0, 0, 0, 2, 9, 0]);
+        assert_eq!([(3, false), (6, false), (12, false), (3, true)].map(|(workers, moves)| asked_helpers(Some("Auto"), workers, || moves)), [9, 6, 1, 2]);
         // (base, threads, slower cores of their own)
         assert_eq!([(4, 12, 0), (12, 12, 0), (2, 12, 0), (4, 8, 0), (12, 16, 0), (12, 12, 6)].map(|(b, p, e)| workers_beside_helpers(b, p, e)), [3, 3, 2, 2, 12, 6]);
         let ms = std::time::Duration::from_millis;
@@ -1968,7 +2089,112 @@ mod queue_tests {
             in_order: false,
             ahead: 0,
             help_from: None,
+            cost: COST,
         }
+    }
+
+    /// Requests for neighbouring pieces run together, up to so many bytes and as far as staging goes; each ends as it would alone, and so does its queue.
+    #[test]
+    fn neighbours_in_a_file_run_together() {
+        let path = std::env::temp_dir().join(format!("larp-dstorage-runs-{}.bin", std::process::id()));
+        let bytes: Vec<u8> = (0..60_000u32).map(|i| i.wrapping_mul(2_654_435_761).to_be_bytes()[0]).collect();
+        std::fs::write(&path, &bytes).unwrap();
+        let open = || Instance::create(Object::new("dstorage file", &FILE_VTABLE), File::new(std::fs::File::open(&path).unwrap(), None)).cast::<Instance<File>>();
+        let (one, other) = (open(), open());
+        let mut out = vec![0xA5u8; 60_000];
+        let to = out.as_mut_ptr();
+        let request = |file: *mut Instance<File>, at: u32, size: u32, options: u64| Request {
+            source: file.cast_const().cast(),
+            offset: at.into(),
+            // SAFETY: within `out`.
+            destination: unsafe { to.add(at as usize) }.cast(),
+            ..test_req(size, options)
+        };
+        let fill = |lanes: &mut Lanes| {
+            lanes.lanes.insert(1, Lane::new(2, 128));
+            for (file, at, size, options) in [
+                (one, 0, 9000, 0), (one, 9008, 9000, 0), (one, 18_016, 9000, 0), (one, 40_000, 1000, 0), (one, 30_000, 1000, 0),
+                (other, 31_000, 1000, 0), (other, 32_000, 1000, BCPACK), (other, 33_000, 1000, 0),
+            ] {
+                let read = Command::Read(QueuedRequest::new(request(file, at, size, options)), Some(Destination::Title));
+                lanes.lanes.get_mut(&1).unwrap().unsubmitted.push(read);
+            }
+            lanes.submit(1);
+        };
+        let run = |lanes: &mut Lanes, most: u64| {
+            let jobs = lanes.start_run(most);
+            jobs.iter().for_each(|job| lanes.finish(job, Ok(())));
+            jobs.iter().map(|job| job.request.offset).collect::<Vec<_>>()
+        };
+        let mut lanes = test_lanes(1 << 20);
+        fill(&mut lanes);
+        let all: Vec<_> = (0..7).map(|_| run(&mut lanes, 1 << 20)).collect();
+        assert_eq!(all, [vec![0, 9008, 18_016], vec![40_000], vec![30_000], vec![31_000], vec![32_000], vec![33_000], vec![]]);
+        let mut single = test_lanes(1 << 20);
+        fill(&mut single);
+        assert!((0..8).all(|_| run(&mut single, 0).len() == 1));
+        assert_eq!((single.clock, single.lanes[&1].clock), (lanes.clock, lanes.lanes[&1].clock));
+        fill(&mut lanes);
+        assert_eq!([run(&mut lanes, 18_008), run(&mut lanes, 18_007)], [vec![0, 9008], vec![18_016]]);
+        while !run(&mut lanes, 0).is_empty() {}
+        // What they read is what each would have read, and nothing is left of it afterwards.
+        fill(&mut lanes);
+        let jobs = lanes.start_run(1 << 20);
+        runs::read(&jobs.iter().map(|job| runs::Piece::of(&job.request)).collect::<Vec<_>>());
+        let mut there = vec![0; 9000];
+        assert!(runs::fill(&jobs[1].request, &mut there) && there == bytes[9008..18_008]);
+        for job in &jobs {
+            assert!(matches!(execute(&job.request, job.into.as_ref()), Ok(Served::Plain)));
+            lanes.finish(job, Ok(()));
+        }
+        assert!([(0, 9000), (9008, 9000), (18_016, 9000)].iter().all(|&(at, n)| out[at..at + n] == bytes[at..at + n]));
+        assert!(out[9000..9008] == [0xA5; 8] && out[27_016..] == [0xA5; 60_000 - 27_016]);
+        assert!(!runs::fill(&request(other, 0, 10, 0), &mut [0; 10]) && !runs::fill(&request(one, 27_010, 10, 0), &mut [0; 10]));
+        runs::forget();
+        assert!(!runs::fill(&jobs[1].request, &mut there));
+        // Over the end of the file nothing is read together: each says so itself.
+        let beyond = [request(one, 59_000, 900, 0), request(one, 59_900, 200, 0)];
+        runs::read(&beyond.each_ref().map(runs::Piece::of));
+        assert!(!runs::fill(&beyond[0], &mut [0; 900]) && read_file_bytes(&beyond[0]).unwrap() == bytes[59_000..59_900]);
+        assert_eq!(read_file_bytes(&beyond[1]), Err(END_OF_FILE));
+        // No more than there is staging for. (Only what is packed needs any.)
+        drop(lanes);
+        let mut lanes = test_lanes(20_000);
+        lanes.lanes.insert(1, Lane::new(2, 128));
+        for at in [0, 9000, 18_000] {
+            lanes.lanes.get_mut(&1).unwrap().unsubmitted.push(Command::Read(QueuedRequest::new(request(one, at, 9000, ZLIB)), None));
+        }
+        lanes.submit(1);
+        assert_eq!([lanes.start_run(1 << 20).len(), lanes.start_run(1 << 20).len()], [2, 0]);
+        drop((jobs, lanes));
+        [one, other].into_iter().for_each(|file| _ = release::<File>(file.cast()));
+        std::fs::remove_file(path).unwrap();
+    }
+
+    /// The world's reads get two thirds of what the workers do as long as both wait, where the console's weights leave them a hundredth.
+    #[test]
+    fn the_world_goes_before_finer_textures() {
+        let share = |cost: [u64; 4], alone: usize| {
+            let mut lanes = Lanes { cost, ..test_lanes(1 << 20) };
+            lanes.lanes.insert(1, Lane::new(0, 1000));
+            lanes.lanes.insert(2, Lane::new(2, 1000));
+            assert_eq!((lanes.lanes[&1].class, lanes.lanes[&2].class), (WORLD, REALTIME));
+            let start = |lanes: &mut Lanes| {
+                let job = lanes.start().unwrap();
+                lanes.finish(&job, Ok(()));
+                job.class
+            };
+            // (What the world read while it was alone is not held against it.)
+            for _ in 0..alone {
+                push_read(&mut lanes, 1, 64);
+                start(&mut lanes);
+            }
+            (0..400).for_each(|_| push_read(&mut lanes, 1, 64));
+            (0..400).for_each(|_| push_read(&mut lanes, 2, 64));
+            (0..300).filter(|_| start(&mut lanes) == WORLD).count()
+        };
+        assert!((198..=202).contains(&share(WORLD_FIRST, 0)) && (198..=202).contains(&share(WORLD_FIRST, 500)));
+        assert!(share(COST, 0) <= 4);
     }
 
     /// A status behind what was submitted to `id`, of an array of its own.

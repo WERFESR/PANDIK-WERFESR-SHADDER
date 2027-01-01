@@ -88,6 +88,11 @@ fn letter(path: &std::path::Path) -> Option<char> {
     }
 }
 
+/// Whether a folder is on a disk with moving parts, as far as that says so.
+pub(super) fn moves(folder: &std::path::Path) -> bool {
+    letter(folder).and_then(seeks) == Some(true)
+}
+
 /// Whether a file may be read so, by the disk it is on. (Each drive is asked once: the game's files and what is kept unpacked may lie on two.)
 fn fits(file: HANDLE) -> bool {
     static KNOWN: Mutex<BTreeMap<char, Option<bool>>> = Mutex::new(BTreeMap::new());

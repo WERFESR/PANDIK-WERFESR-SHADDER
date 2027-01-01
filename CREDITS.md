@@ -19,6 +19,9 @@ PANDİK is distributed under the **GNU General Public License v3.0 or later** (`
 - **Clancy 2.2.0 (GPL-3.0-or-later):** the bounds for camera cuts in frame generation (`crates/larp-gpu/src/dlssfg.rs`, `render/generate.rs` in the native version)
 - **VIctory Suspect 3.0.1 (GPL-3.0-or-later):** the passes that give a frame generator the motion of shadows (`render/shadowmotion.rs` and `shaders/shadow_motion.hlsl` in the native version; first in LarpCity, by way of Amelo32's larp)
 - **larp-more-better v0.8.1 (GPL-3.0-or-later):** the distance objects appear at held every frame (`crates/larp-hle/src/settings.rs`)
+- **LarpSandwich Native (MochaMishu, GPL-3.0-or-later), read in Tequila 1.0.0:** houses, props and trees that finish loading in view come in softly (`crates/larp-loader/src/arrival.rs`, `arrival/trees.rs`)
+- **ViceHook 0.19.0 (Ethan Aldrich, MIT):** `ViceHook.dll` and `ViceLuau.asi`, unchanged, in the package's `bin/kahraman/`; with MinHook (BSD-2-Clause), Luau (MIT) and names of the GTA VI NativeDB (CC BY 4.0). Notices in `bin/kahraman/lisanslar/`
+- **vicerpf 0.18.0 and vicerpf-modloader 0.2.10 (Ethan Aldrich, MIT):** `kahraman-arac.exe` and `vicerpf_mods.dll` in `bin/kahraman/`, built from their sources with the two patches in `kahraman/arac/`
 - Built upon the open-source GPL-3.0 GTA VI PC compatibility runtime ecosystem.
 
 ## PANDİK

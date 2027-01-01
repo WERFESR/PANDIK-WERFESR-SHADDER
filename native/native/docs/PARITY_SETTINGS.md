@@ -532,6 +532,7 @@ Unless marked otherwise these are process-start or first-use inputs, not live en
 | `LARP_MODS_NAMES` | — | — | P/mods/compat.rs | ours only — `0`: a mod that asks for `larp-image-<build>.dll` finds nothing, and the program's headers keep their true size, by which many mods take it for another game |
 | `LARP_MODS_HOME` | — | — | P/mods.rs | ours only — the working folder while the game runs with mods |
 | `LARP_MODS_CHECK` | — | — | P/mods/check.rs | ours only — loads the mods, says what they changed, does not play |
+| `LARP_ALIGNED_MOVES` | — | — | C/larp-loader/src/aligned_moves.rs | ours only — `0`: a native that a mod gives a buffer off the 16 bytes fails; in the PANDİK port too |
 | `LARP_NEXTGEN_CODEGEN` | docs/notes/whiskey-switches.tsv:44 | C/larp-shader/src/emit/bitcode/opt.rs:156 | C/larp-pack/src/lib.rs:182, C/larp-shader/src/emit/bitcode/opt.rs:156 | same — shared emitter at pack creation, no runtime toggle |
 | `LARP_NO_MODS` | docs/mods.md:43 | C/larp-modman/src/lib.rs:31 | P/mods.rs:234 | same — suppresses mod discovery |
 | `LARP_NO_TEARING` | L/process.rs:569 | G/host.rs:22260 | P/render/screen.rs:779 | same — suppresses tearing where available, off unless requested |
@@ -557,6 +558,9 @@ Unless marked otherwise these are process-start or first-use inputs, not live en
 | `LARP_PINGPONG_EXCHANGE` | docs/notes/whiskey-switches.tsv:49 | C/larp-shader/src/emit/lower.rs:23714 | C/larp-pack/src/lib.rs:182, C/larp-shader/src/emit/lower.rs:23714 | same — shared emitter at pack creation, no runtime toggle |
 | `LARP_PIPELINE_BANNER` | docs/RECOMMENDED_CONFIG.md:31 | G/pipeline/make.rs:3216 | P/panels/building.rs:93 | same — off and startup hide the note in play, `LARP_HIDE_PIPELINE_BANNER=1` too |
 | `LARP_PIPELINE_WAIT_MS` | CHANGELOG.md:294 | G/pipeline/make.rs:1460 | P/render/programs.rs:221 | own way — a draw waits, and none is left out: a state from the disk takes 1 to 4 ms ([PARITY_FIXES.md](PARITY_FIXES.md)) |
+| `LARP_PIPELINES_NEAR` | — | — | P/render/near.rs | ours only — MiB of pipelines that are read before a draw wants them (384), and large compute programs that are made then; `0`: none |
+| `LARP_READ_RUNS` | H/modules/dstorage/runs.rs | — | P/system/reads.rs | ours only — on: neighbouring pieces of a file are read together, up to 512 KB; `0`: each alone |
+| `LARP_STORE_PATIENCE` | H/modules/dstorage/pulse.rs | — | P/system/pulse.rs | ours only — milliseconds a read of a texture kept unpacked may take (25), `0`: as long as it likes |
 | `LARP_PIPELINE_WORKERS` | L/process.rs:366 | G/pipeline/make.rs:4491 | P/render/pipelines.rs:121 | same — low, medium, high, max or 1 to 32, for the start and for play |
 | `LARP_PIXEL_WAVE_SKIP` | docs/notes/whiskey-switches.tsv:50 | C/larp-shader/src/emit/bitcode/opt/guarded.rs:86 | C/larp-pack/src/lib.rs:182, C/larp-shader/src/emit/bitcode/opt/guarded.rs:86 | same — shared emitter at pack creation, no runtime toggle |
 | `LARP_PIX_MARKERS` | docs/notes/whiskey-switches.tsv:51 | docs/notes/whiskey-switches.tsv:51 | — | does not apply natively — no active classic reader found |

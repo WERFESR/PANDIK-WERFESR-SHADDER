@@ -29,10 +29,12 @@ mod pattern;
 mod console_insn;
 pub mod console_patch;
 mod crash;
+mod aligned_moves;
 mod parachute_guard;
 mod crash_exit;
 pub mod title_guards;
 pub mod texture_keep;
+pub mod arrival;
 pub mod near_detail;
 pub mod light_probes;
 pub mod world_loader;
@@ -57,6 +59,7 @@ pub use crash::{
     locate, log_crash, log_crashes_to, note_title_output, report_crashes, report_unhandled,
     report_unhandled_crashes,
 };
+pub use aligned_moves::enable_aligned_moves;
 pub use parachute_guard::enable_parachute_guard;
 pub use crash_exit::{TitleFilter, end_unhandled};
 pub use after::call_after;

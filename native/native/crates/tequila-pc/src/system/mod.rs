@@ -21,6 +21,7 @@ mod opens;
 pub(crate) mod pieces;
 pub mod program;
 mod quiet;
+mod pulse;
 mod reads;
 mod saves;
 pub(crate) mod pool_size;
@@ -56,6 +57,8 @@ pub use movies::libraries;
 pub(crate) use larp_core::patience::Patience;
 pub(crate) use saves::{roomy, settle as saves_settle};
 pub(crate) use skip::skip_films;
+pub(crate) use stay::hold;
+pub(crate) use reads::world_first;
 pub(crate) use threads::hold_render_threads;
 pub use window::Messages;
 
@@ -182,7 +185,7 @@ pub unsafe fn install(hash: &str, base: usize, game: Game) -> Result<(), String>
         store.inspect_err(|why| tracing::warn!("files: textures are unpacked each time, for {} cannot be used: {why}", folder.display())).ok()
     });
     reads::install(reading_threads(), store)?;
-    reads::help(std::env::var("LARP_READ_HELPERS").ok().as_deref())?;
+    reads::help(std::env::var("LARP_READ_HELPERS").ok().as_deref(), &game.folder)?;
     let _ = SAYS.set(game.says);
     window::tell(game.messages);
     ending::stops(game.stop);
@@ -216,6 +219,11 @@ fn reading_threads() -> usize {
 /// How long the read that waits longest for its turn has waited, of those somebody will see.
 pub(crate) fn read_waits() -> std::time::Duration {
     reads::waits()
+}
+
+/// The same of what the world is made of. (Only where that goes first: else it is known to wait, and nothing is to be made of it.)
+pub(crate) fn world_waits() -> std::time::Duration {
+    if reads::world_first() { reads::world_waits() } else { std::time::Duration::ZERO }
 }
 
 /// A frame is over: the pool of what is streamed gets as large as it is to be now.

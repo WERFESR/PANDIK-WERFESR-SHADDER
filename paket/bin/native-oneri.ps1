@@ -148,6 +148,8 @@ function Get-NtPlan($F, [string]$Want) {
         textureKeep = '1'; finerTextures = (& $on ($F.Vram -ge 9.5)); driveTextures = (& $on $ssd); worldLoader = (& $on ($F.Threads -le 12)); aniso16 = (& $on (-not $low))
         cpuProfile = 'auto'; abovePriority = (& $on ($F.Threads -le 12))
     }
+    # Yer varsa gidilen yol önceden netleşir ve sahne geç gelmez. (Az yerde oyuncunun kendi seçimi durur.)
+    if (Test-NativeRoomy $F.Vram $F.Ram) { foreach ($k in 'texturesAround', 'worldLoader', 'softArrival', 'smoothLoading') { $opt[$k] = '1' } }
     if ($F.Rtx30 -and $F.Int8) { $opt['useMfgUnlocker'] = '0' }
     # Açılmış dokuların diskteki yeri: motor kendiliğinden yalnız 40 GB'tan fazla boş yer varken tutar. Daha azında sınırlı bir pay; oyuncunun yazdığı durur.
     $share = 0

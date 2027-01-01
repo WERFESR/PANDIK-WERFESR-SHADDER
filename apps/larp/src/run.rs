@@ -260,6 +260,13 @@ pub fn run(
     // The settings file before the hooks that read it.
     larp_hle::settings::load(larp_hle::runtime::title().settings_file());
     larp_loader::report_crashes();
+    // A mod that wants a vector's answer in a place that does not lie on 16 bytes.
+    if std::env::var("LARP_ALIGNED_MOVES").is_ok_and(|v| v.trim() == "0") {
+        tracing::info!("a mod's place for a vector: refused if it does not lie on 16 bytes (LARP_ALIGNED_MOVES=0)");
+    } else {
+        let on = larp_loader::enable_aligned_moves(&hash, image.base());
+        tracing::info!("a mod's place for a vector: {}", if on { "any will do" } else { "on 16 bytes, not for this program" });
+    }
     if std::env::var_os("LARP_PARACHUTE_GUARD").is_some_and(|value| value == "1") {
         if larp_loader::enable_parachute_guard(&hash, image.base()) {
             tracing::info!("parachute mission guard enabled");
@@ -363,6 +370,8 @@ pub fn run(
     larp_loader::texture_keep::install(&hash, image.base());
     larp_loader::world_loader::install(&hash, image.base());
     larp_loader::near_detail::install(&hash, image.base());
+    // What finishes loading in view comes in softly, not from one picture to the next (LARP_FADE_IN, LARP_TREE_CHANGE).
+    larp_loader::arrival::install(&hash, image.base());
     // The light from everywhere measured as closely for a picture an upscaler makes large as for one drawn whole (LARP_LIGHT_PROBES).
     larp_loader::light_probes::install(&hash, image.base());
     // More places where the title ends the game, or writes past a list of its own, from Suspect 2.4.0 (launcher
@@ -385,7 +394,7 @@ pub fn run(
     larp_loader::console_patch::start_report();
     larp_gpu::on_report_always(crate::model_check::frame);
     larp_gpu::on_report_always(|| {
-        for line in [larp_loader::texture_keep::line(), larp_loader::texture_keep::around_line(), larp_loader::world_loader::line()].into_iter().flatten() {
+        for line in [larp_loader::texture_keep::line(), larp_loader::texture_keep::around_line(), larp_loader::world_loader::line(), larp_hle::modules::dstorage::line()].into_iter().flatten() {
             tracing::info!("{line}");
         }
     });

@@ -1,0 +1,39 @@
+diff --git a/vicerpf_mods.cpp b/vicerpf_mods.cpp
+index 41b10ea..81315a7 100644
+--- a/vicerpf_mods.cpp
++++ b/vicerpf_mods.cpp
+@@ -757,7 +757,7 @@ LONG NTAPI hkRead(HANDLE h, HANDLE ev, void* apc, void* ctx, void* iosb, PVOID b
+     int count = g_nHandles.load();
+     for (int i = 0; i < count; i++) {
+         if (g_handles[i].load() != h) continue;
+-        if (g_reads.fetch_add(1) < 200000) logf(L"read %s 0x%llX +0x%lX", g_handleMod[i], readOffset(h, at), n);
++        if (g_reads.fetch_add(1) < 2000) logf(L"read %s 0x%llX +0x%lX", g_handleMod[i], readOffset(h, at), n);
+         break;
+     }
+     const PatchHandle* known = findPatchHandle(h);
+@@ -2030,8 +2030,8 @@ void install(uint8_t* base, bool bound = false) {
+     hookDevices(base);
+     hookStreams(base);
+     if (g_index.load()) CloseHandle(CreateThread(nullptr, 0, watchLoose, nullptr, 0, nullptr));
++    g_titleFirst = true;  // PANDIK: always, so that what the port's DirectStorage opens itself is sent there too
+     if (bound) {
+-        g_titleFirst = true;
+         return hookFiles();
+     }
+     uint8_t* entry = base + g_entryRva;
+@@ -2159,6 +2159,15 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void*) {
+     if (GetFileAttributesW(g_looseRoot.c_str()) & FILE_ATTRIBUTE_DIRECTORY && GetFileAttributesW(g_looseRoot.c_str()) != INVALID_FILE_ATTRIBUTES)
+         findLoose(false), findStream();
+     otherLoaders();
++    // PANDIK: the launcher says where the game is (LARP_GAME_DIR). The native version opens its files by their real paths
++    // and has no drive G:, so nothing has to be guessed or asked.
++    wchar_t folder[MAX_PATH * 4] = {};
++    const DWORD given = GetEnvironmentVariableW(L"LARP_GAME_DIR", folder, MAX_PATH * 4);
++    if (given && given < MAX_PATH * 4) {
++        g_gameDir = normParts(folder);
++        g_layerDir.store(new std::wstring(g_gameDir));
++        logf(L"game folder key (LARP_GAME_DIR): %s", g_gameDir.c_str());
++    }
+     // shortcut: a PC build is untested until there is one
+     uint8_t* game = mappedGame();
+     if (game && !g_done.exchange(true)) {

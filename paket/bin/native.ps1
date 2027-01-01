@@ -54,6 +54,31 @@ function Test-NativeOption([string]$Id, [string]$Value) {
     return $false
 }
 
+# Ekran kartında 10 GB, bilgisayarda 16 GB olan (9,8 ve 15,9 diye görünürler) bunlarla başlar: dünya ve dokular sürerken yetişsin.
+# Hepsi bellek ya da disk daralınca motorda kendiliğinden geri çekilir.
+$script:NtSmart = 'textureKeep', 'texturesAround', 'driveTextures', 'worldLoader'
+function Test-NativeRoomy([double]$CardGb, [double]$RamGb) { return ($CardGb -ge 9.5 -and $RamGb -ge 15) }
+
+# En büyük ekran kartının belleği ve RAM, GB (0: bilinmiyor).
+function Get-NativeMemory {
+    $card = 0.0; $ram = 0.0
+    foreach ($p in @(Get-ItemProperty -Path 'HKLM:\SYSTEM\ControlSet001\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}\[0-9]*' -Name 'HardwareInformation.qwMemorySize' -ErrorAction SilentlyContinue)) {
+        $q = $p.'HardwareInformation.qwMemorySize'
+        if ($q -is [byte[]]) { $q = [BitConverter]::ToUInt64(([byte[]]($q + (New-Object byte[] 8))), 0) }
+        $card = [math]::Max($card, [double]$q / 1GB)
+    }
+    try { $ram = [double](Get-CimInstance Win32_ComputerSystem -ErrorAction Stop).TotalPhysicalMemory / 1GB } catch { }
+    return @{ Card = $card; Ram = $ram }
+}
+
+# İlk açılışın ayar dosyası: 10 GB'tan küçük kartta konsol Series S olur, Series X'in belleği oraya sığmaz.
+function New-NativeOptions([string]$From, [string]$To, [double]$CardGb, [double]$RamGb = 0) {
+    $t = [IO.File]::ReadAllText($From, [Text.Encoding]::UTF8)
+    if ($CardGb -gt 0 -and $CardGb -lt 9.5) { $t = [regex]::Replace($t, '(?m)^console\s*=.*?(?=\r?$)', 'console = series-s') }
+    if (Test-NativeRoomy $CardGb $RamGb) { foreach ($k in $script:NtSmart) { $t = [regex]::Replace($t, "(?m)^$k\s*=.*?(?=\r?$)", "$k = 1") } }
+    [IO.File]::WriteAllText($To, $t, (New-Object Text.UTF8Encoding($false)))
+}
+
 # Dosyadaki değerler; olmayan ya da bozuk olan varsayılanıdır.
 function Read-NativeOptions([string]$Path) {
     $m = [ordered]@{}
@@ -170,6 +195,7 @@ function Get-NativeEnvironment($Opt, [string]$GameDir, $Cpu = $null, $Cards = $n
         if ($d.env.PSObject.Properties[$v]) { $rule = $d.env.PSObject.Properties[$v].Value } elseif ($d.env.PSObject.Properties['*']) { $rule = $d.env.PSObject.Properties['*'].Value }
         if ($rule) { foreach ($p in $rule.PSObject.Properties) { $e[$p.Name] = ([string]$p.Value).Replace('{0}', $v) } }
     }
+    if ([string]$Opt['textureRecord'] -eq '1') { $e['LARP_TEXTURE_RECORD'] = Join-Path $script:NtLogs 'doku-kayit.jsonl' }
     if ([string]$Opt['skipIntro'] -eq '1' -and (Read-NativeSetting 'skip_intro') -ne 'all') { $e['LARP_SKIP_INTRO'] = 'on' }
     # Motor çözünürlüğü settings.ini'den okumaz, açılışta bu değişkenle ister; yoksa oyun hep 3840x2160 açılır.
     if ((Read-NativeSetting 'resolution') -match '^\d{3,5}x\d{3,5}$') { $e['LARP_RESOLUTION'] = $Matches[0] }

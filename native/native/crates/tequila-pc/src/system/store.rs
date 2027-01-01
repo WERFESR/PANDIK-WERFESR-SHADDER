@@ -13,6 +13,8 @@
 //! A store that is small, or a PC with little memory, would then write all day long: from three fifths of the room on, what is large is kept only
 //! when it is unpacked a second time in a run. (That rule and the stretches are from Tequila's `crates/larp-hle/src/modules/dstorage/store.rs`,
 //! GPL-3.0-or-later. `LARP_DSTORAGE_TWO_HIT`: 0 never, 1 always.)
+//!
+//! The store may lie on another disk than the game, and that one may stand still. It is left alone then ([`Pulse`], `LARP_STORE_PATIENCE`).
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fs::OpenOptions;
@@ -29,6 +31,7 @@ use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORY
 use zlib_rs::crc32::crc32;
 
 use super::files::File;
+use super::pulse::{self, Pulse};
 use super::Patience;
 use super::saves::{has_room, stays};
 
@@ -231,6 +234,7 @@ struct Queue {
 pub(super) struct Store {
     /// The data once more, for reading.
     data: File,
+    pulse: Pulse,
     known: RwLock<HashMap<Key, Place>>,
     queue: Mutex<Queue>,
     more: Condvar,
@@ -251,6 +255,11 @@ pub(super) struct Store {
 
 fn lock<T>(what: &Mutex<T>) -> MutexGuard<'_, T> {
     what.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// How long a texture of the store is waited for. (Tests are not about how busy the PC is.)
+fn bound() -> Option<Duration> {
+    if cfg!(test) { Some(Duration::from_secs(20)) } else { pulse::patience(std::env::var("LARP_STORE_PATIENCE").ok().as_deref()) }
 }
 
 /// How both files begin.
@@ -353,6 +362,7 @@ impl Store {
         tracing::info!("files: {} textures of earlier runs, {} MiB of {} at the most, in {}", known.len(), has >> 20, most >> 20, folder.display());
         Ok(Store {
             data: File::open(&path, "")?,
+            pulse: Pulse::new(&folder.join("data.bin"), super::direct::on(), if super::direct::moves(folder) { None } else { bound() }),
             known: RwLock::new(known),
             queue: Mutex::default(),
             more: Condvar::new(),
@@ -381,7 +391,7 @@ impl Store {
         let there = &mut room[..all];
         let right = bytes <= out.len()
             && place.name as usize == name.len()
-            && self.data.read(place.at, there).is_ok()
+            && (super::shield::disk(|| self.pulse.read(place.at, there))? || self.data.read(place.at, there).is_ok())
             && there[..all - bytes] == place.head(key, name)
             && crc32(0, &there[all - bytes..]) == place.sum;
         if !right {
@@ -405,6 +415,10 @@ impl Store {
 
     /// Keeps these for the next time, if there is time to write them.
     pub(super) fn keep(&self, key: Key, name: &str, bytes: &[u8]) {
+        // (It is there, and was only not asked for: [`Pulse`].)
+        if self.pulse.is_on() && self.has(&key) {
+            return;
+        }
         if bytes.len() > Once::SMALL && self.choosy() && !self.once.again(&key) {
             return;
         }
@@ -521,7 +535,7 @@ impl Store {
 
     pub(super) fn line(&self) -> String {
         let known = self.known.read().unwrap_or_else(|e| e.into_inner()).len();
-        format!("{known} textures kept, {} new ones, {} MiB", self.new.load(Relaxed), self.has.load(Relaxed) >> 20)
+        format!("{known} textures kept, {} new ones, {} MiB{}", self.new.load(Relaxed), self.has.load(Relaxed) >> 20, self.pulse.line())
     }
 }
 

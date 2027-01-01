@@ -59,7 +59,10 @@ pub(crate) fn take() {
     }
     let work = || {
         match taken() {
-            Ok(path) => panels::notice(panels::say("Ekran görüntüsü alındı", "Screenshot"), path.file_name().unwrap_or_default().to_string_lossy()),
+            Ok((path, textures)) => {
+                let what = if textures { panels::say("Ekran görüntüsü ve doku kaydı alındı", "Screenshot, textures written down") } else { panels::say("Ekran görüntüsü alındı", "Screenshot") };
+                panels::notice(what, path.file_name().unwrap_or_default().to_string_lossy());
+            }
             Err(why) => {
                 tracing::warn!("screenshot: {why}");
                 panels::notice(panels::say("Ekran görüntüsü alınamadı", "Screenshot not taken"), why);
@@ -98,12 +101,14 @@ pub(crate) fn photo(path: PathBuf) {
     }
 }
 
-fn taken() -> Result<PathBuf, String> {
+/// The file, and whether all textures in it that are not as fine as they could be are written down as well (`LARP_TEXTURE_RECORD`).
+fn taken() -> Result<(PathBuf, bool), String> {
     let folder = folder().ok_or("there is no folder for it")?;
     std::fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
     let path = name(&folder, &time()).ok_or("every name for it is taken")?;
     pictures::want(&path);
-    written(&path).map(|()| path)
+    let textures = larp_loader::texture_keep::see(&path.file_name().unwrap_or_default().to_string_lossy());
+    written(&path).map(|()| (path, textures))
 }
 
 /// Waits until the picture that was asked for is there.

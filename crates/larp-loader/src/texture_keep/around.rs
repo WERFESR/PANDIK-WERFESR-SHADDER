@@ -22,7 +22,23 @@
 //! The trees have textures of their own, one set for each kind of tree and distance. Around the camera the title holds a set ready one step coarser than it
 //! would be in view, a number of its own that is nought at its highest quality of far trees. With room it is nought here ([`trees`]).
 //!
-//! `LARP_TEXTURES_AROUND=<metres>`, 20 to 250: how far; unset or 0: off. `LARP_TREES_AROUND=0`: without the trees' part.
+//! In a car none of that is far enough: at 100 km/h those 120 metres are over in four seconds, and half of them lie behind. So from 15 m/s on the search
+//! looks where the camera is going: 70 metres around it, and a cone of 220 to 260 metres along its way ([`Motion`], [`Reach`]), which holds fewer objects
+//! than the 120 metres around. Each is asked for as fine as it will be needed once the camera has come nearer, two seconds from now at the most: the
+//! title's functions get the view with its camera there, in a copy of ours ([`Ahead`]). It draws back like the rest, and sooner: from 2 GB of the PC's
+//! memory left.
+//!
+//! The way ahead is worth most when the reads are slow, so that is no reason to stop looking: one read that had waited 300 ms made all of this go within
+//! five frames, and it came back in a hundred. In a drive of 80 seconds that left the way ahead unseen for half a minute (2026-12-30). What is not in view
+//! yet gets less fine first ([`super::Drive`]), and the distance shrinks only when the reads are behind for seconds on end ([`super::Behind`]).
+//!
+//! All textures are read in the order they were asked for, and the title shows none before those asked for earlier are there. So what is in view would wait
+//! for all that is not and was asked for a moment before. While a read has waited for long ([`is_held_up`]) nothing new is asked for here therefore: it
+//! stays in our own list, the nearest first, and what comes into view finds a short queue. What was asked for before is only told that it is still needed,
+//! as fine as it was, or it would end and be read once more.
+//!
+//! `LARP_TEXTURES_AROUND=<metres>`, 20 to 250: how far; unset or 0: off. `LARP_TREES_AROUND=0`: without the trees' part. `LARP_TEXTURES_AHEAD=0`: the same
+//! distance all around at any speed.
 
 use std::collections::HashMap;
 use std::sync::atomic::{
@@ -32,10 +48,11 @@ use std::sync::atomic::{
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
-use super::{BASE, MIB, Now, fade, of_the_title};
+use super::{BASE, IS_AHEAD, MIB, Now, WAITS, fade, of_the_title};
 
 pub(super) const AROUND: &str = "LARP_TEXTURES_AROUND";
 pub(super) const TREES: &str = "LARP_TREES_AROUND";
+pub(super) const AHEAD: &str = "LARP_TEXTURES_AHEAD";
 
 /// The title's textures around a point that a script names, in every frame of its texture streaming: the place for the search.
 const FRAME: usize = 0x220_04B0;
@@ -76,9 +93,11 @@ const KNOWN: [(usize, &[u8]); 9] = [
     (FREE_LIST, &FREE_LIST_BYTES),
 ];
 
-/// The view of the player's camera, and where it is, in the view.
+/// The view of the player's camera, and where it is, in the view. [`NEEDS`] and [`ASK`] read nothing of a view past so many bytes, and keep its address
+/// nowhere.
 const VIEW: usize = 0x99F_ECD8;
 const CAMERA: usize = 0xBE0;
+const OF_A_VIEW: usize = 0xC40;
 /// Whether the streaming of textures runs, and whether it is to leave everything alone.
 const RUNS: usize = 0x684_2F7C;
 const STILL: usize = 0x712_87FB;
@@ -111,10 +130,15 @@ pub(super) const LIFE: u16 = 2503;
 const LASTS: u32 = 1500;
 /// Between two searches, in milliseconds.
 const SEARCH_EVERY: u32 = 350;
-/// The longest this may take of a frame, in microseconds. (One object takes a few.)
+/// On a drive the way ahead is looked at anew after so long, even while some of the last search still wait.
+const SEARCH_AGAIN: u32 = 2 * SEARCH_EVERY;
+/// The longest this may take of a frame, in microseconds. (One object takes a few.) On a drive it is that of 33 ms, twice as much at the most.
 const BUDGET: u32 = 600;
 /// The nearest a search that finds too much gets.
 const NEAREST: f32 = 30.0;
+/// Nothing new is asked for while a read has waited so many milliseconds. (Two frames of a slow PC. What is asked for in one is a fortieth of a second's
+/// work for a SATA disk, and it takes three until it is in the queue.)
+const HELD_UP: u32 = 120;
 
 // ---- How much room there is ------------------------------------------------------------------------------------------------------------------
 
@@ -128,22 +152,31 @@ fn room(now: &Now) -> f32 {
         fade(now.records as f32, 56_000.0, 36_000.0),
         fade(fullest, 0.88, 0.78),
         fade(now.look, 2500.0, 1200.0),
-        now.room.card.map_or(1.0, |bytes| fade(mib(bytes as f64), 64.0, 512.0)),
+        // (Before what is in view gets coarser: that begins at 512.)
+        now.room.seen.map_or(1.0, |bytes| fade(mib(bytes as f64), 384.0, 896.0)),
         now.room.memory.map_or(1.0, |bytes| fade(mib(bytes as f64), 384.0, 1024.0)),
-        fade(now.room.waits as f32, 1500.0, 400.0),
+        // (What stands around is read in the same queue as what is in view, and makes a full disk's queue longer.)
+        fade(now.behind[0], 900.0, 300.0),
+        // (The world first: a house that is not there needs no fine textures.)
+        fade(now.behind[1], 900.0, 250.0),
     ]
     .into_iter()
     .fold(1.0, f32::min)
 }
 
-/// The share in force after one more frame: a hundredth more, or a twentieth less, and nothing at once where there is no room at all.
-fn follow(was: f32, wanted: f32) -> f32 {
+/// How much of the way ahead there is memory of the PC for.
+fn room_ahead(memory: Option<u64>) -> f32 {
+    memory.map_or(1.0, |bytes| fade((bytes >> 20) as f32, 512.0, 2048.0))
+}
+
+/// The share in force after a frame of so many seconds: all of it comes in two and goes in one, and in a quarter where there is no room at all.
+fn follow(was: f32, wanted: f32, took: f32) -> f32 {
     if wanted <= 0.0 {
-        (was - 0.2).max(0.0)
+        (was - 4.0 * took).max(0.0)
     } else if wanted > was {
-        (was + 0.01).min(wanted)
+        (was + 0.5 * took).min(wanted)
     } else {
-        (was - 0.05).max(wanted)
+        (was - took).max(wanted)
     }
 }
 
@@ -386,6 +419,143 @@ unsafe fn ask(title: &Title, object: usize, number: u32, view: usize) -> bool {
     }
 }
 
+// ---- Where the camera is going ---------------------------------------------------------------------------------------------------------------
+
+type Place = [f32; 3];
+
+fn along(from: Place, way: Place, metres: f32) -> Place {
+    std::array::from_fn(|i| from[i] + way[i] * metres)
+}
+
+/// How the camera moves, from where it was in each frame.
+#[derive(Clone, Copy, Debug, Default)]
+struct Motion {
+    last: Option<(u32, Place)>,
+    /// Metres a second, over the last half second or so: the camera swings around the car as well.
+    velocity: Place,
+    drives: bool,
+    /// How long the frame took, in milliseconds.
+    frame: u32,
+}
+
+impl Motion {
+    const EVEN: f32 = 500.0;
+    /// Faster than anything drives: the camera is somewhere else now.
+    const JUMP: f32 = 120.0;
+    /// It is a drive from so many metres a second on, and until it is slower than that.
+    const DRIVE: [f32; 2] = [15.0, 12.0];
+
+    fn moves(&mut self, now: u32, camera: Place) {
+        let Some((at, was)) = self.last.replace((now, camera)) else { return };
+        let took = now.wrapping_sub(at);
+        if took == 0 {
+            // (Less than the clock shows: counted with the next one.)
+            self.last = Some((at, was));
+            return;
+        }
+        self.frame = took;
+        let speed: Place = std::array::from_fn(|i| (camera[i] - was[i]) * 1000.0 / took as f32);
+        if took > 500 || apart(speed, [0.0; 3]) > Self::JUMP {
+            (self.velocity, self.drives) = ([0.0; 3], false);
+            return;
+        }
+        let part = 1.0 - (-(took as f32) / Self::EVEN).exp();
+        self.velocity = std::array::from_fn(|i| self.velocity[i] + part * (speed[i] - self.velocity[i]));
+        self.drives = self.speed() >= Self::DRIVE[usize::from(self.drives)];
+    }
+
+    fn speed(&self) -> f32 {
+        apart(self.velocity, [0.0; 3])
+    }
+
+    fn budget(&self) -> u32 {
+        if self.drives { (BUDGET * self.frame / 33).clamp(BUDGET, 2 * BUDGET) } else { BUDGET }
+    }
+}
+
+/// Where a search looks: around the camera, and on a drive along its way.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Reach {
+    around: f32,
+    ahead: Option<Ahead>,
+}
+
+/// The way of a camera that drives.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Ahead {
+    way: Place,
+    /// How far the search looks, and how far the camera comes until the textures are to be there.
+    metres: f32,
+    comes: f32,
+}
+
+impl Ahead {
+    /// Beside the way the camera sees as far as this whatever happens.
+    const AROUND: f32 = 70.0;
+    /// Nearer than this it is not worth it.
+    const LEAST: f32 = 100.0;
+    /// So many metres at 15 m/s, and at 40.
+    const METRES: [f32; 2] = [220.0, 260.0];
+    const SECONDS: f32 = 2.0;
+
+    /// From where the camera will see `place` nearest, as far as it comes until then.
+    fn sees(&self, camera: Place, place: Place) -> Place {
+        let before: f32 = (0..3).map(|i| (place[i] - camera[i]) * self.way[i]).sum();
+        along(camera, self.way, before.clamp(0.0, self.comes))
+    }
+
+    /// The cone, as two balls that touch the one around the camera and each other: `(centre, radius)`.
+    fn balls(&self, camera: Place) -> [(Place, f32); 2] {
+        let half = (self.metres - Self::AROUND + 10.0) / 4.0;
+        [1.0, 3.0].map(|n| (along(camera, self.way, self.metres - 4.0 * half + n * half), half * if n == 1.0 { 1.1 } else { 1.25 }))
+    }
+}
+
+impl Reach {
+    /// `around` metres there are for a camera that stands, of `most`; on a drive with `share` of the room for what is ahead.
+    fn of(motion: &Motion, around: f32, share: f32) -> Reach {
+        let speed = motion.speed();
+        let (from, to) = (Motion::DRIVE[0], 40.0);
+        let metres = (Ahead::METRES[0] + (Ahead::METRES[1] - Ahead::METRES[0]) * fade(speed, from, to)) * share;
+        // (And not for a camera whose surroundings alone reach as far.)
+        if !motion.drives || metres < around.max(Ahead::LEAST) {
+            return Reach { around, ahead: None };
+        }
+        let way = motion.velocity.map(|v| v / speed);
+        Reach { around: around.min(Ahead::AROUND), ahead: Some(Ahead { way, metres, comes: speed * Ahead::SECONDS * share }) }
+    }
+
+    fn sees(&self, camera: Place, place: Place) -> Place {
+        self.ahead.map_or(camera, |ahead| ahead.sees(camera, place))
+    }
+
+    /// Who goes first, the least: the nearest to the camera, or to where it is in a second.
+    fn turn(&self, camera: Place, place: Place) -> f32 {
+        apart(place, self.ahead.map_or(camera, |ahead| along(camera, ahead.way, ahead.comes / 2.0)))
+    }
+}
+
+/// A view of ours for the title's functions: the title's as it is in this frame, with the camera anywhere.
+#[repr(C, align(64))]
+struct View([u8; OF_A_VIEW]);
+
+impl View {
+    /// # Safety
+    /// `view` is one of the title's, on the thread that reads it here itself.
+    unsafe fn copy(view: usize) -> View {
+        // SAFETY: by contract; bytes may be anything.
+        View(unsafe { (view as *const [u8; OF_A_VIEW]).read() })
+    }
+
+    /// The view from there. (Three numbers of four: the last one stays.)
+    fn from(&mut self, place: Place) -> usize {
+        for (bytes, at) in self.0[CAMERA..].chunks_exact_mut(4).zip(place) {
+            bytes.copy_from_slice(&at.to_le_bytes());
+        }
+        self.0.as_ptr() as usize
+    }
+}
+
 // ---- What is asked for, and when ---------------------------------------------------------------------------------------------------------------
 
 /// When an object's textures were asked for, and from where.
@@ -399,16 +569,52 @@ fn apart(a: [f32; 3], b: [f32; 3]) -> f32 {
     (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f32>().sqrt()
 }
 
+/// An object that a search has found.
+#[derive(Clone, Copy, Debug)]
+struct Seen {
+    /// Who goes first ([`Reach::turn`]).
+    turn: f32,
+    number: u32,
+    /// From where it is asked for, and how far away that is.
+    from: [f32; 3],
+    away: f32,
+}
+
 /// Whether it is time to ask again: the request would end, or the camera has moved so far that it may need another step.
 fn is_due(asked: Option<&Asked>, now: u32, camera: [f32; 3], away: f32) -> bool {
     asked.is_none_or(|asked| now.wrapping_sub(asked.at) >= LASTS || apart(asked.from, camera) > 3.0 + 0.15 * away)
+}
+
+/// Whether the reads of what is in view would have to wait for ours.
+fn is_held_up() -> bool {
+    WAITS.load(Relaxed) >= HELD_UP
+}
+
+/// Who waits for his textures.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Waits {
+    /// Who goes first ([`Reach::turn`]).
+    turn: f32,
+    number: u32,
+    /// From where they were asked for before.
+    before: Option<Place>,
+}
+
+/// The next one who gets his textures. While reads are held up only those who were asked for before do; the others go to `later`, the nearest first.
+fn next_of(waiting: &mut Vec<Waits>, later: &mut Vec<Waits>, held_up: bool) -> Option<Waits> {
+    while let Some(next) = waiting.pop() {
+        if !held_up || next.before.is_some() {
+            return Some(next);
+        }
+        later.push(next);
+    }
+    None
 }
 
 /// The key of our requests for an object. (The title has nought and `0x7789_cbae_6b3b_c376`.)
 fn key(number: u32) -> u64 {
     (u64::from(number) + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15)
 }
-
 
 struct State {
     begun: Option<Instant>,
@@ -417,8 +623,13 @@ struct State {
     most: f32,
     fits: f32,
     searched: Option<u32>,
+    motion: Motion,
+    /// Where the last search looked.
+    reach: Reach,
+    /// How much of the way ahead there is memory for ([`room_ahead`]).
+    ahead: f32,
     /// Who waits for his textures, the nearest at the end.
-    waiting: Vec<(f32, u32)>,
+    waiting: Vec<Waits>,
     /// The title's thread asks for some of them.
     busy: bool,
     asked: HashMap<u32, Asked>,
@@ -434,6 +645,10 @@ struct Told {
     /// Metres, over the frames.
     metres: f64,
     searches: u32,
+    /// Those along the way of a drive, and the farthest one and the fastest drive of them.
+    ahead: u32,
+    farthest: f32,
+    fastest: f32,
     /// At the most in one search: all, and plants.
     found: u32,
     plants: u32,
@@ -448,17 +663,34 @@ struct Told {
     asking: f32,
     left: u32,
     trees: u32,
+    /// Frames in which nothing new was asked for ([`is_held_up`]).
+    held_up: u32,
 }
 
 static METRES: AtomicU32 = AtomicU32::new(0);
 static TREES_TOO: AtomicU32 = AtomicU32::new(0);
+static AHEAD_TOO: AtomicU32 = AtomicU32::new(0);
 static TITLES_FRAME: AtomicUsize = AtomicUsize::new(0);
 static TITLES_APART: AtomicUsize = AtomicUsize::new(0);
 static STATE: Mutex<Option<State>> = Mutex::new(None);
 
 impl State {
     fn new(metres: f32) -> State {
-        State { begun: None, share: 0.0, most: metres, fits: metres, searched: None, waiting: Vec::new(), busy: false, asked: HashMap::new(), trees: None, told: Told::default() }
+        State {
+            begun: None,
+            share: 0.0,
+            most: metres,
+            fits: metres,
+            searched: None,
+            motion: Motion::default(),
+            reach: Reach { around: 0.0, ahead: None },
+            ahead: 1.0,
+            waiting: Vec::new(),
+            busy: false,
+            asked: HashMap::new(),
+            trees: None,
+            told: Told::default(),
+        }
     }
 
     /// Milliseconds since the first frame.
@@ -476,20 +708,20 @@ impl State {
         }
     }
 
-    /// The objects a search has found, with their distances: those that are due wait from now on, and the others of the search before are forgotten.
-    fn take(&mut self, found: impl Iterator<Item = (f32, u32)>, now: u32, camera: [f32; 3]) {
+    /// The objects a search has found: those that are due wait from now on, and the others of the search before are forgotten.
+    fn take(&mut self, found: impl Iterator<Item = Seen>, now: u32) {
         let before = std::mem::take(&mut self.asked);
         self.waiting.clear();
-        for (away, number) in found {
+        for Seen { turn, number, from, away } in found {
             let asked = before.get(&number);
             if let Some(&asked) = asked {
                 self.asked.insert(number, asked);
             }
-            if is_due(asked, now, camera, away) {
-                self.waiting.push((away, number));
+            if is_due(asked, now, from, away) {
+                self.waiting.push(Waits { turn, number, before: asked.map(|asked| asked.from) });
             }
         }
-        self.waiting.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
+        self.waiting.sort_unstable_by(|a, b| b.turn.total_cmp(&a.turn));
     }
 }
 
@@ -511,7 +743,8 @@ pub(super) unsafe fn turn(now: &Now) {
     }
     let mut state = state();
     let Some(state) = state.as_mut() else { return };
-    state.share = follow(state.share, room(now));
+    state.share = follow(state.share, room(now), now.took);
+    state.ahead = follow(state.ahead, if AHEAD_TOO.load(Relaxed) != 0 { room_ahead(now.room.memory) } else { 0.0 }, now.took);
     if TREES_TOO.load(Relaxed) != 0 {
         // (It comes with half the room and goes with none, or the sets would come and go.)
         let on = state.share >= if state.trees.is_some() { 0.1 } else { 0.5 };
@@ -543,10 +776,11 @@ unsafe fn search() {
     if !camera.iter().all(|at| at.is_finite()) {
         return;
     }
-    let metres = {
+    let (metres, reach) = {
         let mut state = state();
         let Some(state) = state.as_mut() else { return };
         let now = state.clock();
+        state.motion.moves(now, camera);
         let metres = (METRES.load(Relaxed) as f32 * state.share).min(state.fits);
         state.told.frames += 1;
         state.told.metres += f64::from(metres);
@@ -554,41 +788,61 @@ unsafe fn search() {
             state.waiting.clear();
             return;
         }
-        if state.busy || !state.waiting.is_empty() || state.searched.is_some_and(|at| now.wrapping_sub(at) < SEARCH_EVERY) {
+        let reach = Reach::of(&state.motion, metres, state.share * state.ahead);
+        let since = state.searched.map_or(u32::MAX, |at| now.wrapping_sub(at));
+        let over = state.waiting.is_empty() || (reach.ahead.is_some() || is_held_up()) && since >= SEARCH_AGAIN;
+        if state.busy || !over || since < SEARCH_EVERY {
             return;
         }
-        state.searched = Some(now);
-        metres
+        (state.searched, state.reach) = (Some(now), reach);
+        (metres, reach)
     };
 
     // (Without the lock: the title calls [`found`] from in there.)
     let began = Instant::now();
-    let mut numbers: Vec<u32> = Vec::with_capacity(MOST_FOUND);
-    let volume = Volume::ball(camera, metres);
-    // SAFETY: the title's function, with arguments as its own callers have them; the list outlives the call.
-    unsafe {
-        let search: Search = std::mem::transmute::<usize, Search>(base + SEARCH);
-        search(&volume, found, (&raw mut numbers) as usize, KINDS, base + NO_FILTER, INSIDE_AND_OUTSIDE, DETAILED, OPTIONS, OWNER);
+    let ahead = reach.ahead.map(|ahead| ahead.balls(camera));
+    let mut numbers: Vec<u32> = Vec::with_capacity(if ahead.is_some() { 3 * MOST_FOUND } else { MOST_FOUND });
+    for (centre, radius) in std::iter::once((camera, reach.around)).chain(ahead.into_iter().flatten()) {
+        let volume = Volume::ball(centre, radius);
+        // SAFETY: the title's function, with arguments as its own callers have them; the list outlives the call.
+        unsafe {
+            let search: Search = std::mem::transmute::<usize, Search>(base + SEARCH);
+            search(&volume, found, (&raw mut numbers) as usize, KINDS, base + NO_FILTER, INSIDE_AND_OUTSIDE, DETAILED, OPTIONS, OWNER);
+        }
+    }
+    if ahead.is_some() {
+        // (What touches two of them is found twice.)
+        numbers.sort_unstable();
+        numbers.dedup();
     }
     let plants = numbers.iter().filter(|&&number| number >> 17 & 0x1F == u32::from(PLANTS)).count();
     // SAFETY: the title's objects, on the thread that found them a moment ago.
-    let places: Vec<(f32, u32)> = numbers
-        .iter()
-        .filter_map(|&number| unsafe { object(base + OBJECTS, number).map(|object| (apart(place_of(object), camera), number)) })
-        .collect();
+    let places: Vec<(u32, Place)> = numbers.iter().filter_map(|&number| unsafe { object(base + OBJECTS, number).map(|object| (number, place_of(object))) }).collect();
     let took = began.elapsed().as_nanos() as f32 / 1e3;
 
     let mut state = state();
     let Some(state) = state.as_mut() else { return };
     let now = state.clock();
-    state.fit(numbers.len(), metres);
+    if ahead.is_none() {
+        state.fit(numbers.len(), metres);
+    }
+    let speed = state.motion.speed();
     let told = &mut state.told;
     told.searches += 1;
+    if let Some(ahead) = reach.ahead {
+        told.ahead += 1;
+        told.farthest = told.farthest.max(ahead.metres);
+        told.fastest = told.fastest.max(speed);
+    }
     told.found = told.found.max(numbers.len() as u32);
     told.plants = told.plants.max(plants as u32);
     told.searching += took;
     told.longest = told.longest.max(took);
-    state.take(places.into_iter(), now, camera);
+    let seen = |(number, place)| {
+        let from = reach.sees(camera, place);
+        Seen { turn: reach.turn(camera, place), number, from, away: apart(place, from) }
+    };
+    state.take(places.into_iter().map(seen), now);
 }
 
 /// Asks for the textures of those who wait, as long as this frame has time for it.
@@ -605,34 +859,43 @@ unsafe fn ask_for_some() {
         }
         (view, read::<[f32; 3]>(view + CAMERA))
     };
-    let (mut waiting, now) = {
+    let (mut waiting, now, reach, budget) = {
         let mut state = state();
         let Some(state) = state.as_mut() else { return };
         if state.waiting.is_empty() {
             return;
         }
         state.busy = true;
-        (std::mem::take(&mut state.waiting), state.clock())
+        (std::mem::take(&mut state.waiting), state.clock(), state.reach, state.motion.budget())
     };
 
     // (Without the lock: the title's functions may wait for somebody who wants it.)
     let began = Instant::now();
     let (mut done, mut needed) = (Vec::with_capacity(256), 0);
+    let (held_up, mut later) = (is_held_up(), Vec::new());
+    IS_AHEAD.store(true, Relaxed);
     // SAFETY: the functions [`place`] has compared; the number says whether the object is there.
     let new = unsafe {
         let title = Title::at(base);
         let before: u32 = of_the_title(REQUESTS);
-        while let Some((_, number)) = waiting.pop() {
+        // (The title's own view as it is, unless the camera is to be elsewhere in it.)
+        let mut ours = (held_up || reach.ahead.is_some()).then(|| View::copy(view));
+        while let Some(next) = next_of(&mut waiting, &mut later, held_up) {
+            let number = next.number;
             if let Some(object) = object(base + OBJECTS, number) {
+                let from = next.before.filter(|_| held_up).unwrap_or_else(|| reach.sees(camera, place_of(object)));
+                let view = ours.as_mut().map_or(view, |ours| ours.from(from));
                 needed += u32::from(ask(&title, object, number, view));
-                done.push(number);
+                done.push((number, from));
             }
-            if began.elapsed().as_micros() >= u128::from(BUDGET) {
+            if began.elapsed().as_micros() >= u128::from(budget) {
                 break;
             }
         }
         of_the_title::<u32>(REQUESTS).saturating_sub(before)
     };
+    IS_AHEAD.store(false, Relaxed);
+    waiting.extend(later.into_iter().rev());
     let took = began.elapsed().as_nanos() as f32 / 1e3;
 
     let mut state = state();
@@ -643,7 +906,8 @@ unsafe fn ask_for_some() {
     told.new += new;
     told.left = told.left.max(waiting.len() as u32);
     told.asking += took;
-    state.asked.extend(done.into_iter().map(|number| (number, Asked { at: now, from: camera })));
+    told.held_up += u32::from(held_up);
+    state.asked.extend(done.into_iter().map(|(number, from)| (number, Asked { at: now, from })));
     (state.waiting, state.busy) = (waiting, false);
 }
 
@@ -680,7 +944,7 @@ pub(super) fn metres(value: Option<&str>) -> Option<u32> {
 ///
 /// # Safety
 /// `base` is a mapped image that has these places, nothing of it runs yet, and [`BASE`] is set.
-pub(super) unsafe fn place(base: usize, metres: u32, trees: bool) -> Result<(), String> {
+pub(super) unsafe fn place(base: usize, metres: u32, trees: bool, ahead: bool) -> Result<(), String> {
     for (rva, bytes) in KNOWN {
         // SAFETY: inside the image, by contract.
         if unsafe { std::slice::from_raw_parts((base + rva) as *const u8, bytes.len()) } != bytes {
@@ -695,6 +959,7 @@ pub(super) unsafe fn place(base: usize, metres: u32, trees: bool) -> Result<(), 
         crate::detour(base + FRAME, &FRAME_BYTES, &[], frame as *const () as usize, &TITLES_FRAME).map_err(failed(FRAME))?;
     }
     TREES_TOO.store(trees.into(), Relaxed);
+    AHEAD_TOO.store(ahead.into(), Relaxed);
     METRES.store(metres, Release);
     Ok(())
 }
@@ -709,9 +974,13 @@ pub(super) fn line() -> Option<String> {
 
 fn said(told: &Told, metres: u32) -> String {
     let frames = f64::from(told.frames);
+    let ahead = match told.ahead {
+        0 => String::new(),
+        n => format!("; {n} of the searches along the way of a drive, up to {:.0} m ahead and {:.0} km/h", told.farthest, told.fastest * 3.6),
+    };
     format!(
         "textures around: {:.0} m of {metres}, over {} frames; {} searches, {} objects at the most ({} of plants), {} times too many; looked at {}, asked for something of {}, {} new requests; \
-         {} waited at the most; {:.0} us a search, {:.0} the longest, {:.0} us of asking a frame; the trees out of view as fine as in view in {} frames",
+         {} waited at the most; {:.0} us a search, {:.0} the longest, {:.0} us of asking a frame; the trees out of view as fine as in view in {} frames; nothing new in {} frames, for reads waited{ahead}",
         told.metres / frames,
         told.frames,
         told.searches,
@@ -726,6 +995,7 @@ fn said(told: &Told, metres: u32) -> String {
         told.longest,
         f64::from(told.asking) / frames,
         told.trees,
+        told.held_up,
     )
 }
 

@@ -1,4 +1,4 @@
-﻿# PANDİK launcher: Modlar sayfası. İki launcher da kullanır (launcher.ps1 ve launcher-native.ps1). UTF-8 BOM'lu (Türkçe metinler).
+﻿# PANDİK launcher: "Mod dosyaları" sayfası. İki launcher da kullanır (launcher.ps1 ve launcher-native.ps1). UTF-8 BOM'lu (Türkçe metinler).
 #
 # Modlar tek yerdedir: bin\mods. Port da Native de oradan yükler. Kapatılan mod bin\mods\disabled\ içine taşınır (silinmez); hiçbir sürüm
 # oradakini yüklemez. Mod dosyaları oyuncunundur: pakete girmez, güncelleme onlara dokunmaz.
@@ -104,12 +104,12 @@ $script:ModXaml = @'
         <TabItem.Header>
           <StackPanel Orientation="Horizontal">
             <Path Width="16" Height="16" Stretch="Uniform" Data="M 1 5 L 5 5 C 4 2 8 2 7 5 L 11 5 L 11 9 C 14 8 14 12 11 11 L 11 15 L 1 15 Z" Stroke="{Binding Path=(TextElement.Foreground), RelativeSource={RelativeSource Self}}" StrokeThickness="1.6" StrokeLineJoin="Round" VerticalAlignment="Center"/>
-            <TextBlock Text="Modlar" Margin="14,0,0,0" VerticalAlignment="Center"/>
+            <TextBlock Text="Mod dosyaları" Margin="14,0,0,0" VerticalAlignment="Center"/>
           </StackPanel>
         </TabItem.Header>
         <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
           <StackPanel Margin="40,32,40,28">
-            <TextBlock Style="{StaticResource PageTitle}" Text="Modlar"/>
+            <TextBlock Style="{StaticResource PageTitle}" Text="Mod dosyaları"/>
             <TextBlock Style="{StaticResource Dim}" Margin="0,6,0,22" TextWrapping="Wrap" Text="Mod dosyalarını (.dll, .asi ve yanlarında gelenler) bin\mods klasörüne koy. Port da Native de modları oradan kendisi bulur. Kapattığın mod silinmez, bin\mods\disabled içine taşınır."/>
             <Border Style="{StaticResource Card}">
               <Grid>
@@ -138,6 +138,9 @@ $script:ModXaml = @'
         </ScrollViewer>
       </TabItem>
 '@
+# "Mods" sayfası (PANDİK'in kendi modları) kahraman.ps1'dedir ve bundan önce durur.
+$script:HasHero = Test-Path -LiteralPath (Join-Path $PSScriptRoot 'kahraman.ps1')
+if ($script:HasHero) { . (Join-Path $PSScriptRoot 'kahraman.ps1'); $script:ModXaml = $script:HeroXaml + "`n" + $script:ModXaml }
 $script:ModRowXaml = @'
 <Border @NS@ Style="{DynamicResource RowCard}">
   <Grid>
@@ -199,6 +202,7 @@ function Update-ModView {
     } finally { $script:Loading = $was }
     $n = @($mods | Where-Object { $_.On }).Count
     $u.ModCount.Text = "KLASÖRDEKİ MODLAR: $n AÇIK, $($mods.Count - $n) KAPALI"
+    if ($script:HasHero) { Update-HeroView }
 }
 
 # Ana anahtar: hemen yazılır (Kaydet beklenmez), çünkü sayfadaki öteki anahtarlar da hemen geçerlidir.
@@ -210,6 +214,8 @@ function Set-ModMaster([string]$Value) {
 
 function Switch-Mod($Mod, [bool]$On) {
     if (Get-AnyGameRunning) { Update-ModView; Set-Status 'Oyun açıkken mod açılıp kapatılamaz: önce oyunu kapat.' 'warn'; return }
+    # (Kahraman iki dosyadır: anahtarı Mods sayfasındakiyle aynı işi yapar.)
+    if ($script:HasHero -and $Mod.Name -ieq 'kara_e.asi') { Switch-Hero $On; return }
     try { Set-ModOn (Get-ModDir) $Mod $On } catch { Update-ModView; Set-Status "$($Mod.Name) taşınamadı: $($_.Exception.Message)" 'err'; return }
     Update-ModView
     Set-Status ("{0} {1}. Oyunun bir sonraki açılışında geçerli olur." -f $Mod.Name, $(if ($On) { 'açıldı' } else { 'kapatıldı' })) 'ok'
@@ -229,6 +235,7 @@ function Register-ModEvents {
     $u.ModMaster.Add_Click({ param($snd, $ea) Invoke-Guard { Set-ModMaster $(if ($snd.IsChecked) { '1' } else { '0' }); Update-ModView } })
     $u.BtnModDir.Add_Click({ param($snd, $ea) Invoke-Guard { [void](New-Item -ItemType Directory -Force (Get-ModDir)); Start-Process explorer.exe ('"' + (Get-ModDir) + '"') } })
     $u.BtnModRefresh.Add_Click({ param($snd, $ea) Invoke-Guard { Update-ModView } })
+    if ($script:HasHero) { Register-HeroEvents }
 }
 
 # Kendini deneme (iki launcher da çağırır). $T: { param(ad, doğru mu) }.
@@ -254,4 +261,5 @@ function Test-Mods([scriptblock]$T) {
         $line = Get-ModLines ([pscustomobject]@{ Name = 'x.asi'; Base = 'x'; Kind = 'asi'; On = $true; Version = '1.2'; About = '' }) $false @{ x = '126' }
         & $T 'satır uyarısı' ($line.About -eq 'sürüm 1.2   ·   ViceHook eklentisi' -and $line.Warn -match 'dosya yok' -and $line.Warn -match 'ViceHook\.dll yok')
     } finally { Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue }
+    if ($script:HasHero) { Test-Hero $T } else { & $T 'kahraman.ps1 pakette' $false }
 }
